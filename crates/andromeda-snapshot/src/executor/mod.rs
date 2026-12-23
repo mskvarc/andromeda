@@ -40,6 +40,8 @@ mod history_fixture;
 mod instance_walk;
 /// How many instances of each attribute stream a temporal capture holds under the query's `lastN`.
 mod last_n_tally;
+/// Asking a source for the Scope of an entity it answered over the rest of the window alone.
+mod late_scopes;
 mod lease_renewal;
 /// Reading one local page of a snapshot entity capture.
 mod local_page;

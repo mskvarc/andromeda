@@ -20,7 +20,8 @@
 //! leave out. Under `lastN` the stretches run backwards from the end of the
 //! window, and without it forwards from its start. What waits is part of one
 //! page of each source, whatever the length of the history. The Scopes have no
-//! place in a stretch and are stored last.
+//! place in a stretch and are stored last, once a source that left an entity out
+//! of its first pages answered the whole of its Scope.
 //!
 //! Once a source answered an entity, Query Temporal Evolution of Entities
 //! refuses a merged collection past the entity limit (clause 4.12), counting
@@ -313,7 +314,7 @@ impl SnapshotExecutor {
         loop {
             let interval = match sources.next_pass() {
                 Ok(Some(interval)) => interval,
-                Ok(None) => return Ok(None),
+                Ok(None) => return self.complete_late_scopes(capture, &sources, shortfall, progress).await,
                 Err(refusal) => return Ok(Some(capture_refused(capture, &ExecutionFailure::SourceWalkRefused(refusal)))),
             };
             // clone: each pass asks the sources the query as asked, over a resumed window

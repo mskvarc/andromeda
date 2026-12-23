@@ -25,7 +25,8 @@
 //! answer left out, every instance of which lies past the cut, is kept whole on
 //! the pass that reaches it. The Scope of an entity has no position on the
 //! requested axis and travels whole on every page (clause 4.18), so it is kept
-//! once.
+//! once. It is whole for the window asked: of an entity a later pass answers
+//! first, the walk remembers that it holds a part.
 //!
 //! A partial answer whose `Content-Range` is missing or cannot be read names
 //! no instant the rest of its window can be asked from, so no pass can read
@@ -64,12 +65,30 @@ impl Reach {
     }
 }
 
+/// The pass a registration first answered an entity in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FirstMet {
+    /// The first one, over the whole window.
+    OverTheWindow,
+    /// A later one, over the rest of it.
+    OverTheRest,
+}
+
+/// How far one entity was answered.
+#[derive(Debug)]
+struct EntityReach {
+    /// The pass that first answered it.
+    first_met: FirstMet,
+    /// How far each attribute was answered.
+    attributes: Vec<(AttributeName, Reach)>,
+}
+
 /// What one registration answered of the entities it holds, attribute by
 /// attribute, and under `lastN` how many instances of each stream it kept.
 #[derive(Debug)]
 struct Answered {
-    /// How far each attribute of each entity was answered.
-    reached: HashMap<Identifier, Vec<(AttributeName, Reach)>>,
+    /// How far each entity was answered.
+    reached: HashMap<Identifier, EntityReach>,
     /// The instances kept of each stream under the query's `lastN`; `None`
     /// when the query asks for no `lastN`.
     tally: Option<LastNTally>,
@@ -112,6 +131,18 @@ impl SourceInstanceWalk {
         }
     }
 
+    /// The entities each registration first answered in a pass over the rest of the
+    /// window. A source answers the Scope of an entity as far as the window it is
+    /// asked reaches, so of these it answered a part.
+    pub(super) fn met_late(&self) -> impl Iterator<Item = (&Identifier, Vec<Identifier>)> {
+        self.answered.iter().filter_map(|(registration, answered)| {
+            let late = answered.reached.iter().filter(|(_, reach)| reach.first_met == FirstMet::OverTheRest);
+            // clone: the entities are named in a request of their own
+            let late: Vec<Identifier> = late.map(|(entity_id, _)| entity_id.clone()).collect();
+            (!late.is_empty() && !self.repeating.contains(registration)).then_some((registration, late))
+        })
+    }
+
     /// The registrations asked no further.
     pub(crate) fn repeating(&self) -> &[Identifier] {
         &self.repeating
@@ -146,13 +177,18 @@ impl SourceInstanceWalk {
         };
         let reach = cut.map_or(Reach::Whole, Reach::Cut);
         let timeproperty = self.timeproperty;
+        let first_met = if self.resumed_at.is_some() {
+            FirstMet::OverTheRest
+        } else {
+            FirstMet::OverTheWindow
+        };
         // clone: the walk remembers the registration past its answer
         let answered = self.answered.entry(registration.clone()).or_insert_with(|| Answered {
             reached: HashMap::new(),
             tally: requested_last_n(direction).map(LastNTally::new),
         });
         entities.retain_mut(|history| match history {
-            TemporalHistory::Instances(document) => answered.keep_unreached(document, reach, timeproperty, direction),
+            TemporalHistory::Instances(document) => answered.keep_unreached(document, (reach, first_met), timeproperty, direction),
             TemporalHistory::Aggregates(_) => true,
         });
     }
@@ -214,11 +250,17 @@ impl Answered {
     /// Leave out of `document` the instances this registration already
     /// answered, and under `lastN` those a stream holds past it, and say
     /// whether anything of it is still to store; then record what it holds as
-    /// answered up to `reach`.
-    fn keep_unreached(&mut self, document: &mut TemporalDocument, reach: Reach, timeproperty: TimeProp, direction: PageDirection) -> bool {
+    /// answered up to `reach`, by a pass that meets an entity as `first_met` says.
+    fn keep_unreached(
+        &mut self,
+        document: &mut TemporalDocument,
+        (reach, first_met): (Reach, FirstMet),
+        timeproperty: TimeProp,
+        direction: PageDirection,
+    ) -> bool {
         let held = document.id().and_then(|id| self.reached.get(id));
         let known = held.is_some();
-        if let Some(attributes) = held {
+        if let Some(EntityReach { attributes, .. }) = held {
             document.retain_instances(|name, instance| match reach_of(attributes, name) {
                 None => true,
                 Some(Reach::Whole) => false,
@@ -229,13 +271,13 @@ impl Answered {
             }
         }
         if let Some(id) = document.id() {
-            if let Some(attributes) = self.reached.get_mut(id) {
-                record_reach(attributes, document, reach, direction);
+            if let Some(held) = self.reached.get_mut(id) {
+                record_reach(&mut held.attributes, document, reach, direction);
             } else {
                 let mut attributes = Vec::new();
                 record_reach(&mut attributes, document, reach, direction);
                 // clone: the walk remembers the entity past the answer it came in
-                self.reached.insert(id.clone(), attributes);
+                self.reached.insert(id.clone(), EntityReach { first_met, attributes });
             }
         }
         if let Some(tally) = &mut self.tally {

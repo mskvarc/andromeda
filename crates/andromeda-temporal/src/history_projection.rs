@@ -13,7 +13,7 @@
 //! leaves it out. `@context` is a JSON-LD transport concern rather than an
 //! Entity member (clause 5.2.4), so it does not keep an evolution alive.
 
-use crate::{error::TemporalError, service::TemporalService};
+use crate::{error::TemporalError, scope_standing::ScopeStanding, service::TemporalService};
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
 use andromeda_linked_retrieval::{keyword::Keyword, narrowing::list::ListInForce};
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
@@ -23,7 +23,6 @@ use andromeda_ngsi_ld_query::{
     projection::{attribute_iri_index::AttributeIriIndex, expanded_projection::ExpandedProjection},
     temporal::window::TemporalWindow,
 };
-use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use iri_rs::IriBuf;
 
 /// The members one read keeps, applied to the histories it gathered.
@@ -33,37 +32,6 @@ pub(crate) struct HistoryProjection<'p> {
     list: ListInForce<'p>,
     /// Whether the list keeps the reified Scope.
     scope: ScopeStanding,
-}
-
-/// Whether a list keeps the reified Scope of a Temporal Evolution.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ScopeStanding {
-    /// The Scope stays.
-    Kept,
-    /// The Scope goes.
-    LeftOut,
-}
-
-impl ScopeStanding {
-    /// The standing of the Scope under `list`, which names it by its keyword.
-    fn under(list: &ListInForce<'_>) -> ScopeStanding {
-        if list.keeps_keyword(Keyword::Scope) {
-            ScopeStanding::Kept
-        } else {
-            ScopeStanding::LeftOut
-        }
-    }
-
-    /// The standing of the Scope under an `attrs` list of the expanded names
-    /// `attrs`, which names it as the Property it is in the temporal
-    /// representation (clause 4.18); an empty list leaves nothing out.
-    fn named_by(attrs: &[IriBuf]) -> ScopeStanding {
-        if attrs.is_empty() || attrs.iter().any(|iri| iri.as_str() == expanded_properties::SCOPE.as_str()) {
-            ScopeStanding::Kept
-        } else {
-            ScopeStanding::LeftOut
-        }
-    }
 }
 
 impl<'p> HistoryProjection<'p> {
@@ -86,6 +54,11 @@ impl<'p> HistoryProjection<'p> {
             list: ListInForce::of(None, attrs),
             scope: ScopeStanding::named_by(attrs),
         }
+    }
+
+    /// Whether the projection keeps the Scope.
+    pub(crate) const fn scope(&self) -> ScopeStanding {
+        self.scope
     }
 
     /// Reduce `history` to the Attributes the projection keeps.

@@ -28,7 +28,7 @@ use crate::{
         temporal_failure::{TemporalStep, temporal_failure},
     },
 };
-use andromeda_federation::{result_budget::ResultBudget, source_paging::SourcePaging, source_reach::SourceReach};
+use andromeda_federation::{request::SourcePaging, result_budget::ResultBudget, source_reach::SourceReach};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::snapshot::ExecutionResultDetails;
 use andromeda_temporal::scope_standing::ScopeStanding;

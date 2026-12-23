@@ -1,5 +1,6 @@
 use crate::{
     gathered_fixture::{BRAND, SCOPE, SPEED, aggregates, context, held_names, instances},
+    scope_standing::ScopeStanding,
     stub_broker::{StubBroker, service, uri},
 };
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
@@ -63,6 +64,25 @@ async fn an_evolution_cut_before_its_named_attribute_stays_selected() {
 async fn the_reified_scope_stays_only_when_the_list_names_it() {
     assert_eq!(selected(vec![instances().await], "attrs=velocity,scope").await, [[SPEED, SCOPE]]);
     assert_eq!(selected(vec![instances().await], "attrs=scope").await, Vec::<Vec<String>>::new());
+}
+
+/// Clause 4.21 names the Scope by its keyword in `pick` and `omit`, and clause
+/// C.5.16 as the Property it is in `attrs`.
+#[tokio::test]
+async fn a_read_keeps_the_scope_unless_a_list_leaves_it_out() {
+    for (lists, standing) in [
+        ("timerel=after", ScopeStanding::Kept),
+        ("attrs=velocity", ScopeStanding::LeftOut),
+        ("attrs=velocity,scope", ScopeStanding::Kept),
+        ("pick=id,velocity", ScopeStanding::LeftOut),
+        ("pick=scope,velocity", ScopeStanding::Kept),
+        ("omit=velocity", ScopeStanding::Kept),
+        ("omit=scope", ScopeStanding::LeftOut),
+    ] {
+        let params: TemporalQueryParameters = serde_urlencoded::from_str(lists).expect("a valid temporal query");
+        let read = service(StubBroker::new([])).scope_standing(&params, &context()).await;
+        assert_eq!(read.expect("every name expands"), standing, "{lists}");
+    }
 }
 
 /// Clause 5.7.4.4 step S1 asks one part of an entity for an instance of a named

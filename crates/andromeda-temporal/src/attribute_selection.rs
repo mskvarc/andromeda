@@ -17,7 +17,7 @@
 //! Entity. The entities the parts select are therefore read off the parts
 //! themselves, before any is narrowed.
 
-use crate::{error::TemporalError, history_projection::HistoryProjection, service::TemporalService};
+use crate::{error::TemporalError, history_projection::HistoryProjection, scope_standing::ScopeStanding, service::TemporalService};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
@@ -92,6 +92,23 @@ impl TemporalService {
             selection.keeps_an_attribute_of(history, &index) || history.id().is_some_and(|entity_id| selected.contains(entity_id))
         });
         Ok(())
+    }
+
+    /// Whether the `attrs`, `pick` and `omit` of `params` leave an evolution its
+    /// Scope, `context` being the request context.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemporalError::Query`] when a name of a list does not expand, and
+    /// [`TemporalError::JsonLd`] when it cannot be expanded against `context`.
+    pub async fn scope_standing(&self, params: &TemporalQueryParameters, context: &ContextSpec) -> Result<ScopeStanding, TemporalError> {
+        if let Some(attrs) = self.attribute_list(params, context).await?
+            && HistoryProjection::naming(&attrs).scope() == ScopeStanding::LeftOut
+        {
+            return Ok(ScopeStanding::LeftOut);
+        }
+        let projection = self.request_projection(params, context).await?;
+        Ok(HistoryProjection::of(&projection).scope())
     }
 
     /// The expanded names of the `attrs` of `params`; `None` without a list.

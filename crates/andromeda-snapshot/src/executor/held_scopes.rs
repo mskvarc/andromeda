@@ -11,7 +11,9 @@
 //! first pass would lose the one it had set before.
 //!
 //! The Scopes are therefore held apart, by entity and holder, until every source
-//! is read to the end of the window, and merged once. What is held is no more
+//! is read to the end of the window, and merged once. An entity a source left out
+//! of its first pages comes with the Scope of the rest of the window, and its
+//! source is asked for the whole of it before. What is held is no more
 //! than each holder answers of an entity on one page. Where the sources answered
 //! the whole window at once, only the entities whose part held here takes
 //! several pages are stored in stretches, and their Scopes are held until the
@@ -22,7 +24,10 @@ use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     registration::forwarding_mode::ForwardingMode,
-    temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
+    temporal::{
+        temporal_document::{MergeMode, TemporalDocument},
+        temporal_history::TemporalHistory,
+    },
 };
 use andromeda_ngsi_ld_query::temporal::{emptied_entity::EmptiedEntity, window::TemporalWindow};
 use indexmap::IndexMap;
@@ -169,14 +174,44 @@ impl HeldScopes {
         }
     }
 
+    /// Take in the Scope of `history`, which the source of `registration`,
+    /// registered in `mode`, answered over the whole window after what it answered
+    /// over the rest of it. Every event of either is one the entity has.
+    pub(super) fn complete(&mut self, registration: &Identifier, mode: ForwardingMode, mut history: TemporalHistory) {
+        let data = self.data_of(&history);
+        let Some(scope) = scope_of(&mut history) else {
+            return;
+        };
+        let Some(entity_id) = scope.id().cloned() else {
+            return;
+        };
+        let answered = &mut self.entities.entry(entity_id).or_default().answered;
+        match answered.iter_mut().find(|part| part.registration.as_ref() == Some(registration)) {
+            Some(known) => known.scope.merge(scope, MergeMode::Inclusive, self.window.timeproperty),
+            None => answered.push(AnsweredScope {
+                registration: Some(registration.clone()), // clone: the part names its source as every other does
+                mode,
+                scope,
+                data,
+            }),
+        }
+    }
+
+    /// Whether `history`, which a source answered, holds data in the window.
+    fn data_of(&self, history: &TemporalHistory) -> SourceData {
+        let holds_data = history.instances().is_some_and(|document| {
+            document
+                .instances()
+                .any(|(name, instance)| !name.is_scope() && instance.lies_within(self.window))
+        });
+        if holds_data { SourceData::Answered } else { SourceData::None }
+    }
+
     /// [`HeldScopes::take_answered`] for `history`, answered through
     /// `registration` in `mode`.
     pub(super) fn take_part(&mut self, registration: Option<&Identifier>, mode: ForwardingMode, history: &mut TemporalHistory) {
         let scope = scope_of(history);
-        let holds_data = history
-            .instances()
-            .is_some_and(|document| document.instances().any(|(_, instance)| instance.lies_within(self.window)));
-        let data = if holds_data { SourceData::Answered } else { SourceData::None };
+        let data = self.data_of(history);
         // clone: the Scopes are held past the pass that names their entity
         let Some(entity_id) = scope.as_ref().and_then(TemporalDocument::id).or_else(|| history.id()).cloned() else {
             return;
@@ -233,16 +268,21 @@ fn scope_of(history: &mut TemporalHistory) -> Option<TemporalDocument> {
 mod tests {
     use crate::executor::{
         held_scopes::HeldScopes,
-        history_fixture::{answer, at, held, identifier, vehicle},
+        history_fixture::{answer, at, held, identifier, recorded, vehicle},
     };
     use andromeda_federation::outcome::ForwardedTemporalEntities;
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
-    use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+    use andromeda_ngsi_ld_model::{
+        registration::forwarding_mode::ForwardingMode,
+        temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
+    };
     use andromeda_ngsi_ld_query::temporal::{
         emptied_entity::EmptiedEntity,
         window::{TemporalWindow, TimeInterval},
     };
+    use andromeda_ngsi_ld_vocabulary::expanded::properties;
     use pretty_assertions::assert_eq;
+    use sonic_rs::{Value, json};
 
     fn scopes() -> HeldScopes {
         let since = TimeInterval::After(at(3));
@@ -313,6 +353,55 @@ mod tests {
             }
             let parts = scopes.take(&[identifier(1)], emptied);
             assert_eq!(parts.answered.len(), joining, "{passes:?}, {emptied:?}");
+        }
+    }
+
+    /// Vehicle 1 in a Scope set on each of `scopes`, with a level on each of
+    /// `levels`.
+    fn scoped(scopes: &[u32], levels: &[u32]) -> TemporalDocument {
+        let observed = |day: &u32| json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": format!("2024-01-{day:02}T00:00:00Z")}]);
+        let property = |value: Value, day: &u32| {
+            json!({
+                "@type": ["https://uri.etsi.org/ngsi-ld/Property"],
+                "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value}],
+                "https://uri.etsi.org/ngsi-ld/observedAt": observed(day)
+            })
+        };
+        let mut attributes = json!({});
+        if !scopes.is_empty() {
+            let events: Vec<Value> = scopes.iter().map(|day| property(json!(format!("/{day}")), day)).collect();
+            attributes[properties::SCOPE.as_str()] = json!(events);
+        }
+        attributes["https://example.com/level"] = json!(levels.iter().map(|day| property(json!(day), day)).collect::<Vec<Value>>());
+        recorded(1, &attributes)
+    }
+
+    /// Clause 4.18: every Scope in force in the window is the entity's, whichever
+    /// of the two answers of its source has it. A source that counts the Scope to
+    /// `lastN` answers the latest event alone, and one that answered none in the
+    /// rest of the window may have had one before.
+    #[test]
+    fn the_scope_over_the_whole_window_completes_the_one_over_the_rest() {
+        for (rest, whole, kept) in [
+            (&[4, 6][..], &[2, 4, 6][..], &[2, 4, 6][..]),
+            (&[4, 6], &[6], &[4, 6]),
+            (&[], &[2, 4], &[2, 4]),
+            (&[4], &[], &[4]),
+        ] {
+            let mut scopes = scopes();
+            let mut answers = [source(1, vec![scoped(rest, &[9])])];
+            scopes.take_answered(&mut answers);
+            let registration = answers[0].registration_id.clone().expect("a registration");
+            scopes.complete(&registration, ForwardingMode::Inclusive, TemporalHistory::Instances(scoped(whole, &[9])));
+            let parts = scopes.take(&[identifier(1)], EmptiedEntity::LeftOut);
+            let events: Vec<u32> = parts
+                .answered
+                .iter()
+                .flat_map(|answer| &answer.entities)
+                .filter_map(TemporalHistory::instances)
+                .flat_map(|document| held(document).0)
+                .collect();
+            assert_eq!(events, kept, "{rest:?} beside {whole:?}");
         }
     }
 }

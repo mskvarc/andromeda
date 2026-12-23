@@ -156,6 +156,39 @@ fn walk() -> SourceInstanceWalk {
     SourceInstanceWalk::new(TimeInterval::After(at(1)), TimeProp::Observed, None)
 }
 
+/// Clause 4.18: a source answers the Scopes of the window it is asked over, so
+/// those of an entity it first answers over the rest of it are a part. One it
+/// answered before, on the same pass or an earlier one, came with all of them, and
+/// a source that is asked no further isn't asked for them either.
+#[test]
+fn an_entity_first_answered_over_the_rest_of_the_window_was_met_late() {
+    let first = || entity(VEHICLE_1, &[(speed(), &[2])]);
+    let second = || entity(VEHICLE_2, &[(speed(), &[4])]);
+    let mut walk = walk();
+    trim(
+        &mut walk,
+        &mut [
+            answer(SOURCE_A, vec![first()], Some(2)),
+            answer(SOURCE_B, vec![entity(VEHICLE_1, &[(speed(), &[2])]), second()], Some(2)),
+        ],
+    );
+    assert_eq!(walk.met_late().count(), 0);
+    walk.next_pass().expect("a cut to read on from");
+    trim(
+        &mut walk,
+        &mut [
+            answer(SOURCE_A, vec![second()], None),
+            answer(SOURCE_A, vec![second()], None),
+            answer(SOURCE_B, vec![second()], None),
+        ],
+    );
+    let registration: Identifier = SOURCE_A.parse().expect("a valid URI");
+    let late: Vec<Identifier> = vec![VEHICLE_2.parse().expect("an identifier")];
+    assert_eq!(walk.met_late().collect::<Vec<_>>(), vec![(&registration, late)]);
+    walk.stop_asking(vec![registration]);
+    assert_eq!(walk.met_late().count(), 0);
+}
+
 /// Clauses 5.16.1.4 and 6.3.10: a source answer cut twice is read to the end
 /// of the window in resumed passes, each opening at the previous cut, and
 /// every instance and the Scope are kept once.

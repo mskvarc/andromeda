@@ -19,8 +19,9 @@ use ngsi_ld::{http::headers::Accept, query::temporal_query::TemporalQuery, snaps
 /// Pins: a source answers temperatures up to 09:00 on five pages, the first with Room 1, three without a Room and the last
 /// with Room 4, and the temperatures from there on two, the first with Room 1 alone and the last with Rooms 2, 3 and 4.
 /// Each page but the last of both names the next in a `Link`, by a cursor. A Snapshot with one temporal query holds every
-/// temperature of the four Rooms and asks the source for each page once
-/// Clause: 5.16.1.4, 5.5.9.1, 5.5.9.2, 6.3.10
+/// temperature of the four Rooms and asks the source for each page once. No page of the first five names Rooms 2 and 3,
+/// so the source is asked once more, for the Scopes of both over the whole window beside their latest instances
+/// Clause: 5.16.1.4, 5.5.9.1, 5.5.9.2, 4.18, 6.3.10
 /// Recorded: a page can hold fewer Entities than were asked for, and the pointer to the next one is what says that the
 /// answer goes on
 #[gtest]
@@ -50,8 +51,10 @@ async fn n_snp_cre_9542_a_capture_follows_the_pages_a_source_names_past_empty_on
         .map(whole)
         .collect::<Result<Vec<_>>>()?;
     let asked = |priority| SourceRequest::new(Method::GET, path).priority(priority);
-    answer_by_cursor(&source, asked(1).query_containing("timeAt", "2026-11-06T09"), path, "rest", rest).await?;
-    answer_by_cursor(&source, asked(2), path, "first", first).await?;
+    let late_scopes = SourceRequest::new(Method::GET, path).query("lastN", "1");
+    source.answer_when(late_scopes.clone().priority(1), whole(&[(2, &[20]), (3, &[20])])?).await?;
+    answer_by_cursor(&source, asked(2).query_containing("timeAt", "2026-11-06T09"), path, "rest", rest).await?;
+    answer_by_cursor(&source, asked(3), path, "first", first).await?;
     broker
         .registrations()
         .register(&rooms_at(&namespace, source.endpoint("a")?, None)?)
@@ -80,7 +83,8 @@ async fn n_snp_cre_9542_a_capture_follows_the_pages_a_source_names_past_empty_on
         .map(|(number, held)| Ok((Room::of(&namespace, number)?.id, held)))
         .collect::<Result<Vec<_>>>()?;
     expect_that!(captured, eq(&expected));
-    expect_that!(source.received_on(Method::GET, path).await?, len(eq(7)));
+    expect_that!(source.received_matching(&late_scopes).await?, len(eq(1)));
+    expect_that!(source.received_on(Method::GET, path).await?, len(eq(8)));
     broker.snapshots().delete(&snapshot_id).send().await?;
     Ok(())
 }
