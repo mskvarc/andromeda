@@ -1,8 +1,16 @@
 use crate::{
     outcome::ForwardedTemporalEntities,
     partial_page::PartialPage,
+    received_fixture::narrowed,
     split_entities::SplitEntities,
-    temporal_result::{emptied_at_a_source, listed_by_an_answer, listed_without_data, merge_temporal_query_results, merge_temporal_retrieve_results},
+    temporal_result::{
+        SourceNarrowing,
+        emptied_at_a_source,
+        listed_by_an_answer,
+        listed_without_data,
+        merge_temporal_query_results,
+        merge_temporal_retrieve_results,
+    },
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
@@ -17,12 +25,13 @@ use andromeda_ngsi_ld_model::{
     },
 };
 use andromeda_ngsi_ld_query::temporal::{
+    aggregation_period::AggregationPeriod,
     emptied_entity::EmptiedEntity,
     window::{TemporalWindow, TimeInterval},
 };
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Datelike, TimeDelta, Utc};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 
@@ -135,8 +144,7 @@ async fn inclusive_sources_are_deduplicated_by_instance_id() {
     let result = merge_temporal_query_results(
         vec![local],
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     );
     assert_eq!(result.len(), 1);
     assert_eq!(instances(&result[0], SPEED), 2);
@@ -154,8 +162,7 @@ async fn auxiliary_instances_fill_only_missing_instants() {
     let result = merge_temporal_query_results(
         vec![local],
         vec![forwarded(ForwardingMode::Auxiliary, vec![supplement, unknown])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     );
     assert_eq!(result.len(), 2);
     assert_eq!(id_of(&result[0]), "urn:a");
@@ -178,11 +185,11 @@ async fn an_auxiliary_answer_yields_to_an_inclusive_one_whatever_their_order() {
             forwarded(ForwardingMode::Inclusive, vec![inclusive.clone()]),
         ]
     };
-    let queried = merge_temporal_query_results(Vec::new(), answers(), observed_unbounded(), EmptiedEntity::LeftOut);
+    let queried = merge_temporal_query_results(Vec::new(), answers(), narrowed(observed_unbounded(), EmptiedEntity::LeftOut));
     assert_eq!(queried.len(), 1);
     assert_eq!(instances(&queried[0], SPEED), 1);
     assert_eq!(instances(&queried[0], FUEL), 1);
-    let retrieved = merge_temporal_retrieve_results(None, answers(), observed_unbounded(), EmptiedEntity::LeftOut).expect("an entity");
+    let retrieved = merge_temporal_retrieve_results(None, answers(), narrowed(observed_unbounded(), EmptiedEntity::LeftOut)).expect("an entity");
     assert_eq!(instances(&retrieved, SPEED), 1);
     assert_eq!(instances(&retrieved, FUEL), 1);
 }
@@ -195,8 +202,7 @@ async fn merged_instances_are_listed_oldest_first() {
     let result = merge_temporal_query_results(
         vec![local],
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     );
     let TemporalHistory::Instances(document) = &result[0] else {
         panic!("a history of instances");
@@ -215,8 +221,7 @@ async fn a_remote_entity_the_broker_does_not_hold_is_added() {
     let result = merge_temporal_query_results(
         Vec::new(),
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     );
     assert_eq!(result.iter().map(id_of).collect::<Vec<_>>(), vec!["urn:b"]);
 }
@@ -229,8 +234,7 @@ async fn merge_temporal_retrieve_combines_remote_attributes() {
     let merged = merge_temporal_retrieve_results(
         Some(local),
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     )
     .expect("an entity");
     assert_eq!(instances(&merged, SPEED), 1);
@@ -246,16 +250,14 @@ async fn a_retrieval_answered_by_one_remote_holder_is_its_history() {
         merge_temporal_retrieve_results(
             None,
             vec![forwarded(ForwardingMode::Inclusive, vec![entity.clone()])],
-            observed_unbounded(),
-            EmptiedEntity::LeftOut
+            narrowed(observed_unbounded(), EmptiedEntity::LeftOut)
         )
         .is_some()
     );
     let auxiliary = merge_temporal_retrieve_results(
         None,
         vec![forwarded(ForwardingMode::Auxiliary, vec![entity])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     )
     .expect("an entity");
     assert_eq!(instances(&auxiliary, SPEED), 1);
@@ -274,8 +276,7 @@ async fn a_source_instance_without_the_requested_temporal_property_is_left_out()
     let result = merge_temporal_query_results(
         vec![local.clone()],
         vec![forwarded(ForwardingMode::Inclusive, vec![joining.clone(), alone.clone()])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     );
     assert_eq!(result.iter().map(id_of).collect::<Vec<_>>(), vec!["urn:a", "urn:b"]);
     assert_eq!(instances(&result[0], SPEED), 2);
@@ -284,16 +285,14 @@ async fn a_source_instance_without_the_requested_temporal_property_is_left_out()
     let merged = merge_temporal_retrieve_results(
         Some(local),
         vec![forwarded(ForwardingMode::Inclusive, vec![joining])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     )
     .expect("an entity");
     assert_eq!(instances(&merged, SPEED), 2);
     let only_remote = merge_temporal_retrieve_results(
         None,
         vec![forwarded(ForwardingMode::Inclusive, vec![alone])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     )
     .expect("an entity");
     assert_eq!(instances(&only_remote, SPEED), 1);
@@ -334,8 +333,7 @@ async fn a_source_history_joins_narrowed_to_the_window() {
         let alone = merge_temporal_retrieve_results(
             None,
             vec![forwarded(ForwardingMode::Inclusive, vec![remote().await])],
-            observed_within(interval),
-            EmptiedEntity::LeftOut,
+            narrowed(observed_within(interval), EmptiedEntity::LeftOut),
         )
         .expect("an entity");
         assert_eq!(speed_instants(&alone), expected, "{interval:?}");
@@ -344,8 +342,7 @@ async fn a_source_history_joins_narrowed_to_the_window() {
         let joined = merge_temporal_query_results(
             vec![local],
             vec![forwarded(ForwardingMode::Inclusive, vec![remote().await])],
-            observed_within(interval),
-            EmptiedEntity::LeftOut,
+            narrowed(observed_within(interval), EmptiedEntity::LeftOut),
         );
         assert_eq!(joined.len(), 1, "{interval:?}");
         assert_eq!(speed_instants(&joined[0]), expected, "{interval:?}");
@@ -367,24 +364,21 @@ async fn a_source_entity_or_attribute_with_nothing_in_the_window_does_not_join()
     let queried = merge_temporal_query_results(
         Vec::new(),
         vec![forwarded(ForwardingMode::Inclusive, vec![before_the_window().await])],
-        after_the_fifth,
-        EmptiedEntity::LeftOut,
+        narrowed(after_the_fifth, EmptiedEntity::LeftOut),
     );
     assert!(queried.is_empty(), "{queried:?}");
     assert!(
         merge_temporal_retrieve_results(
             None,
             vec![forwarded(ForwardingMode::Inclusive, vec![before_the_window().await])],
-            after_the_fifth,
-            EmptiedEntity::LeftOut
+            narrowed(after_the_fifth, EmptiedEntity::LeftOut)
         )
         .is_none()
     );
     let unbounded = merge_temporal_query_results(
         Vec::new(),
         vec![forwarded(ForwardingMode::Inclusive, vec![before_the_window().await])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     );
     assert_eq!(unbounded.iter().map(id_of).collect::<Vec<_>>(), vec!["urn:b"]);
 
@@ -393,8 +387,7 @@ async fn a_source_entity_or_attribute_with_nothing_in_the_window_does_not_join()
     let merged = merge_temporal_retrieve_results(
         Some(local),
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
-        after_the_fifth,
-        EmptiedEntity::LeftOut,
+        narrowed(after_the_fifth, EmptiedEntity::LeftOut),
     )
     .expect("the held entity");
     let TemporalHistory::Instances(document) = &merged else {
@@ -435,8 +428,7 @@ async fn a_bare_entity_joins_the_read_its_source_may_have_emptied_it_under() {
         let merged = merge_temporal_query_results(
             Vec::new(),
             vec![forwarded(ForwardingMode::Inclusive, answered)],
-            after_the_fifth,
-            emptied_at_a_source(&params, split),
+            narrowed(after_the_fifth, emptied_at_a_source(&params, split)),
         );
         assert_eq!(merged.iter().map(id_of).collect::<Vec<_>>(), joining, "{raw} under {split:?}");
         for (id, scope) in [("urn:bare", Vec::new()), ("urn:scoped", vec![scoped("/a", 1)])] {
@@ -444,8 +436,7 @@ async fn a_bare_entity_joins_the_read_its_source_may_have_emptied_it_under() {
             let retrieved = merge_temporal_retrieve_results(
                 None,
                 vec![forwarded(ForwardingMode::Inclusive, vec![answered])],
-                after_the_fifth,
-                emptied_at_a_source(&params, split),
+                narrowed(after_the_fifth, emptied_at_a_source(&params, split)),
             );
             assert_eq!(retrieved.is_some(), joining.contains(&id), "{raw} under {split:?}");
         }
@@ -528,10 +519,43 @@ fn a_source_aggregate_without_a_value_joins_while_it_holds_data_in_the_window() 
     let after_the_fifth = observed_within(TimeInterval::After(january(5)));
     for (average, joins) in [(json!([]), true), (inside, true), (outside, false)] {
         let answers = || vec![forwarded(ForwardingMode::Inclusive, vec![answer(average.clone())])];
-        let queried = merge_temporal_query_results(Vec::new(), answers(), after_the_fifth, EmptiedEntity::LeftOut);
+        let queried = merge_temporal_query_results(Vec::new(), answers(), narrowed(after_the_fifth, EmptiedEntity::LeftOut));
         assert_eq!(queried.len(), usize::from(joins), "{average}");
-        let retrieved = merge_temporal_retrieve_results(None, answers(), after_the_fifth, EmptiedEntity::LeftOut);
+        let retrieved = merge_temporal_retrieve_results(None, answers(), narrowed(after_the_fifth, EmptiedEntity::LeftOut));
         assert_eq!(retrieved.is_some(), joins, "{average}");
+    }
+}
+
+/// Clause 4.5.19.0 has an element for each period "in the time range of the
+/// query", so the last one of a range that is no multiple of `aggrPeriodDuration`
+/// joins with the instances it holds. The one period of a query without a duration
+/// lies in the range as a whole.
+#[test]
+fn the_last_period_of_a_source_joins_though_it_ends_after_the_window() {
+    let averages = json!([
+        [1, "2024-01-05T00:00:00Z", "2024-01-06T00:00:00Z"],
+        [2, "2024-01-06T00:00:00Z", "2024-01-07T00:00:00Z"]
+    ]);
+    let answers = || {
+        vec![forwarded(
+            ForwardingMode::Inclusive,
+            vec![aggregate(&json!({"id": "urn:a", "type": "T", "name": {"type": "Property", "avg": averages}}))],
+        )]
+    };
+    let window = TimeInterval::Between {
+        from: january(5),
+        to: january(6) + TimeDelta::hours(12),
+    };
+    for (duration, last) in [("P1D", 7), ("", 6)] {
+        let narrowing = SourceNarrowing {
+            duration: AggregationPeriod::of_parameter(duration).expect("a valid duration"),
+            ..narrowed(observed_within(window), EmptiedEntity::LeftOut)
+        };
+        let queried = merge_temporal_query_results(Vec::new(), answers(), narrowing);
+        let retrieved = merge_temporal_retrieve_results(None, answers(), narrowing).expect("an entity");
+        for merged in [&queried[0], &retrieved] {
+            assert_eq!(merged.instant_span(TimeProp::Observed), Some((january(5), january(last))), "{duration}");
+        }
     }
 }
 
@@ -550,8 +574,7 @@ async fn merged_temporal_values_merge_pairs() {
     let result = merge_temporal_query_results(
         vec![local],
         vec![forwarded(ForwardingMode::Inclusive, vec![remote])],
-        observed_unbounded(),
-        EmptiedEntity::LeftOut,
+        narrowed(observed_unbounded(), EmptiedEntity::LeftOut),
     );
     let TemporalHistory::Instances(document) = &result[0] else {
         panic!("a history of instances");
@@ -580,10 +603,18 @@ async fn a_joining_source_gives_the_entity_its_types() {
     let basin = "https://uri.etsi.org/ngsi-ld/default-context/Basin";
     for (interval, expected) in [(TimeInterval::Unbounded, vec![pond, basin]), (TimeInterval::After(january(5)), vec![pond])] {
         let answers = || async { vec![forwarded(ForwardingMode::Inclusive, vec![remote().await])] };
-        let queried = merge_temporal_query_results(vec![local().await], answers().await, observed_within(interval), EmptiedEntity::LeftOut);
+        let queried = merge_temporal_query_results(
+            vec![local().await],
+            answers().await,
+            narrowed(observed_within(interval), EmptiedEntity::LeftOut),
+        );
         assert_eq!(types(&queried[0]), expected, "{interval:?}");
-        let retrieved =
-            merge_temporal_retrieve_results(Some(local().await), answers().await, observed_within(interval), EmptiedEntity::LeftOut).expect("the held entity");
+        let retrieved = merge_temporal_retrieve_results(
+            Some(local().await),
+            answers().await,
+            narrowed(observed_within(interval), EmptiedEntity::LeftOut),
+        )
+        .expect("the held entity");
         assert_eq!(types(&retrieved), expected, "{interval:?}");
     }
 }
@@ -634,9 +665,10 @@ async fn the_scope_in_force_when_the_window_opens_is_the_latest_any_holder_set()
     });
     for (held, answered, expected) in cases {
         let answers = || async { vec![forwarded(ForwardingMode::Inclusive, vec![remote(answered.clone()).await])] };
-        let queried = merge_temporal_query_results(vec![local(held.clone()).await], answers().await, window, EmptiedEntity::LeftOut);
+        let queried = merge_temporal_query_results(vec![local(held.clone()).await], answers().await, narrowed(window, EmptiedEntity::LeftOut));
         assert_eq!(scope_days(&queried[0]), expected, "{held:?} beside {answered:?}");
-        let retrieved = merge_temporal_retrieve_results(Some(local(held.clone()).await), answers().await, window, EmptiedEntity::LeftOut).expect("an entity");
+        let retrieved =
+            merge_temporal_retrieve_results(Some(local(held.clone()).await), answers().await, narrowed(window, EmptiedEntity::LeftOut)).expect("an entity");
         assert_eq!(scope_days(&retrieved), expected, "{held:?} beside {answered:?}");
     }
 }
@@ -650,9 +682,9 @@ async fn a_source_entity_with_a_scope_in_force_and_nothing_in_the_window_does_no
         let entity = history(json!({"id": "urn:a", "type": "T", "speed": [observed(1, 1, None)], "scope": [scoped("/a", 1)]})).await;
         vec![forwarded(ForwardingMode::Inclusive, vec![entity])]
     };
-    let queried = merge_temporal_query_results(Vec::new(), answers().await, after_the_fifth, EmptiedEntity::LeftOut);
+    let queried = merge_temporal_query_results(Vec::new(), answers().await, narrowed(after_the_fifth, EmptiedEntity::LeftOut));
     assert!(queried.is_empty(), "{queried:?}");
-    let retrieved = merge_temporal_retrieve_results(None, answers().await, after_the_fifth, EmptiedEntity::LeftOut);
+    let retrieved = merge_temporal_retrieve_results(None, answers().await, narrowed(after_the_fifth, EmptiedEntity::LeftOut));
     assert!(retrieved.is_none(), "{retrieved:?}");
 }
 
@@ -694,8 +726,8 @@ async fn an_instance_several_answers_hold_is_listed_once() {
                     .map(|answer| forwarded(ForwardingMode::Inclusive, vec![TemporalHistory::clone(answer)]))
                     .collect::<Vec<_>>()
             };
-            let queried = merge_temporal_query_results(local().into_iter().collect(), answers(), window, EmptiedEntity::LeftOut);
-            let retrieved = merge_temporal_retrieve_results(local(), answers(), window, EmptiedEntity::LeftOut).expect("an entity");
+            let queried = merge_temporal_query_results(local().into_iter().collect(), answers(), narrowed(window, EmptiedEntity::LeftOut));
+            let retrieved = merge_temporal_retrieve_results(local(), answers(), narrowed(window, EmptiedEntity::LeftOut)).expect("an entity");
             for merged in [&queried[0], &retrieved] {
                 assert_eq!(scope_days(merged), [1, 6, 8]);
                 assert_eq!(speed_instants(merged), [january(6), january(7), january(7)]);

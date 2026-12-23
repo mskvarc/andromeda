@@ -12,7 +12,7 @@ use crate::temporal::{
     temporal_document::{MergeMode, TemporalDocument},
 };
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
-use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
+use andromeda_ngsi_ld_query::temporal::{aggregation_period::AggregationPeriod, window::TemporalWindow};
 use chrono::{DateTime, Utc};
 use std::num::NonZeroU32;
 
@@ -60,12 +60,13 @@ impl TemporalHistory {
     /// Keep only what lies in `window`: the instances carrying an instant on
     /// its time property inside its interval (clauses 4.5.7 and 4.11), the
     /// Scope events valid at some instant of it (clause 4.18), or of an
-    /// aggregate the periods lying wholly inside it; an attribute left with
-    /// nothing is removed.
-    pub fn retain_window(&mut self, window: TemporalWindow) {
+    /// aggregate the periods [`AggregatedTemporalEntity::retain_periods_within`]
+    /// keeps of a query for periods of `duration`; an attribute left with nothing
+    /// is removed.
+    pub fn retain_window(&mut self, window: TemporalWindow, duration: Option<AggregationPeriod>) {
         match self {
             TemporalHistory::Instances(document) => document.retain_within(window),
-            TemporalHistory::Aggregates(entity) => entity.retain_periods_within(window.interval),
+            TemporalHistory::Aggregates(entity) => entity.retain_periods_within(window.interval, duration),
         }
     }
 

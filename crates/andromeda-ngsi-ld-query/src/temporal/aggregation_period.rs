@@ -3,8 +3,12 @@
 
 use crate::temporal::{period_grid::PeriodGrid, window::TimeInterval};
 use andromeda_ngsi_ld_lexicon::duration::{Iso8601Duration, error::Iso8601DurationError};
+use chrono::{DateTime, Utc};
 use std::num::NonZeroU128;
 use thiserror::Error;
+
+/// The length of a day.
+const MICROSECONDS_A_DAY: u64 = 86_400_000_000;
 
 /// Why an `aggrPeriodDuration` value is refused.
 #[derive(Debug, Error)]
@@ -79,6 +83,45 @@ impl AggregationPeriod {
         NonZeroU128::new(width.as_micros()).is_some_and(|width| span.as_micros().div_ceil(width.get()) < u128::from(periods))
     }
 
+    /// Whether the period from `start` to `end` may be of this duration and holds
+    /// an instant of `interval`.
+    ///
+    /// Clause 4.5.19.0 has an element for each period "in the time range of the
+    /// query", and the range is no multiple of the duration as a rule: the last
+    /// period of a grid laid from its start ends after it. A period longer than the
+    /// duration is none of the query's. A month is at most 31 days long.
+    #[must_use]
+    pub fn reaches_into(&self, interval: TimeInterval, start: DateTime<Utc>, end: DateTime<Utc>) -> bool {
+        let starts_in_time = interval.closing().is_none_or(|closing| start < *closing);
+        let ends_in_time = interval.opening().is_none_or(|opening| end > *opening);
+        let days = u64::from(self.0.months()) * 31 + u64::from(self.0.days());
+        let longest = u128::from(days) * u128::from(MICROSECONDS_A_DAY) + u128::from(self.0.microseconds());
+        starts_in_time && ends_in_time && (end - start).to_std().is_ok_and(|length| length.as_micros() <= longest)
+    }
+
+    /// Whether the grid laid from `anchor` is known to have a boundary at
+    /// `boundary`: whole durations away on an exact grid, and the anchor itself on a
+    /// calendar one.
+    #[must_use]
+    pub fn lays(&self, anchor: DateTime<Utc>, boundary: DateTime<Utc>) -> bool {
+        let width = match self.grid() {
+            PeriodGrid::Exact => self.0.to_std().and_then(|width| NonZeroU128::new(width.as_micros())),
+            PeriodGrid::Calendar => None,
+        };
+        let apart = (boundary.max(anchor) - boundary.min(anchor)).to_std();
+        boundary == anchor || width.zip(apart.ok()).is_some_and(|(width, apart)| apart.as_micros() % width == 0)
+    }
+
+    /// Whether the grid laid from `anchor` is known to have no boundary at
+    /// `boundary`, which a calendar grid leaves open.
+    #[must_use]
+    pub fn misses(&self, anchor: DateTime<Utc>, boundary: DateTime<Utc>) -> bool {
+        match self.grid() {
+            PeriodGrid::Exact => !self.lays(anchor, boundary),
+            PeriodGrid::Calendar => false,
+        }
+    }
+
     /// Whether the duration is months and nothing else, so every boundary of
     /// its grid is the origin moved by whole months.
     #[must_use]
@@ -139,7 +182,7 @@ mod tests {
         period_grid::PeriodGrid,
         window::TimeInterval,
     };
-    use andromeda_ngsi_ld_lexicon::duration::error::Iso8601DurationError;
+    use andromeda_ngsi_ld_lexicon::{duration::error::Iso8601DurationError, time::date_time::NgsiLdDateTime};
     use pretty_assertions::assert_eq;
 
     #[test]
@@ -261,6 +304,32 @@ mod tests {
         for raw in ["PT1H", "P1D", "P2W", "P1.5D", "P0.5M", "PT1H30M", "P1DT12H", "PT0.5S"] {
             let period = AggregationPeriod::of_parameter(raw).expect("parses").expect("non-zero");
             assert_eq!(period.grid(), PeriodGrid::Exact, "{raw}");
+        }
+    }
+
+    /// Clause 4.5.19.1: a month is as long as the calendar makes it, so a period of
+    /// one may last 31 days, and is never known to start a whole number of them from
+    /// another.
+    #[test]
+    fn a_calendar_period_reaches_as_far_as_its_longest_months() {
+        let month = AggregationPeriod::of_parameter("P1M").expect("a valid duration").expect("a period");
+        let at = |raw: &str| raw.parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        let window = between("2026-01-10T00:00:00Z", "2026-02-15T00:00:00Z");
+        assert!(month.reaches_into(window, at("2026-01-10T00:00:00Z"), at("2026-02-10T00:00:00Z")));
+        assert!(month.reaches_into(window, at("2026-02-10T00:00:00Z"), at("2026-03-10T00:00:00Z")));
+        assert!(!month.reaches_into(window, at("2026-01-10T00:00:00Z"), at("2026-02-11T00:00:00Z")));
+        assert!(month.lays(at("2026-01-10T00:00:00Z"), at("2026-01-10T00:00:00Z")));
+        assert!(!month.lays(at("2026-01-10T00:00:00Z"), at("2026-02-10T00:00:00Z")));
+        assert!(!month.misses(at("2026-01-10T00:00:00Z"), at("2026-02-10T00:00:00Z")));
+    }
+
+    #[test]
+    fn an_exact_grid_has_its_boundaries_whole_durations_apart() {
+        let quarter = AggregationPeriod::of_parameter("PT15M").expect("a valid duration").expect("a period");
+        let at = |raw: &str| raw.parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        for (boundary, laid) in [("2026-01-01T09:45:00Z", true), ("2026-01-01T07:15:00Z", true), ("2026-01-01T09:46:00Z", false)] {
+            assert_eq!(quarter.lays(at("2026-01-01T08:00:00Z"), at(boundary)), laid, "{boundary}");
+            assert_eq!(quarter.misses(at("2026-01-01T08:00:00Z"), at(boundary)), !laid, "{boundary}");
         }
     }
 }

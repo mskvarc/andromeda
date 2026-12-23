@@ -26,7 +26,7 @@ use andromeda_federation::{
     instance_budget::InstanceBudget,
     request::ForwardRetrieveRequest,
     split_entities::SplitEntities,
-    temporal_result::{emptied_at_a_source, merge_temporal_retrieve_results},
+    temporal_result::{SourceNarrowing, merge_temporal_retrieve_results},
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -35,7 +35,6 @@ use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
     error::TemporalError,
-    instance_narrowing::InstanceNarrowing,
     merged_parts::{EntityParts, LocalPart},
     query_reading::QueryReading,
     service::{TemporalRange, TemporalService},
@@ -194,8 +193,8 @@ impl RetrievalRound<'_> {
             }
             RetrievedParts::Merged(answered) => {
                 let local = local.decided_alone().with_instance(self.instance)?;
-                computed_there = SourceAggregates::of(self.params, &answered, |_| local_part == LocalPart::Included);
-                // Clause 5.7.3.4 knows no split entities, so a source is told all of the retrieval but its `pick` and `omit`.
+                computed_there = SourceAggregates::of(&answered, |_| local_part == LocalPart::Included);
+                // Clause 5.7.3.4 knows no split entities, so a source applied the whole retrieval.
                 let narrowing = SourceNarrowing::of(self.params, SplitEntities::Complete)
                     .map_err(TemporalError::from)
                     .with_instance(self.instance)?;

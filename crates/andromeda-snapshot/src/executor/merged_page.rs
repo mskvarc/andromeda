@@ -30,7 +30,10 @@ use crate::{
         temporal_failure::{TemporalStep, temporal_failure},
     },
 };
-use andromeda_federation::{outcome::ForwardedTemporalEntities, temporal_result::merge_temporal_query_results};
+use andromeda_federation::{
+    outcome::ForwardedTemporalEntities,
+    temporal_result::{SourceNarrowing, merge_temporal_query_results},
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     snapshot::ExecutionResultDetails,
@@ -103,11 +106,15 @@ pub(super) async fn reduced_page(
     let mut merged = merge_temporal_query_results(
         parts.held_here,
         parts.answered,
-        TemporalWindow::builder()
-            .interval(pass.interval)
-            .timeproperty(pass.params.timeproperty_or_default())
-            .build(),
-        parts.emptied,
+        SourceNarrowing {
+            window: TemporalWindow::builder()
+                .interval(pass.interval)
+                .timeproperty(pass.params.timeproperty_or_default())
+                .build(),
+            // A capture gathers instances alone.
+            duration: None,
+            emptied: parts.emptied,
+        },
     );
     pass.verdict.narrow(&mut merged);
     if let Err(error) = temporal

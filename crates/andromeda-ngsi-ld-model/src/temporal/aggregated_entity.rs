@@ -38,7 +38,7 @@ use andromeda_ngsi_ld_lexicon::{
     time::rendering::instant_text,
 };
 use andromeda_ngsi_ld_number::JsonNumber;
-use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
+use andromeda_ngsi_ld_query::temporal::{aggregation_period::AggregationPeriod, window::TimeInterval};
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Serialize, Serializer, ser::SerializeSeq};
@@ -274,17 +274,26 @@ impl AggregatedTemporalEntity {
         }
     }
 
-    /// Keep only the periods lying wholly in `interval` (clause 4.11). An
-    /// attribute instance whose every period lies outside it is removed, and
+    /// Keep only the periods of a query over `interval` (clause 4.11): those
+    /// lying wholly in it, and with a `duration` those that hold an instant of it
+    /// and lie on the grid the entity's first period opens, whichever that is. One
+    /// between two of its boundaries overlaps both, and the instances they share
+    /// would count twice.
+    /// An attribute instance whose every period lies outside it is removed, and
     /// an attribute left without an instance with it, as an aggregation of the
     /// window answers no period for either. An instance that names no period
     /// stays: its holder was asked for the window and holds history in it no
     /// method obtains a value for.
-    pub fn retain_periods_within(&mut self, interval: TimeInterval) {
+    pub fn retain_periods_within(&mut self, interval: TimeInterval, duration: Option<AggregationPeriod>) {
+        let grid = duration.zip(self.period_span());
+        let of_the_query = |period: &PeriodBounds| {
+            interval.holds_period(period.start, period.end)
+                || grid.is_some_and(|(duration, span)| duration.reaches_into(interval, period.start, period.end) && !duration.misses(span.start, period.start))
+        };
         self.attrs.retain(|_, instances| {
             instances.retain_mut(|instance| {
                 let named_periods = !instance.periods.is_empty();
-                instance.retain_periods(&|period| interval.holds_period(period.start, period.end));
+                instance.retain_periods(&of_the_query);
                 !(named_periods && instance.periods.is_empty())
             });
             !instances.is_empty()

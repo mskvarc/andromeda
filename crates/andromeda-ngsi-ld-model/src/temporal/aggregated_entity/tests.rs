@@ -10,7 +10,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_number::JsonNumber;
-use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
+use andromeda_ngsi_ld_query::temporal::{aggregation_period::AggregationPeriod, window::TimeInterval};
 use chrono::{DateTime, Utc};
 
 const WEIGHT: &str = "https://uri.etsi.org/ngsi-ld/default-context/weight";
@@ -237,7 +237,7 @@ fn only_the_periods_lying_wholly_in_the_window_are_retained() {
             row.group_keys = vec![GroupKeyValue::Value("KGM".to_owned())];
         }
         let mut aggregated = entity(&rows, &[AggrMethod::TotalCount], depth);
-        aggregated.retain_periods_within(window);
+        aggregated.retain_periods_within(window, None);
         pretty_assertions::assert_eq!(
             aggregated.period_span(),
             Some(period("2026-01-01T03:00:00Z", "2026-01-01T05:00:00Z")),
@@ -245,12 +245,69 @@ fn only_the_periods_lying_wholly_in_the_window_are_retained() {
         );
     }
     let mut outside = entity(&hours(2, 7), &[AggrMethod::TotalCount], 0);
-    outside.retain_periods_within(TimeInterval::After(instant("2026-01-02T00:00:00Z")));
+    outside.retain_periods_within(TimeInterval::After(instant("2026-01-02T00:00:00Z")), None);
     assert!(outside.attrs.is_empty(), "an attribute left without a period is removed");
     pretty_assertions::assert_eq!(outside.period_span(), None);
     let mut unbounded = entity(&hours(2, 7), &[AggrMethod::TotalCount], 0);
-    unbounded.retain_periods_within(TimeInterval::Unbounded);
+    unbounded.retain_periods_within(TimeInterval::Unbounded, None);
     pretty_assertions::assert_eq!(unbounded.period_span(), Some(period("2026-01-01T02:00:00Z", "2026-01-01T07:00:00Z")));
+}
+
+/// Clause 4.5.19.0 has an element for each period "in the time range of the
+/// query". One laid from its start ends after a range that is no multiple of it,
+/// and one laid from elsewhere may start before it. A period that only touches the
+/// range holds none of it, and one longer than the query's is of a source that
+/// answered another query.
+#[test]
+fn a_period_of_the_query_that_reaches_past_the_window_is_retained() {
+    let window = |from: &str, to: &str| TimeInterval::Between {
+        from: instant(from),
+        to: instant(to),
+    };
+    let duration = |raw: &str| AggregationPeriod::of_parameter(raw).expect("a valid duration");
+    let whole = Some(period("2026-01-01T02:00:00Z", "2026-01-01T04:00:00Z"));
+    for (interval, asked, kept) in [
+        (window("2026-01-01T02:00:00Z", "2026-01-01T03:30:00Z"), "PT1H", whole),
+        (window("2026-01-01T02:30:00Z", "2026-01-01T04:00:00Z"), "PT1H", whole),
+        (
+            window("2026-01-01T03:00:00Z", "2026-01-01T04:00:00Z"),
+            "PT1H",
+            Some(period("2026-01-01T03:00:00Z", "2026-01-01T04:00:00Z")),
+        ),
+        (TimeInterval::Before(instant("2026-01-01T03:30:00Z")), "PT1H", whole),
+        (
+            window("2026-01-01T02:00:00Z", "2026-01-01T03:30:00Z"),
+            "PT30M",
+            Some(period("2026-01-01T02:00:00Z", "2026-01-01T03:00:00Z")),
+        ),
+        (
+            window("2026-01-01T02:00:00Z", "2026-01-01T03:30:00Z"),
+            "",
+            Some(period("2026-01-01T02:00:00Z", "2026-01-01T03:00:00Z")),
+        ),
+        (window("2026-01-01T04:00:00Z", "2026-01-01T05:00:00Z"), "PT1H", None),
+        (TimeInterval::Before(instant("2026-01-01T02:00:00Z")), "PT1H", None),
+    ] {
+        let mut aggregated = entity(&hours(2, 4), &[AggrMethod::TotalCount], 0);
+        aggregated.retain_periods_within(interval, duration(asked));
+        pretty_assertions::assert_eq!(aggregated.period_span(), kept, "{interval:?} {asked}");
+    }
+}
+
+/// A source that answers a period between two others would have the instances they
+/// share counted twice.
+#[test]
+fn a_period_between_two_of_the_entitys_own_is_dropped_where_it_reaches_past_the_window() {
+    let window = TimeInterval::Between {
+        from: instant("2026-01-01T03:00:00Z"),
+        to: instant("2026-01-01T04:00:00Z"),
+    };
+    let hour = AggregationPeriod::of_parameter("PT1H").expect("a valid duration");
+    let mut rows = hours(2, 4);
+    rows.push(bucket("2026-01-01T03:30:00Z", "2026-01-01T04:30:00Z"));
+    let mut aggregated = entity(&rows, &[AggrMethod::TotalCount], 0);
+    aggregated.retain_periods_within(window, hour);
+    pretty_assertions::assert_eq!(aggregated.period_span(), Some(period("2026-01-01T03:00:00Z", "2026-01-01T04:00:00Z")));
 }
 
 /// The triples of the method requested in position `method`, ungrouped.
@@ -332,14 +389,14 @@ fn a_window_removes_a_valueless_attribute_only_when_its_periods_lie_outside() {
     let inside = TimeInterval::After(instant("2026-01-01T00:00:00Z"));
     for (interval, held) in [(outside, false), (inside, true)] {
         let mut valueless = entity(&hours(2, 7), &[AggrMethod::Avg], 0);
-        valueless.retain_periods_within(interval);
+        valueless.retain_periods_within(interval, None);
         pretty_assertions::assert_eq!(valueless.holds_instances(), held, "{interval:?}");
     }
     let mut unnamed = entity(&hours(2, 7), &[AggrMethod::Avg], 0);
     for attribute in unnamed.attrs.values_mut().flatten() {
         attribute.periods.clear();
     }
-    unnamed.retain_periods_within(outside);
+    unnamed.retain_periods_within(outside, None);
     assert!(unnamed.holds_instances());
     pretty_assertions::assert_eq!(unnamed.period_span(), None);
 }

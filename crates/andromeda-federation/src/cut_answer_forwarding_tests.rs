@@ -10,6 +10,7 @@ use crate::{
     mock_source::{answer_in_turn, endpoint, received},
     operation::ForwardingOperation,
     outcome::ForwardedTemporalEntities,
+    received_fixture::narrowed,
     refused_aggregate::RefusedAggregate,
     request::{CsrModeFilter, EntityMapInUse, ForwardRetrieveRequest, ForwardTemporalQueryRequest, SourcePaging, TriggeringRequest},
     result_budget::ResultBudget,
@@ -194,7 +195,7 @@ async fn an_entity_and_an_attribute_named_in_a_partial_answer_are_answered() {
         (Answer::Whole, vec![VEHICLE], Vec::new()),
     ] {
         let answers = queried(entities(), answer).await;
-        let merged = merge_temporal_query_results(Vec::new(), answers, window, EmptiedEntity::LeftOut);
+        let merged = merge_temporal_query_results(Vec::new(), answers, narrowed(window, EmptiedEntity::LeftOut));
         assert_eq!(
             merged.iter().filter_map(TemporalHistory::id).map(Identifier::as_str).collect::<Vec<_>>(),
             held,
@@ -203,12 +204,12 @@ async fn an_entity_and_an_attribute_named_in_a_partial_answer_are_answered() {
         assert_eq!(emptied(&merged[0]), without_an_instance, "{answer:?}");
 
         let answers = retrieved(observed_vehicle(), answer).await;
-        let merged = merge_temporal_retrieve_results(None, answers, window, EmptiedEntity::LeftOut).expect("the vehicle");
+        let merged = merge_temporal_retrieve_results(None, answers, narrowed(window, EmptiedEntity::LeftOut)).expect("the vehicle");
         assert_eq!(emptied(&merged), without_an_instance, "{answer:?}");
 
         let answers = retrieved(json!({"id": VEHICLE, "type": "Vehicle", "fuel": []}), answer).await;
         assert_eq!(
-            merge_temporal_retrieve_results(None, answers, window, EmptiedEntity::LeftOut).is_some(),
+            merge_temporal_retrieve_results(None, answers, narrowed(window, EmptiedEntity::LeftOut)).is_some(),
             matches!(answer, Answer::Partial),
             "{answer:?}"
         );

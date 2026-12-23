@@ -1,8 +1,11 @@
-//! Entity versions in the model, for the merge tests.
+//! Entity versions in the model, and what the parts of a history are narrowed to,
+//! for the merge tests.
 
+use crate::temporal_result::SourceNarrowing;
 use andromeda_ngsi_ld_entity::{attribute_instances::AttributeInstances, entity_state::EntityState};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
+use andromeda_ngsi_ld_query::temporal::{emptied_entity::EmptiedEntity, window::TemporalWindow};
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Object, Value, json};
 
 /// The default vocabulary every fixture attribute is named in.
@@ -54,4 +57,14 @@ pub(crate) fn version(id: &str, attributes: &[(&str, Value)]) -> ReceivedState {
 /// How many instances the version holds of the attribute `term`.
 pub(crate) fn instance_count(version: &ReceivedState, term: &str) -> usize {
     version.state.attributes().get(&iri(term)).map_or(0, AttributeInstances::len)
+}
+
+/// The narrowing of the parts of a history read over `window`, `emptied` saying
+/// what an entity without data stands for.
+pub(crate) const fn narrowed(window: TemporalWindow, emptied: EmptiedEntity) -> SourceNarrowing {
+    SourceNarrowing {
+        window,
+        duration: None,
+        emptied,
+    }
 }

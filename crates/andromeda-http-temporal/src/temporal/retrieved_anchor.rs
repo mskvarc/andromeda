@@ -11,9 +11,11 @@
 //! there too. All of it is spared where one holder alone may have the entity, for it
 //! lays its aggregates from the earliest instant itself.
 //!
-//! Aggregates one holder computed from a later instant are asked of it again, over
-//! the window that opens at the earliest one: the same instances, in the periods of
-//! the entity.
+//! Aggregates one holder computed over other periods are asked of it again, over the
+//! window that opens at the earliest instant: the same instances, in the periods of
+//! the entity. A source starts its periods from an Attribute its registration
+//! doesn't list too, which it isn't asked to count, so its periods themselves say
+//! whether they are the entity's.
 
 use crate::temporal::{
     ProblemResponse,
@@ -180,15 +182,21 @@ impl RetrievalRound<'_> {
         let (Some(anchor), Some(duration)) = (parts.anchor, self.params.aggr_period_duration) else {
             return Ok(parts);
         };
+        let laid_elsewhere = |first_period: Option<DateTime<Utc>>| first_period.is_some_and(|start| !duration.lays(anchor, start));
+        let here = match &parts.local.part {
+            RetrievedLocalPart::Held(history) => earliest_period(history),
+            RetrievedLocalPart::Absent | RetrievedLocalPart::Refused(_) => None,
+        };
+        let there = parts.answered.iter().filter_map(earliest_answered).min();
         match holders {
-            Holders::Here if counted_here.is_some_and(|laid| laid > anchor) => {
+            Holders::Here if laid_elsewhere(here) => {
                 let mut again = self.local_history(&laid_from(self.params, anchor), SourceAnswers::Silent).await?;
                 if let (Some(range), Ok(window)) = (&mut again.range, self.params.window()) {
                     range.interval = window.interval;
                 }
                 parts.local = again;
             }
-            Holders::There(registration) if laid_there(&registration).is_some_and(|laid| laid > anchor) => {
+            Holders::There(registration) if laid_elsewhere(there) => {
                 let answered = self.ask_again_from(anchor, aggregation, &registration).await?;
                 if answered.iter().any(|answer| !answer.entities.is_empty()) {
                     parts.answered = answered;
@@ -277,8 +285,7 @@ impl RetrievalRound<'_> {
             },
             ..self
         };
-        let (again, _) = Box::pin(round.first(aggregation)).await?;
-        Ok(again.results)
+        Ok(Box::pin(round.first(aggregation)).await?.results)
     }
 }
 

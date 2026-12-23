@@ -14,7 +14,7 @@ use andromeda_federation::{
     entity_result::temporal_contributions_of,
     outcome::ForwardedTemporalEntities,
     split_entities::SplitEntities,
-    temporal_result::{emptied_at_a_source, merge_temporal_query_results},
+    temporal_result::{SourceNarrowing, merge_temporal_query_results},
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
@@ -104,8 +104,8 @@ pub(crate) fn merge_forwarded_history(
     };
     let entities = match remote {
         RemoteParts::Merged => {
-            let window = params.window().map_err(TemporalError::from).with_instance(instance)?;
-            merge_temporal_query_results(local_entities, sources, window, emptied_at_a_source(params, filtering))
+            let narrowing = SourceNarrowing::of(params, filtering).map_err(TemporalError::from).with_instance(instance)?;
+            merge_temporal_query_results(local_entities, sources, narrowing)
         }
         RemoteParts::RenderedApart => local_entities,
     };
