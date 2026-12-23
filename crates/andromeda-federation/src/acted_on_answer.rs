@@ -15,10 +15,13 @@ pub(crate) enum ActedOnAnswer {
     /// `AlreadyExists` answer to its Create Entity with the Replace Entity or
     /// Update Attributes request its update mode calls for.
     AlreadyExists,
-    /// Clauses 5.7.3.4 and 5.7.4.4: a source judges the aggregates it is asked
-    /// for on its own part alone, so a read it refuses with 400 is followed by
-    /// one for the instances this broker aggregates itself.
-    BadRequest,
+    /// Clauses 5.7.3.4 and 5.7.4.4: a read whose aggregates a source refuses is
+    /// followed by one for the instances this broker aggregates itself. A source
+    /// judges its own part alone and refuses it with 400, and one that supports
+    /// no aggregated representation says so with the 501 of clause 6.3.7, or
+    /// with the 422 clause 6.3.2 gives `OperationNotSupported`: "at a minimum" it
+    /// supports the normalized one.
+    RefusedAggregate,
 }
 
 impl ActedOnAnswer {
@@ -27,7 +30,7 @@ impl ActedOnAnswer {
         match self {
             ActedOnAnswer::NoErrorAnswer => false,
             ActedOnAnswer::AlreadyExists => status.as_u16() == reqwest::StatusCode::CONFLICT.as_u16(),
-            ActedOnAnswer::BadRequest => status.as_u16() == reqwest::StatusCode::BAD_REQUEST.as_u16(),
+            ActedOnAnswer::RefusedAggregate => matches!(status.as_u16(), 400 | 422 | 501),
         }
     }
 }
@@ -44,10 +47,17 @@ mod tests {
     }
 
     #[test]
-    fn bad_request_covers_only_a_400() {
-        assert!(ActedOnAnswer::BadRequest.covers(reqwest::StatusCode::BAD_REQUEST));
-        assert!(!ActedOnAnswer::BadRequest.covers(reqwest::StatusCode::FORBIDDEN));
-        assert!(!ActedOnAnswer::BadRequest.covers(reqwest::StatusCode::INTERNAL_SERVER_ERROR));
+    fn a_refused_aggregate_covers_the_statuses_a_source_refuses_a_representation_with() {
+        for (status, covered) in [
+            (reqwest::StatusCode::BAD_REQUEST, true),
+            (reqwest::StatusCode::UNPROCESSABLE_ENTITY, true),
+            (reqwest::StatusCode::NOT_IMPLEMENTED, true),
+            (reqwest::StatusCode::FORBIDDEN, false),
+            (reqwest::StatusCode::INTERNAL_SERVER_ERROR, false),
+            (reqwest::StatusCode::SERVICE_UNAVAILABLE, false),
+        ] {
+            assert_eq!(ActedOnAnswer::RefusedAggregate.covers(status), covered, "{status}");
+        }
     }
 
     #[test]

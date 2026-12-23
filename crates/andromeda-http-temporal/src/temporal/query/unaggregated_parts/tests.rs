@@ -79,6 +79,7 @@ fn history(sources: Vec<ForwardedTemporalEntities>, refusing: &[&str]) -> Forwar
             source_rows: NonZeroU32::MIN,
         }),
         failing: Vec::new(),
+        declined: None,
         unjudged: Vec::new(),
         undecided: HashSet::new(),
         past_the_cut: Vec::new(),
@@ -249,6 +250,23 @@ async fn a_source_that_refuses_its_latest_instances_too_keeps_its_warning() {
     join_latest(&mut history, self::history(vec![refusal()], &["b"]), &TemporalQueryParameters::default());
     pretty_assertions::assert_eq!(held(&history), vec![(registration("b").to_string(), Vec::new(), 1)]);
     pretty_assertions::assert_eq!(history.refusing, vec![registration("b")]);
+}
+
+/// Clause 6.3.7: a source that refuses the representation supports the
+/// normalized one, so one that gives no instances either failed: the client is
+/// told that alone, and nothing further is asked of it.
+#[tokio::test]
+async fn a_refusing_source_that_fails_to_answer_its_latest_instances_is_failing() {
+    let answer = |status: &str| answered("b", Vec::new(), vec![warning(&format!("returned HTTP {status}"))]);
+    let mut history = history(vec![answer("501")], &["b"]);
+    let mut latest = self::history(vec![answer("503")], &[]);
+    latest.failing = vec![registration("b")];
+    join_latest(&mut history, latest, &TemporalQueryParameters::default());
+    pretty_assertions::assert_eq!(
+        history.sources.iter().flat_map(|source| &source.warnings).collect::<Vec<_>>(),
+        [&warning("returned HTTP 503")]
+    );
+    pretty_assertions::assert_eq!((history.refusing, history.failing), (Vec::new(), vec![registration("b")]));
 }
 
 /// What a source leaves out cannot be told when it does not answer its latest

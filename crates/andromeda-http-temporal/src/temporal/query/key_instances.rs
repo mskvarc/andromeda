@@ -291,6 +291,7 @@ mod tests {
             }),
             refusing: Vec::new(),
             failing: Vec::new(),
+            declined: None,
             unjudged: Vec::new(),
             undecided: HashSet::new(),
             past_the_cut: Vec::new(),

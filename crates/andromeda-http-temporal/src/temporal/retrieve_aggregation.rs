@@ -1,20 +1,19 @@
 //! Aggregating at this broker the entity of a temporal retrieval that is held in more than one part, when the aggregated representation is asked for (clauses 4.5.19 and 5.7.3.4).
 //!
-//! Clause 5.7.3.4 merges each source's answer into S1 "according to the algorithm defined in clause 4.5.5" and builds the representation last, from "the set of Attribute Instances that are in S1": the aggregates are of the merged instances. A holder's aggregate of its own part is the entity's only while no other part exists, so an entity held in more than one part is aggregated here over the instances of every part, this broker's own included. The deployment's [`AggregationGathering`] decides how the instances are asked for: in the one forwarded round, or in a second round once the first showed more than one part, a source refused to aggregate its own, or its aggregates say too little of a requested Attribute to judge it.
+//! Clause 5.7.3.4 merges each source's answer into S1 "according to the algorithm defined in clause 4.5.5" and builds the representation last, from "the set of Attribute Instances that are in S1": the aggregates are of the merged instances. A holder's aggregate of its own part is the entity's only while no other part exists, so an entity held in more than one part is aggregated here over the instances of every part, this broker's own included. The deployment's [`AggregationGathering`] decides how the instances are asked for: in the one forwarded round, or in a second round once the first showed more than one part, a source did not aggregate its own, or its aggregates say too little of a requested Attribute to judge it.
 
 use crate::temporal::{
     ProblemResponse,
     ResultInstanceExt,
     TemporalQueryParameters,
-    aggregate_gap::AggregateGap,
-    collect_temporal_warnings,
-    judging_methods::JudgingMethods,
+    answer_period::SourceAggregates,
     query::{
-        forwarding::forwarding_outcome,
         hub_aggregation::render_merged_instances,
         keyed_local_parts::{KeyedRendering, with_streams_past_the_page},
     },
-    retrieve_local_part::RetrievedLocalPart,
+    retrieve_local_part::{LocalHistory, RetrievedLocalPart},
+    retrieved_anchor::{AnchoredParts, laid_from},
+    retrieved_answers::RetrievedParts,
     retrieved_keys::RetrievedKeys,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -22,11 +21,7 @@ use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{
     FederationService,
     aggregation_gathering::AggregationGathering,
-    forwarded_query::client_query::{ClientQuery, TemporalTraversal},
     instance_budget::InstanceBudget,
-    outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
-    query_forwarding_error::QueryForwardingError,
-    refused_aggregate::RefusedAggregate,
     request::ForwardRetrieveRequest,
     split_entities::SplitEntities,
     temporal_result::{emptied_at_a_source, merge_temporal_retrieve_results},
@@ -78,77 +73,14 @@ pub(crate) struct RetrievalRound<'a> {
     pub(crate) request: ForwardRetrieveRequest<'a>,
     /// The retrieval's parameters.
     pub(crate) params: &'a AdmittedTemporalRequest,
+    /// The instances the sources may answer with, over every request for them.
+    pub(crate) gathered: &'a InstanceBudget,
     /// The request URI a failure names.
     pub(crate) instance: &'a Uri,
 }
 
 impl RetrievalRound<'_> {
-    /// Ask every matching source for its part of the history: the instances of the window when `aggregation` gathers every instance in this round, the representation the client asked for otherwise, with the methods [`JudgingMethods`] adds. Beside the answers comes how their parts are put together.
-    ///
-    /// A source judges its own part, so it refuses the aggregates over an Attribute the client leaves out, one it never recorded, or one whose units it cannot combine. A refusal has every source asked for its instances instead, whose answers and warnings replace the first ones, and the merged instances are judged here.
-    ///
-    /// # Errors
-    ///
-    /// The clause 4.12 `TooManyResults` refusal when the sources answer with more instances than one request gathers, and the classified failure of a forwarding this broker's own store failed.
-    pub(crate) async fn first(
-        self,
-        aggregation: RetrievalAggregation,
-    ) -> Result<(ForwardReadOutcome<ForwardedTemporalEntities>, RetrievalAggregation), ProblemResponse> {
-        let refused = match self.gap() {
-            AggregateGap::Closed => RefusedAggregate::Reported,
-            AggregateGap::Refusal | AggregateGap::Omission => RefusedAggregate::AskedAgain,
-        };
-        let outcome = match aggregation {
-            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) => self.instances().await?,
-            RetrievalAggregation::AsAnswered | RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) => {
-                let judging = self.judging_methods();
-                let asked = judging.asked(self.params);
-                let request = ForwardRetrieveRequest {
-                    client_query: ClientQuery::TemporalRetrieve {
-                        id: self.request.entity_id,
-                        params: &asked,
-                        traversal: TemporalTraversal::WalkedHere,
-                    },
-                    ..self.request
-                };
-                let forwarded = self
-                    .forwarding
-                    .forward_temporal_retrieve(self.target, request, refused)
-                    .await
-                    .map_err(QueryForwardingError::Federation);
-                let outcome = forwarding_outcome(forwarded, self.instance)?;
-                if refused == RefusedAggregate::AskedAgain && !outcome.sources.refusing.is_empty() {
-                    let instances = self.instances().await?;
-                    return Ok((instances, RetrievalAggregation::AtHub(AggregationGathering::EveryInstance)));
-                }
-                outcome
-            }
-        };
-        Ok((outcome, aggregation))
-    }
-
-    /// The methods the sources asked for their aggregates are asked for on this broker's account.
-    fn judging_methods(self) -> JudgingMethods {
-        JudgingMethods::of(self.params, SplitEntities::Complete)
-    }
-
-    /// What the aggregates of the sources leave open. Clause 5.7.3.4 knows no split entities, so `attrs` always travels.
-    fn gap(self) -> AggregateGap {
-        AggregateGap::of(self.params, SplitEntities::Complete)
-    }
-
-    /// Ask every matching source for the instances of the window, each answer read to the end of it.
-    ///
-    /// # Errors
-    ///
-    /// As for [`RetrievalRound::first`].
-    async fn instances(self) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, ProblemResponse> {
-        let budget = InstanceBudget::new(self.forwarding.max_query_instances());
-        let forwarded = self.forwarding.forward_temporal_retrieve_history(self.target, self.request, &budget).await;
-        forwarding_outcome(forwarded, self.instance)
-    }
-
-    /// The entity's history put together from `local`, its local part, and `answered`, what the sources answered the first round with, each part narrowed to `window`. The parts are aggregated here once more than one holds the entity and the aggregated representation is asked for, and merged as answered otherwise. A local part no source holds a part beside is aggregated again over the periods of its page once a source holds the keys of its groups.
+    /// The entity's history put together from `parts`, its local part and what the sources answered the first round with, each narrowed to `window`. The parts are aggregated here once more than one holds the entity and the aggregated representation is asked for, and merged as answered otherwise. A local part no source holds a part beside is aggregated again over the periods of its page once a source holds the keys of its groups.
     ///
     /// # Errors
     ///
@@ -269,47 +201,6 @@ impl RetrievalRound<'_> {
             language_targeting: self.service.language_targeting(),
         }
     }
-
-    /// How the parts of the retrieved entity are put together, given what the sources answered the first round with. Under [`AggregationGathering::OverlapsAgain`] the instances are asked in a second round, whose clause 6.3.17 warnings come back beside the parts, once more than one part holds the entity or the aggregates of the one that does leave a requested Attribute unjudged.
-    ///
-    /// # Errors
-    ///
-    /// The failures of the second round, and the classified failure of expanding a name the retrieval or an answer carries.
-    async fn gather_parts(
-        self,
-        aggregation: RetrievalAggregation,
-        local: LocalPart,
-        mut answered: Vec<ForwardedTemporalEntities>,
-    ) -> Result<(RetrievedParts, Vec<NgsiLdWarning>), ProblemResponse> {
-        let answering = answered.iter().filter(|source| !source.entities.is_empty()).count();
-        let held_parts = answering + usize::from(local == LocalPart::Included);
-        let unjudged = match self.gap() {
-            AggregateGap::Closed | AggregateGap::Refusal => Vec::new(),
-            AggregateGap::Omission => self
-                .service
-                .unjudged_aggregates(answered.iter().flat_map(|source| source.entities.iter()), self.params, self.request.context)
-                .await
-                .with_instance(self.instance)?,
-        };
-        self.judging_methods().leave_out_of(&mut answered);
-        match aggregation {
-            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) if answering > 0 => {
-                Ok((RetrievedParts::AggregatedHere(instance_documents(answered, self.request.entity_id)), Vec::new()))
-            }
-            RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) if held_parts > 1 || !unjudged.is_empty() => {
-                let regathered = self.instances().await?;
-                let warnings = collect_temporal_warnings(&regathered.results);
-                let parts = instance_documents(regathered.results, self.request.entity_id);
-                if parts.is_empty() {
-                    return Ok((RetrievedParts::Merged(answered), warnings));
-                }
-                Ok((RetrievedParts::AggregatedHere(parts), warnings))
-            }
-            RetrievalAggregation::AsAnswered | RetrievalAggregation::AtHub(AggregationGathering::EveryInstance | AggregationGathering::OverlapsAgain) => {
-                Ok((RetrievedParts::Merged(answered), Vec::new()))
-            }
-        }
-    }
 }
 
 /// A retrieved entity put together from its parts.
@@ -322,47 +213,12 @@ pub(crate) struct AssembledHistory {
     pub(crate) contributions: Vec<SourceContribution>,
 }
 
-/// What this broker holds of the retrieved entity.
-pub(crate) struct LocalHistory {
-    /// The part.
-    pub(crate) part: RetrievedLocalPart,
-    /// The range of the page it was read on, when that stops short of the window (clause 6.3.10).
-    pub(crate) range: Option<TemporalRange>,
-}
-
-/// What the parts of a retrieved entity are put together as.
-enum RetrievedParts {
-    /// The answers, merged with the local history as they are.
-    Merged(Vec<ForwardedTemporalEntities>),
-    /// The instances every source answered, aggregated here with the local ones.
-    AggregatedHere(Vec<TemporalDocument>),
-}
-
-/// Every document of `entity_id` that `sources` answered with instances, taken from them; an aggregate holds no
-/// instance, and a document of another entity is no part of the one retrieved, so both are left out.
-pub(super) fn instance_documents(sources: Vec<ForwardedTemporalEntities>, entity_id: &Identifier) -> Vec<TemporalDocument> {
-    sources
-        .into_iter()
-        .flat_map(|source| source.entities)
-        .filter_map(|entity| match entity {
-            TemporalHistory::Instances(document) => Some(document),
-            TemporalHistory::Aggregates(_) => None,
-        })
-        .filter(|document| document.id() == Some(entity_id))
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::{
-        temporal::retrieve_aggregation::{RetrievalAggregation, instance_documents},
-        test_history::held_history,
-    };
-    use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities};
-    use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat};
-    use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
+    use crate::temporal::retrieve_aggregation::RetrievalAggregation;
+    use andromeda_federation::aggregation_gathering::AggregationGathering;
+    use andromeda_ngsi_ld_lexicon::temporal_format::TemporalFormat;
     use andromeda_ngsi_ld_request::{query::temporal::TemporalQueryParameters, representation_parameter::WrittenValue};
-    use sonic_rs::json;
 
     fn asking(format: TemporalFormat) -> TemporalQueryParameters {
         TemporalQueryParameters {
@@ -391,29 +247,5 @@ mod tests {
                 RetrievalAggregation::AsAnswered
             );
         }
-    }
-
-    /// A source may answer an entity other than the one retrieved; only the retrieved entity's instances are
-    /// aggregated.
-    #[tokio::test]
-    async fn only_the_retrieved_entitys_instances_are_aggregated() {
-        let instances = |id: &str| json!({"id": id, "type": "Vehicle", "speed": [{"type": "Property", "value": 1, "observedAt": "2024-01-01T00:00:00Z"}]});
-        let sources = vec![ForwardedTemporalEntities {
-            registration_id: None,
-            mode: ForwardingMode::Inclusive,
-            entities: vec![
-                held_history(instances("urn:ngsi-ld:Vehicle:1")).await,
-                held_history(instances("urn:ngsi-ld:Vehicle:2")).await,
-            ],
-            warnings: Vec::new(),
-            linked_map: None,
-            partial_pages: Vec::new(),
-        }];
-        let retrieved: Identifier = "urn:ngsi-ld:Vehicle:1".parse().expect("a valid identifier");
-        let taken: Vec<String> = instance_documents(sources, &retrieved)
-            .iter()
-            .filter_map(|document| document.id().map(ToString::to_string))
-            .collect();
-        pretty_assertions::assert_eq!(taken, vec![String::from("urn:ngsi-ld:Vehicle:1")]);
     }
 }

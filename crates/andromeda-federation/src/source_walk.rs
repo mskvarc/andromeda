@@ -34,6 +34,7 @@
 
 use crate::{
     FederationService,
+    answer_standing::AnswerStanding,
     error::FederationError,
     forwarding_url::with_offset,
     incomplete_answer::{IncompleteReason, incomplete_answer},
@@ -248,7 +249,7 @@ impl FederationService {
                 (outcome, next)
             }
         };
-        let mut standing = outcome.standing();
+        let mut standing = AnswerStanding::after(&outcome, conditions.acted_on);
         let mut position = AnswerPosition::default();
         let ReadPage { answer, sent: first_sent } = A::read(registration, outcome);
         position.advance(first_sent);
@@ -303,8 +304,9 @@ impl FederationService {
                     // Clause 6.3.17: the entities already gathered stand, and
                     // the failure says the answer is incomplete. A refusal of a
                     // later page is a refusal of the read all the same.
-                    if failure.standing().is_refusal() {
-                        standing = failure.standing();
+                    let refused = AnswerStanding::after(&failure, conditions.acted_on);
+                    if refused.is_refusal() {
+                        standing = refused;
                     }
                     gathered.warnings().extend(failure.warning(&registration.id));
                     break;

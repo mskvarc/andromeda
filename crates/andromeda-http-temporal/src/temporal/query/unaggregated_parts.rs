@@ -39,9 +39,11 @@ use andromeda_federation::{
     aggregation_gathering::AggregationGathering,
     dataset_keeping::DatasetKeeping,
     outcome::ForwardedTemporalEntities,
+    refused_aggregate::declined_altogether,
     source_reach::SourceReach,
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
+use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
@@ -66,7 +68,9 @@ use std::{
 ///
 /// # Errors
 ///
-/// The failures of [`forward_temporal_history`], and the classified failure of
+/// The failures of [`forward_temporal_history`], the Table 6.4.3.2-3
+/// `NotImplemented` answer when the one source holding all the data declined its
+/// aggregates and gives no instances either, and the classified failure of
 /// expanding a name of the `attrs` list.
 pub(super) async fn with_unaggregated_parts(
     service: &TemporalService,
@@ -94,6 +98,9 @@ pub(super) async fn with_unaggregated_parts(
     let latest = query.params.latest_in_window();
     let latest = forward_temporal_history(sources, QueryScope::Distributed, target, &latest, query.context, query.instance).await?;
     if let Some(latest) = latest {
+        if let Some(status) = declined_altogether(history.declined, &latest.refusing, &latest.failing) {
+            return Err(single_source_declined(status, query.instance));
+        }
         // The latest instances are of every dataset, so an answer is silent of an attribute only past its cut.
         let open = undecided_entities(service, (sources.split, DatasetKeeping::Sources), request, &latest).await?;
         join_latest(&mut history, latest, query.params);
@@ -153,7 +160,8 @@ fn asked_for_their_latest<'h>(
 /// `history`, both of the query of `params`.
 ///
 /// What a refusing registration answered is replaced, its refusal included,
-/// unless it refused its latest instances too. Every other registration gains
+/// unless it refused its latest instances too. One that failed to answer them is
+/// failing, and asked for nothing further. Every other registration gains
 /// the entities it did not aggregate, and the warnings it had not given. The
 /// instances of the undecided entities are kept apart, whose aggregates stand,
 /// and an answer cut short leaves them undecided.
@@ -165,6 +173,7 @@ fn join_latest(history: &mut ForwardedHistory, latest: ForwardedHistory, params:
     let ForwardedHistory {
         sources: latest,
         refusing: still_refusing,
+        failing,
         ..
     } = latest;
     let undecided = mem::take(&mut history.undecided);
@@ -177,6 +186,10 @@ fn join_latest(history: &mut ForwardedHistory, latest: ForwardedHistory, params:
         .collect();
     let whole = !latest.iter().any(ForwardedTemporalEntities::stops_short);
     let recovered: Vec<Identifier> = history.refusing.extract_if(.., |registration| !still_refusing.contains(registration)).collect();
+    // clone: the registration is among those whose refusal is replaced as well
+    history
+        .failing
+        .extend(recovered.iter().filter(|registration| failing.contains(registration)).cloned());
     history
         .sources
         .retain(|source| source.registration_id.as_ref().is_none_or(|registration| !recovered.contains(registration)));

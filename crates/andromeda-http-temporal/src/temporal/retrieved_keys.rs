@@ -5,7 +5,9 @@ use crate::temporal::{
     ResultInstanceExt,
     collect_temporal_warnings,
     query::forwarding::forwarding_outcome,
-    retrieve_aggregation::{RetrievalRound, instance_documents},
+    retrieve_aggregation::RetrievalRound,
+    retrieved_answers::instance_documents,
+    scope_histories::gather_scope_histories,
 };
 use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{

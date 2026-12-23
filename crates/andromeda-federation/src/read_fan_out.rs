@@ -23,7 +23,6 @@ use andromeda_ngsi_ld_model::{
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
 };
 use futures::StreamExt;
-use http::StatusCode;
 use url::Url;
 
 /// One forwarded read, resolved to the request it sends: a GET (queryEntity or
@@ -121,7 +120,7 @@ impl FederationService {
                 ForwardedRead::Get(url) => self.forward_get(source, url, cacheability).await,
                 ForwardedRead::PostQuery { url, body } => self.forward_post_query(source, url, &body).await,
             };
-            let standing = outcome.standing();
+            let standing = AnswerStanding::after(&outcome, acted_on);
             let entry = read(&registration, outcome);
             SourceAnswer {
                 mode: registration.access.mode.unwrap_or_default(),
@@ -172,10 +171,9 @@ pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>, m
         // 501 when it cannot serve the representation, and that answer is
         // the operation's. An inclusive source declining is a clause 6.3.17
         // warning instead, because the rest of the data is still served.
-        (Some(only), None) if matched == 1 && matches!(only.mode, ForwardingMode::Exclusive | ForwardingMode::Redirect) => match only.standing {
-            AnswerStanding::ErrorStatus(status) if status == StatusCode::NOT_IMPLEMENTED.as_u16() => Some(status),
-            AnswerStanding::Answered | AnswerStanding::ErrorStatus(_) | AnswerStanding::NoAnswer => None,
-        },
+        (Some(only), None) if matched == 1 && matches!(only.mode, ForwardingMode::Exclusive | ForwardingMode::Redirect) => {
+            only.standing.declined_representation()
+        }
         (None | Some(_), _) => None,
     };
     let refusing = registrations_standing(&answers, AnswerStanding::is_refusal);
@@ -314,7 +312,7 @@ mod tests {
     #[test]
     fn a_registration_whose_source_answers_400_is_refusing_and_one_that_failed_failing() {
         let refused = |name: &str| SourceAnswer {
-            standing: AnswerStanding::ErrorStatus(400),
+            standing: AnswerStanding::Refused(400),
             ..read_of(name, None)
         };
         let failed = SourceAnswer {

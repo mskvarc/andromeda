@@ -157,6 +157,36 @@ async fn a_write_after_a_timed_out_read_is_declined_by_a_registration_that_sets_
     pretty_assertions::assert_eq!(received(&source).await.len(), 1);
 }
 
+/// Clause 6.3.7 has a source that supports no aggregated representation refuse it
+/// with 501, so the read of its instances that follows is not held back, and one
+/// that refuses those failed.
+#[tokio::test]
+async fn a_read_after_a_refused_aggregate_reaches_a_registration_that_sets_a_cooldown() {
+    for status in [StatusCode::BAD_REQUEST, StatusCode::UNPROCESSABLE_ENTITY, StatusCode::NOT_IMPLEMENTED] {
+        for (acted_on, sent) in [(ActedOnAnswer::RefusedAggregate, 2), (ActedOnAnswer::NoErrorAnswer, 1)] {
+            let source = MockServer::builder().start().await;
+            Mock::given(method("GET"))
+                .and(path(READ_PATH))
+                .respond_with(ResponseTemplate::new(status))
+                .mount(&source)
+                .await;
+            let registration = registration(&source, &json!({"cooldown": 60_000}));
+            let service = service(&registration);
+            let context = ContextSpec::none();
+            for _ in 0..2 {
+                let read = SourceRead::builder()
+                    .registration(&registration)
+                    .inbound(&context)
+                    .triggering(TriggeringRequest::default())
+                    .acted_on(acted_on)
+                    .build();
+                service.forward_get(read, Ok(read_url(&source)), Cacheability::Uncacheable).await;
+            }
+            pretty_assertions::assert_eq!(received(&source).await.len(), sent, "{status} under {acted_on:?}");
+        }
+    }
+}
+
 #[tokio::test]
 async fn a_subscription_copy_after_a_timed_out_read_reaches_a_registration_that_sets_no_cooldown() {
     let source = stalling_source().await;

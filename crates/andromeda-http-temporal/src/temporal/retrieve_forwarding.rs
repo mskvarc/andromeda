@@ -37,6 +37,7 @@ use andromeda_federation::{
     FederationService,
     entity_result::temporal_contributions_of,
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
+    instance_budget::InstanceBudget,
     request::{EntityMapInUse, ForwardRetrieveRequest, TriggeringRequest},
     source_reach::SourceReach,
 };
@@ -181,6 +182,7 @@ pub(crate) async fn distributed_retrieval(
         map_use,
     } = sources;
     let aggregation = RetrievalAggregation::of(params, forwarding.aggregation_gathering());
+    let gathered = InstanceBudget::new(forwarding.max_query_instances());
     let round = RetrievalRound {
         service,
         forwarding,
@@ -199,12 +201,15 @@ pub(crate) async fn distributed_retrieval(
             entity_map: EntityMapInUse::from(&map_use),
         },
         params,
+        gathered: &gathered,
         instance,
     };
-    let (forwarded, aggregation) = round.first(aggregation).await?;
+    let mut forwarded = round.first(aggregation).await?;
     if let Some(status) = forwarded.sources.single_source_status {
         return Err(single_source_declined(status, instance));
     }
+    round.refuse_unrecorded(aggregation, &mut forwarded).await?;
+    let forwarded = forwarded;
     let mut warnings = collect_temporal_warnings(&forwarded.results);
     // Capture which registration returned which entity, and with which map,
     // before the merge (clauses 5.2.39 and 5.5.14).

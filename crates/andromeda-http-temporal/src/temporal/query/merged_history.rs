@@ -81,6 +81,7 @@ pub(crate) fn merge_forwarded_history(
         budget,
         refusing: _,
         failing: _,
+        declined: _,
         unjudged: _,
         undecided: _,
         past_the_cut: _,

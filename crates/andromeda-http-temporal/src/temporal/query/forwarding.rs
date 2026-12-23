@@ -162,6 +162,10 @@ pub(crate) struct ForwardedHistory {
     pub(crate) refusing: Vec<Identifier>,
     /// The registrations whose source gave no answer that can be read.
     pub(crate) failing: Vec<Identifier>,
+    /// The 501 with which the one source holding all of the data declined its
+    /// aggregates (clause 6.3.7), which stands for the query when it gives no
+    /// instances either.
+    pub(crate) declined: Option<u16>,
     /// The entities whose aggregates say too little of a requested Attribute
     /// to judge it; empty where none was looked for.
     pub(crate) unjudged: Vec<Identifier>,
@@ -217,7 +221,8 @@ pub(crate) fn too_many_results(exceeded: ResultBudgetExceeded, instance: &Uri) -
 /// The clause 4.12 `TooManyResults` refusal when the sources' answers exceed
 /// the budget,
 /// and the Table 6.4.3.2-3 `NotImplemented` answer when the one source holding
-/// all the data declined the requested representation.
+/// all the data declined the requested representation and is not asked for its
+/// instances instead.
 pub(crate) async fn forward_temporal_history(
     sources: TemporalForwarding<'_>,
     scope: QueryScope,
@@ -279,13 +284,14 @@ pub(crate) async fn forward_temporal_history(
         )
         .await;
     let outcome = forwarding_outcome(forwarded, instance)?;
-    match outcome.sources.single_source_status {
-        Some(status) => Err(single_source_declined(status, instance)),
-        None => Ok(Some(ForwardedHistory {
+    match (outcome.sources.single_source_status, refused) {
+        (Some(status), RefusedAggregate::Reported) => Err(single_source_declined(status, instance)),
+        (declined, RefusedAggregate::Reported | RefusedAggregate::AskedAgain) => Ok(Some(ForwardedHistory {
             sources: outcome.results,
             budget,
             refusing: outcome.sources.refusing,
             failing: outcome.sources.failing,
+            declined,
             unjudged: Vec::new(),
             undecided: HashSet::new(),
             past_the_cut: Vec::new(),

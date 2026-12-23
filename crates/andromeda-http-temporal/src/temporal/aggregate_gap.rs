@@ -1,7 +1,9 @@
 //! What a source's own aggregates leave open about its part of a history
 //! (clauses 5.7.3.4 and 5.7.4.4).
 //!
-//! A source judges the aggregates it is asked for on its own part. It refuses
+//! A source may support no aggregated representation at all and refuse it
+//! (clause 6.3.7), with its instances there to be asked for. One that does
+//! judges the aggregates it is asked for on its own part. It refuses
 //! a method over an Attribute it never recorded or recorded in units it cannot
 //! combine, or answers a query without the entity it cannot aggregate. That says nothing about the merged entity, whose refusal is this
 //! broker's to raise, and nothing about an Attribute the client leaves out.
