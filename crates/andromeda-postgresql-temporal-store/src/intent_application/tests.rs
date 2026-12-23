@@ -988,23 +988,34 @@ fn a_deletion_of_an_entity_without_evolution_records_nothing() {
     }
 }
 
-/// A sibling stream or claim is probed by the key of the intent's own Entity,
-/// so no plan can read every row of an attribute for each entry.
-#[test]
-fn every_sibling_stream_and_claim_probe_is_keyed_by_the_entity_of_the_intent() {
-    let key = r#"(SELECT "ie"."entity_key" FROM "entities" AS "ie" WHERE "ie"."id" = "i"."entity_id")"#;
-    let released = rendered_steps()
+/// The statement of `steps` releasing the claims of the replaced instances.
+fn releasing(steps: Vec<(StepRole, String)>) -> String {
+    steps
         .into_iter()
         .map(|(_, sql)| sql)
-        .find(|sql| sql.starts_with(r#"DELETE FROM "attribute_history_instance_claims""#))
-        .expect("a claim release");
-    for (probe, sql) in [
-        (r#""s2"."entity_key" = "#, in_role(StepRole::Replace)),
-        (r#""attribute_history_instance_claims"."entity_key" = "#, released),
-    ] {
-        assert!(sql.contains(&format!("{probe}{key}")), "{sql}");
-        assert!(!sql.contains(&format!(r#"{probe}"te"."entity_key""#)), "{sql}");
-    }
+        .find(|sql| sql.contains(r#"DELETE FROM "attribute_history_instance_claims""#))
+        .expect("a claim release")
+}
+
+/// A sibling stream is probed by the key of the intent's own Entity, so no
+/// plan can read every stream of an attribute for each entry.
+#[test]
+fn every_sibling_stream_probe_is_keyed_by_the_entity_of_the_intent() {
+    let key = r#"(SELECT "ie"."entity_key" FROM "entities" AS "ie" WHERE "ie"."id" = "i"."entity_id")"#;
+    let sql = in_role(StepRole::Replace);
+    assert!(sql.contains(&format!(r#""s2"."entity_key" = {key}"#)), "{sql}");
+    assert!(!sql.contains(r#""s2"."entity_key" = "te"."entity_key""#), "{sql}");
+}
+
+/// The release gathers the claims it deletes from the entries first and joins
+/// nothing: a delete joined to the entries carries each intent with all its
+/// entries beside every claim, which costs the square of their number.
+#[test]
+fn the_claims_of_the_replaced_instances_are_released_without_a_join_to_the_entries() {
+    assert_named_snapshot!(
+        "intent-application-the-claims-of-the-replaced-instances-are-released-without-a-join-to-the-entries",
+        step_text(&drain(), None, StepStatement::ReleasedClaims)
+    );
 }
 
 /// The stream an entry extends is looked up behind `OFFSET 0` by its whole
@@ -1137,11 +1148,7 @@ fn every_statement_reading_attribute_entries_judges_the_ends_of_an_instance_by_t
     ] {
         assert!(sql.contains(JUDGED), "{sql}");
     }
-    let released = rendered_steps()
-        .into_iter()
-        .map(|(_, sql)| sql)
-        .find(|sql| sql.starts_with(r#"DELETE FROM "attribute_history_instance_claims""#))
-        .expect("a claim release");
+    let released = releasing(rendered_steps());
     assert!(released.contains(JUDGED), "{released}");
 }
 
@@ -1156,21 +1163,14 @@ fn attribute_part(sql: &str) -> &str {
 /// source once for them, in the drain and in a commit alike.
 #[test]
 fn every_statement_reading_attribute_entries_reads_its_source_once() {
-    let released = |steps: Vec<(StepRole, String)>| {
-        steps
-            .into_iter()
-            .map(|(_, sql)| sql)
-            .find(|sql| sql.starts_with(r#"DELETE FROM "attribute_history_instance_claims""#))
-            .expect("a claim release")
-    };
     for (sql, source) in [
         (writing("attribute_history"), "\"temporal_append_intents\""),
         (writing("attribute_history_instance_claims"), "\"temporal_append_intents\""),
         (in_role(StepRole::Replace), "\"temporal_append_intents\""),
-        (released(rendered_steps()), "\"temporal_append_intents\""),
+        (releasing(rendered_steps()), "\"temporal_append_intents\""),
         (writing_in(commit_steps(), "attribute_history"), "::temporal_intent[]"),
         (writing_in(commit_steps(), "attribute_history_instance_claims"), "::temporal_intent[]"),
-        (released(commit_steps()), "::temporal_intent[]"),
+        (releasing(commit_steps()), "::temporal_intent[]"),
     ] {
         assert_eq!(attribute_part(&sql).matches(source).count(), 1, "{sql}");
     }

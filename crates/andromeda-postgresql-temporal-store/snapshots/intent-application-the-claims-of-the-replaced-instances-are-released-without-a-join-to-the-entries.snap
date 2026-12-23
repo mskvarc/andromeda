@@ -1,0 +1,90 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/intent_application/tests.rs
+---
+WITH
+"released" AS MATERIALIZED (
+  SELECT
+    "te"."entity_key",
+    "e"."attribute_name_key" AS "attribute_name_key",
+    "e"."verbatim_instance_id" AS "verbatim_instance_id"
+  FROM
+    (
+      SELECT
+        *,
+        MIN(
+          (
+            CASE
+              WHEN (cardinality("entity_type_name_keys") > 0) THEN "intent_key"
+            END
+          )
+        ) OVER (
+          PARTITION BY
+            "entity_id") AS "first_typed_intent"
+      FROM
+        "temporal_append_intents"
+      WHERE
+        "intent_key" = ANY($1)
+    ) AS "i",
+    UNNEST("i"."entries")
+  WITH
+  ORDINALITY AS "e",
+  "entities" AS "te"
+  WHERE
+    "te"."id" = "i"."entity_id"
+    AND "te"."evolution_created_at" IS NOT NULL
+    AND "e"."entry_kind" IN ($2, $3)
+    AND (
+      NOT (
+        "e"."entry_kind" = $4
+        AND "te"."entity_key" = ANY($5)
+        AND (
+          "i"."first_typed_intent" IS NULL
+          OR "i"."first_typed_intent" > "i"."intent_key"
+        )
+      )
+    )
+    AND "e"."verbatim_instance_id" IS NOT NULL
+)
+DELETE FROM
+  "attribute_history_instance_claims"
+WHERE
+  "attribute_history_instance_claims"."entity_key" = ANY(
+    ARRAY (
+      SELECT DISTINCT
+        "released"."entity_key"
+      FROM
+        "released"
+    )
+  )
+  AND "attribute_history_instance_claims"."attribute_name_key" = ANY(
+    ARRAY (
+      SELECT DISTINCT
+        "released"."attribute_name_key"
+      FROM
+        "released"
+    )
+  )
+  AND "attribute_history_instance_claims"."verbatim_instance_id" = ANY(
+    ARRAY (
+      SELECT DISTINCT
+        "released"."verbatim_instance_id"
+      FROM
+        "released"
+    )
+  )
+  AND (
+    (
+      (
+        "attribute_history_instance_claims"."entity_key",
+        "attribute_history_instance_claims"."attribute_name_key",
+        "attribute_history_instance_claims"."verbatim_instance_id"
+      ) IN (
+        SELECT
+          "released"."entity_key",
+          "released"."attribute_name_key",
+          "released"."verbatim_instance_id"
+        FROM
+          "released"
+      )
+    ) IS TRUE
+  )

@@ -66,6 +66,11 @@ struct S2;
 #[iden = "sought"]
 struct Sought;
 
+/// The instances whose claims the entries stake again, `released`.
+#[derive(Iden, Clone, Copy)]
+#[iden = "released"]
+struct Released;
+
 /// The attribute entries the application records whose write supplied their
 /// `instanceId`.
 fn supplied_entries(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
@@ -96,7 +101,9 @@ fn sought_instances(source: &StagedSource, schema: Option<&DynIden>) -> SelectSt
 /// read, which its index narrows by, and the row as a whole is tested on what
 /// the arrays admit. PostgreSQL runs each part once. Joined to the entries, the
 /// table is read by a plan that follows estimates of a set the planner cannot
-/// count.
+/// count, and a delete carries every joined relation whole beside each row, the
+/// intent with all its entries among them, which costs the square of their
+/// number.
 fn among_gathered<const N: usize>(row: [SimpleExpr; N], gathered: [SimpleExpr; N], from: impl Fn() -> SelectStatement) -> Condition {
     // clone: each value is selected alone and beside the others.
     let whole = from().exprs(gathered.clone()).take();
@@ -159,21 +166,29 @@ pub(crate) fn replaced_instances_statement(source: &StagedSource, schema: Option
 /// so a replacement is not refused as a conflict with the instance it
 /// replaces.
 pub(crate) fn released_claims_statement(source: &StagedSource, schema: Option<&DynIden>) -> DeleteStatement {
-    let mut released = supplied_entries(source, schema);
-    released
-        .expr(Expr::val(1))
-        .and_where(Expr::col((AttributeHistoryInstanceClaims::Table, AttributeHistoryInstanceClaims::EntityKey)).eq(intent_entity_key(schema)))
-        .and_where(
-            Expr::col((AttributeHistoryInstanceClaims::Table, AttributeHistoryInstanceClaims::AttributeNameKey)).equals((E, TemporalEntry::AttributeNameKey)),
-        )
-        .and_where(
-            Expr::col((AttributeHistoryInstanceClaims::Table, AttributeHistoryInstanceClaims::VerbatimInstanceId))
-                .equals((E, TemporalEntry::VerbatimInstanceId)),
-        );
+    let mut supplied = supplied_entries(source, schema);
+    supplied
+        .column((Te, Entities::EntityKey))
+        .expr_as(entry(TemporalEntry::AttributeNameKey), TemporalEntry::AttributeNameKey)
+        .expr_as(entry(TemporalEntry::VerbatimInstanceId), TemporalEntry::VerbatimInstanceId);
+    let claim = |column: AttributeHistoryInstanceClaims| Expr::col((AttributeHistoryInstanceClaims::Table, column));
     Query::delete()
         .from_table(qualified(schema, AttributeHistoryInstanceClaims::Table))
-        .and_where(Expr::exists(released))
-        .to_owned()
+        .cond_where(among_gathered(
+            [
+                claim(AttributeHistoryInstanceClaims::EntityKey),
+                claim(AttributeHistoryInstanceClaims::AttributeNameKey),
+                claim(AttributeHistoryInstanceClaims::VerbatimInstanceId),
+            ],
+            [
+                Expr::col((Released, Entities::EntityKey)),
+                Expr::col((Released, TemporalEntry::AttributeNameKey)),
+                Expr::col((Released, TemporalEntry::VerbatimInstanceId)),
+            ],
+            || Query::select().from(Released).take(),
+        ))
+        .with_cte(materialized(supplied, Released))
+        .take()
 }
 
 /// The recorded attribute entries under `claimed`, each beside the identifier an
