@@ -16,6 +16,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
+    dataset_selector::DatasetSelector,
     filter::language_targeting::LanguageTargeting,
     projection::instance_system_times::InstanceSystemTimes,
     source_merge::SourceMerge,
@@ -92,12 +93,14 @@ impl SplitReading {
         }
     }
 
-    /// The list the merge reduces the entities by: none while the held-back
-    /// filters have still to decide on the whole merged entities.
-    pub(crate) const fn merge_list<'q>(&self, list: AnswerList<'q>) -> AnswerList<'q> {
+    /// The list the merge reduces the entities by, `named` being the
+    /// `datasetId`s of the query: none while the held-back filters have still
+    /// to decide on the whole merged entities, and otherwise the one each
+    /// holder has selected its entities by.
+    pub(crate) const fn merge_list<'q>(&self, list: AnswerList<'q>, named: &[DatasetSelector]) -> AnswerList<'q> {
         match self.deferred {
             Some(_) => AnswerList::UNRESTRICTED,
-            None => list,
+            None => list.selected_at_holders(named),
         }
     }
 
@@ -131,6 +134,7 @@ impl SplitReading {
 #[cfg(test)]
 mod tests {
     use crate::entity::{query_forwarding::ForwardedQueryResults, split_reading::SplitReading};
+    use andromeda_entity::query::answer_list::AnswerList;
     use andromeda_federation::{
         outcome::ForwardedEntities,
         result_budget::{ResultBudget, ResultLimits},
@@ -141,11 +145,13 @@ mod tests {
     use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, query::body::Query, registration::forwarding_mode::ForwardingMode};
     use andromeda_ngsi_ld_query::{
         candidate_filters::CandidateFilters,
+        dataset_selector::DatasetSelector,
         filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, language_targeting::LanguageTargeting},
-        projection::instance_system_times::InstanceSystemTimes,
+        projection::{expanded_projection::ExpandedProjection, instance_system_times::InstanceSystemTimes, projected_members::ProjectedMembers},
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation, parameters::EntityQueryParameters};
+    use iri_rs::IriBuf;
     use sonic_rs::json;
     use std::num::NonZeroU32;
 
@@ -237,6 +243,27 @@ mod tests {
         assert!(!reading.is_split());
         pretty_assertions::assert_eq!(page_read.filters, CandidateFilters::Applied);
         pretty_assertions::assert_eq!(reading.map_listing(page_read).filters, CandidateFilters::Applied);
+    }
+
+    /// Clause 5.7.2.4: "it shall contain at least one of the Attributes in the
+    /// projection Attribute list" is read over every dataset, and a source told
+    /// the list and the `datasetId`s has read it before it left out the
+    /// instances of the others. A bare entity is then one it selected, and
+    /// without a `datasetId` one that holds no listed Attribute.
+    #[test]
+    fn a_bare_entity_of_a_source_is_answered_under_attrs_beside_a_dataset() {
+        let speed = [IriBuf::new("https://example.com/speed".to_owned()).expect("a valid IRI")];
+        let projection = ExpandedProjection::default();
+        let list = AnswerList::new(&projection, &speed, &ProjectedMembers::Unconditional);
+        let mut query = filtered();
+        let reading = SplitReading::of(&mut query, CandidateFilters::Applied, Some(&forwarded(vec![vehicle()])));
+        let named: [DatasetSelector; 1] = ["urn:ngsi-ld:Dataset:a".parse().expect("a valid dataset selector")];
+        for (named, answered) in [(named.as_slice(), 1), (&[], 0)] {
+            let merged = forwarded(vec![vehicle()])
+                .merge_onto(Vec::new(), reading.merge_list(list, named))
+                .expect("a merge within its budget");
+            pretty_assertions::assert_eq!(merged.entities.len(), answered, "{named:?}");
+        }
     }
 
     /// How the local page read of a query takes its instances' own system

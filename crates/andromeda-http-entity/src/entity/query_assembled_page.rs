@@ -34,6 +34,7 @@ use andromeda_linked_retrieval::{plan::JoinPlan, typed::TypedEntities};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity::Entity;
+use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use axum::http::Uri as HttpUri;
@@ -80,7 +81,7 @@ pub(crate) async fn answer_assembled_page(
         entities,
         warnings,
         contributions,
-    } = merge_contributions(local.versions, forwarded, reading.merge_list(list), uri)?;
+    } = merge_contributions(local.versions, forwarded, reading.merge_list(list, named_datasets(answering.query)), uri)?;
     let map_listing = reading.map_listing(local_query);
     let split_entities = reading.is_split();
     let versions = reading.answered(service, answering.target, entities, list, local_query, uri).await?;
@@ -155,9 +156,15 @@ async fn compacted_page(
     let read = VersionRead {
         id_override: None,
         sys_attrs,
-        dataset_ids: query.dataset_id.as_deref().unwrap_or_default(),
+        dataset_ids: named_datasets(query),
     };
     service.compact_versions(versions, &read, context).await.with_entity_instance(instance)
+}
+
+/// The `datasetId`s `query` names, none when it answers the instances of every
+/// dataset (clause 4.5.5).
+fn named_datasets(query: &EntityQueryParameters) -> &[DatasetSelector] {
+    query.dataset_id.as_deref().unwrap_or_default()
 }
 
 /// Fold what the context sources contributed onto the entities this broker

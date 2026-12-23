@@ -52,6 +52,7 @@ mod n_snp_cre_9533;
 mod n_snp_cre_9535;
 mod n_snp_cre_9536;
 mod n_snp_cre_9537;
+mod n_snp_cre_9862;
 mod o_snp_cre_8165;
 mod o_snp_cre_8166;
 mod o_snp_cre_8167;

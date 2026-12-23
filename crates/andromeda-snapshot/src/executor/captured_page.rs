@@ -32,7 +32,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
-use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
+use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelector, entity::compiled::CompiledEntityQuery};
 use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingExceeded;
 use andromeda_ngsi_ld_request::deferred_split_filters::DeferredSplitFilters;
 use chrono::{DateTime, Utc};
@@ -117,6 +117,32 @@ pub(super) struct CaptureSelection<'q> {
     /// The datasets the query selects instances of, `None` when it names
     /// none.
     pub(super) dataset_ids: Option<&'q [DatasetSelector]>,
+}
+
+impl<'q> CaptureSelection<'q> {
+    /// What selects and narrows the entities the capture of `compiled` holds,
+    /// under the filters held back as `deferred`.
+    ///
+    /// A source told the whole query has selected its entities by the Attribute
+    /// list before it kept the instances of `dataset_ids` alone (clause
+    /// 5.7.2.4), and one of a query with filters held back was told neither.
+    pub(super) fn of(
+        compiled: &'q CompiledEntityQuery,
+        deferred: Option<DeferredSplitFilters>,
+        dataset_ids: Option<&'q [DatasetSelector]>,
+        context: &'q ContextSpec,
+    ) -> CaptureSelection<'q> {
+        let list = AnswerList::of(compiled);
+        CaptureSelection {
+            list: match deferred {
+                Some(_) => list,
+                None => list.selected_at_holders(dataset_ids.unwrap_or_default()),
+            },
+            deferred,
+            context,
+            dataset_ids,
+        }
+    }
 }
 
 impl SnapshotExecutor {
@@ -206,14 +232,16 @@ fn branch_states(
 #[cfg(test)]
 mod tests {
     use crate::executor::{
-        captured_page::{CandidateEntity, StateOrigin, branch_states, remove_expired},
+        captured_page::{CandidateEntity, CaptureSelection, StateOrigin, branch_states, remove_expired},
         forwarded_capture::ForwardedCapture,
     };
+    use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::time::{date_time::NgsiLdDateTime, system_instant::SystemInstant};
     use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
-    use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
+    use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelector, entity::compiled::CompiledEntityQuery, entity_selection::EntitySelection};
     use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingLimit;
+    use andromeda_ngsi_ld_request::deferred_split_filters::DeferredSplitFilters;
     use chrono::{DateTime, Utc};
     use sonic_rs::{Value, json};
     use std::num::NonZeroUsize;
@@ -246,6 +274,16 @@ mod tests {
             state: EntityState::from_slice(node.to_string().as_bytes()).expect("a stored state"),
             system_times: EntitySystemTimes::default(),
             origin,
+        }
+    }
+
+    /// The Vehicle as a source answers it once it kept no instance of it.
+    fn bare() -> CandidateEntity {
+        let node = json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.org/Vehicle"]}]);
+        CandidateEntity {
+            state: EntityState::from_slice(node.to_string().as_bytes()).expect("a stored state"),
+            system_times: EntitySystemTimes::default(),
+            origin: StateOrigin::Received,
         }
     }
 
@@ -282,6 +320,26 @@ mod tests {
         remove_expired(&mut candidates, instant("2026-01-01T00:00:00Z"));
         assert!(!candidates[0].state.attributes().contains(SPEED));
         assert!(candidates[0].state.attributes().contains(BRAND));
+    }
+
+    /// Clause 5.7.2.4: a source told the Attribute list and the `datasetId`s
+    /// answers an entity bare where it holds a listed attribute in another
+    /// dataset, and the capture holds it. A source of a query with filters held
+    /// back was told neither, so a bare entity has no listed attribute.
+    #[test]
+    fn a_bare_entity_of_a_source_told_the_whole_query_is_captured() {
+        let compiled = CompiledEntityQuery::builder()
+            .selection(EntitySelection::builder().attrs(vec![SPEED.parse().expect("a valid IRI")]).build())
+            .build();
+        let (named, context) = (selection(), ContextSpec::core_only());
+        for (deferred, dataset_ids, captured) in [
+            (None, Some(named.as_slice()), 1),
+            (None, None, 0),
+            (Some(DeferredSplitFilters::default()), Some(named.as_slice()), 0),
+        ] {
+            let selection = CaptureSelection::of(&compiled, deferred, dataset_ids, &context);
+            pretty_assertions::assert_eq!(selection.list.answered(vec![bare()], Utc::now()).len(), captured, "{dataset_ids:?}");
+        }
     }
 
     /// A local state no source contributed to keeps the times it was stored

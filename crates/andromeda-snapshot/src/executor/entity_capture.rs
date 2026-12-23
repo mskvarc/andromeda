@@ -55,7 +55,7 @@ use crate::{
     },
 };
 use andromeda_context_space::snapshot_target::SnapshotTarget;
-use andromeda_entity::query::{EntityQueryService, answer_list::AnswerList, local_read::LocalRead};
+use andromeda_entity::query::{EntityQueryService, local_read::LocalRead};
 use andromeda_failure_classification::{
     forwarding_failure::classify_federation_error,
     parameter_failure::classify_parameter_error,
@@ -199,12 +199,7 @@ impl SnapshotExecutor {
             branch,
             snapshot_id,
             index,
-            selection: CaptureSelection {
-                deferred,
-                list: AnswerList::of(&compiled),
-                context,
-                dataset_ids: params.dataset_id.as_deref(),
-            },
+            selection: CaptureSelection::of(&compiled, deferred, params.dataset_id.as_deref(), context),
             forwarded: ForwardedCapture::new(self.attribute_nesting),
         };
         // The local entities are walked by keyset over their identifier rather
