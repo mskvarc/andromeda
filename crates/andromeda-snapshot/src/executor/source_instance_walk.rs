@@ -156,6 +156,12 @@ impl SourceInstanceWalk {
         });
     }
 
+    /// The cut of the current pass reached least far, `None` while every answer
+    /// of it is complete.
+    pub(crate) const fn pass_cut(&self) -> Option<DateTime<Utc>> {
+        self.pass_cut
+    }
+
     /// End the current pass: the window the next one reads, or `None` when
     /// every answer of the pass was complete or no instant of the window is
     /// left past its cut.

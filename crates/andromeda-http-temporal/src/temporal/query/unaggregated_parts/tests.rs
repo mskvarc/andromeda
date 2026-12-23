@@ -2,7 +2,6 @@ use crate::{
     temporal::{
         aggregate_gap::AggregateGap,
         query::{
-            dataset_keeping::DatasetKeeping,
             forwarding::ForwardedHistory,
             unaggregated_parts::{asked_for_their_latest, join_latest, unaggregated_entities},
         },
@@ -10,6 +9,7 @@ use crate::{
     test_history::{held_aggregates, held_history},
 };
 use andromeda_federation::{
+    dataset_keeping::DatasetKeeping,
     outcome::ForwardedTemporalEntities,
     partial_page::PartialPage,
     result_budget::{ResultBudget, ResultLimits},

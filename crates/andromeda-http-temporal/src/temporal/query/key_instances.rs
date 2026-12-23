@@ -15,13 +15,13 @@ use crate::temporal::{
     TemporalQueryParameters,
     collect_temporal_warnings,
     query::{
-        dataset_keeping::DatasetKeeping,
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
     },
 };
 use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{
+    dataset_keeping::DatasetKeeping,
     entity_result::temporal_contributions_of,
     outcome::ForwardedTemporalEntities,
     source_reach::SourceReach,
@@ -209,7 +209,6 @@ mod tests {
         temporal::{
             TemporalQueryParameters,
             query::{
-                dataset_keeping::DatasetKeeping,
                 forwarding::ForwardedHistory,
                 key_instances::{GatheredKeys, asked_apart, of_admitted_parts},
             },
@@ -217,6 +216,7 @@ mod tests {
         test_history::held_history,
     };
     use andromeda_federation::{
+        dataset_keeping::DatasetKeeping,
         outcome::ForwardedTemporalEntities,
         result_budget::{ResultBudget, ResultLimits},
         split_entities::SplitEntities,

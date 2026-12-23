@@ -1,40 +1,38 @@
 //! Capturing one page of a snapshot temporal query's entities (clause
 //! 5.16.1.4).
 //!
-//! The first instances of the page's local entities are merged with what the
-//! sources answered for the page, and the rest of the local instances are then
-//! read to the end of the pass's window, page after page (clause 6.3.10), each
-//! stored in the Snapshot's branch as it is read. Every read exempts the
-//! page's contributed entities from a split query's filters, which their
-//! gathered parts decided (clause 5.7.4.4).
+//! What the sources answered of the page's entities is merged with the
+//! instances held here, which are read page after page to the end of their
+//! window (clause 6.3.10), each stored in the Snapshot's branch as it is read.
+//! Every read exempts the page's contributed entities from a split query's
+//! filters, which their gathered parts decided (clause 5.7.4.4).
 //!
 //! A source is not asked to reduce its part, nor, of a split query, to select by
-//! `attrs` or to keep the instances of the `datasetId`s alone, so the merged
-//! entities are selected by the first and narrowed to the second (clause
-//! 5.7.4.4), and reduced to the members the query's lists keep before they are
-//! stored (clause 5.7.4.5), and one left no member is not captured.
+//! `attrs`, and one with a filter answers the instances of every dataset. The
+//! merged entities are therefore selected by the first and narrowed to the
+//! `datasetId`s (clause 5.7.4.4), and reduced to the members the query's lists
+//! keep before they are stored (clause 5.7.4.5), and one left no member is not
+//! captured.
 //!
-//! Under `lastN` the broker's instances and each source's are held to it
-//! apart, so the Snapshot holds every instance the merged answer keeps: Query
-//! Temporal Evolution of Entities keeps, of the merged history, the most
-//! recent `lastN` instances of each attribute (clause 5.7.4.4), and those are
-//! among the most recent `lastN` of whoever held them.
+//! Under `lastN` each holder is held to it apart, which bounds what is read, and
+//! the merged entity is held to it last (clause 5.7.4.4). Its instances settle
+//! from the most recent end: a page stores those of the stretch every holder was
+//! read for, and leaves the older ones to the next.
 
 use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
+        capture_progress::CaptureProgress,
+        captured_pass::CapturePass,
         execution_failure::ExecutionFailure,
         instance_walk::{InstanceWalk, WalkProgress},
         status::{failure_detail, success_detail},
-        temporal_capture::{CapturePass, TemporalCapture, capture_refused},
+        temporal_capture::{TemporalCapture, capture_refused},
         temporal_failure::{TemporalStep, temporal_failure},
     },
 };
-use andromeda_federation::{
-    outcome::ForwardedTemporalEntities,
-    temporal_result::{DatalessEntity, merge_temporal_query_results},
-};
+use andromeda_federation::temporal_result::{DatalessEntity, merge_temporal_query_results};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     snapshot::{ExecutionResultDetails, ExecutionResultStatus},
@@ -44,7 +42,10 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::{PageStart, PageWindow},
     projection::expanded_projection::ExpandedProjection,
-    temporal::{contributed_entities::ContributedEntities, window::TemporalWindow},
+    temporal::{
+        contributed_entities::ContributedEntities,
+        window::{TemporalWindow, TimeInterval},
+    },
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
@@ -53,7 +54,6 @@ use andromeda_temporal::{
     query_reading::QueryReading,
     service::{TemporalQueryResult, TemporalRange},
 };
-use std::collections::HashSet;
 use thiserror::Error;
 use tracing::{error, warn};
 
@@ -69,33 +69,68 @@ enum LocalReadFailure {
     Read(#[from] TemporalError),
 }
 
+/// One page of a capture: its entities, and how the parts held here of them are
+/// read.
+pub(super) struct CapturePage {
+    /// The entities.
+    pub(super) entity_ids: Vec<Identifier>,
+    /// The read of what this broker holds of them, `None` where it holds
+    /// nothing the page is to store.
+    pub(super) held_here: Option<HeldHereRead>,
+}
+
+/// How the parts held here of a page's entities are read.
+pub(super) struct HeldHereRead {
+    /// The window they are read over.
+    pub(super) window: TimeInterval,
+    /// Which read of them the page makes.
+    pub(super) turn: ReadingTurn,
+    /// The entities among them a split query's filters do not hold.
+    pub(super) contributed: ContributedEntities,
+}
+
+/// Which read of the parts held here of its entities a page makes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadingTurn {
+    /// The first.
+    First,
+    /// One an earlier pass's read left the older instances to.
+    Resumed,
+}
+
 impl SnapshotExecutor {
-    /// Capture one page of entities of `pass`: the first instances of the
-    /// local ones merged with what the sources answered, then the rest of the
-    /// local instances, until the pass's window is exhausted.
+    /// Capture `page` of `pass`: what the sources answered of its entities, as
+    /// `progress` holds it, merged with the instances held here, page after page
+    /// until everything the pass settles is stored.
     ///
-    /// Returns the query's failure, or `None` once every instance of the page
-    /// is stored.
+    /// Returns the query's failure, or `None` once the page is stored.
     pub(super) async fn capture_temporal_page(
         &self,
         capture: &TemporalCapture<'_>,
         pass: CapturePass<'_>,
-        entity_ids: Vec<Identifier>,
-        forwarded: Vec<ForwardedTemporalEntities>,
-        captured: &mut HashSet<Identifier>,
+        page: CapturePage,
+        progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         let timeproperty = pass.params.timeproperty_or_default();
-        let reads_local = !entity_ids.is_empty();
-        let contributed = pass.verdict.contributed_among(&entity_ids);
+        let CapturePage { entity_ids, held_here } = page;
+        let held_here = held_here.filter(|_| !entity_ids.is_empty());
         // clone: the page's instances are read by a narrowed copy of the query while its identifier pages read the query as asked
         let mut narrowed = pass.params.clone();
-        narrowed.select_only(entity_ids);
-        let mut walk = InstanceWalk::new(pass.interval, timeproperty, pass.params.last_n);
-        let mut forwarded = Some(forwarded);
+        narrowed.select_only(entity_ids.clone()); // clone: the parts the sources answered are taken by the same identifiers
+        let window = held_here.as_ref().map_or(pass.interval, |read| read.window);
+        let mut walk = InstanceWalk::new(window, timeproperty, pass.params.last_n);
+        if held_here.as_ref().is_some_and(|read| read.turn == ReadingTurn::Resumed) {
+            walk = walk.holding(entity_ids.iter().cloned()); // clone: the walk remembers the entities beside the page
+        }
+        let answered = progress.parts.of(&entity_ids).chain(progress.selecting.of(&entity_ids));
+        let mut selected = match self.sources.temporal.selected_by_a_part(answered, pass.params, capture.context).await {
+            Ok(selected) => selected,
+            Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
+        };
         loop {
             narrowed.set_interval(walk.interval());
-            let (mut local, range, projection) = if reads_local {
-                match self.local_instances(&narrowed, &contributed, capture).await {
+            let (mut local, range, projection) = match &held_here {
+                Some(read) => match self.local_instances(&narrowed, &read.contributed, capture).await {
                     Ok(page) => page,
                     Err(LocalReadFailure::Unreadable(id)) => {
                         return Ok(Some(failure_detail(ExecutionFailure::UnreadableEntity { id: &id }.problem())));
@@ -104,34 +139,34 @@ impl SnapshotExecutor {
                         warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Snapshot temporal query failed");
                         return temporal_failure(error, TemporalStep::Query).map(Some);
                     }
-                }
-            } else {
-                match self.sources.temporal.request_projection(pass.params, capture.context).await {
+                },
+                None => match self.sources.temporal.request_projection(pass.params, capture.context).await {
                     Ok(projection) => (Vec::new(), None, projection),
                     Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
-                }
+                },
             };
             // The walk counts the broker's own instances alone: each source's
             // answer was held to the query's `lastN` by the source walk.
             walk.trim(&mut local);
-            let forwarded = forwarded.take();
-            let answered = forwarded.iter().flatten().flat_map(|source| &source.entities);
-            let mut selected = match self.sources.temporal.selected_by_a_part(answered, pass.params, capture.context).await {
-                Ok(selected) => selected,
-                Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
+            let walked = match walk.advance(range.as_ref()) {
+                Ok(walked) => walked,
+                Err(refusal) => return Ok(Some(capture_refused(capture, &ExecutionFailure::LocalWalkRefused(refusal)))),
             };
+            let settled = match (&progress.last_n, walked) {
+                (Some(_), WalkProgress::Resumed) => pass.settled.no_older_than(walk.edge()),
+                (Some(_), WalkProgress::Complete) | (None, WalkProgress::Resumed | WalkProgress::Complete) => pass.settled,
+            };
+            if progress.last_n.is_some() {
+                settled.keep_in(pass.interval, &mut local);
+            }
             // clone: the local histories move into the merge `attrs` is applied after
             selected.extend(local.iter().filter_map(TemporalHistory::id).cloned());
-            let selected = selected;
-            let mut histories = match forwarded {
-                Some(forwarded) => merge_temporal_query_results(
-                    local,
-                    forwarded,
-                    TemporalWindow::builder().interval(walk.interval()).timeproperty(timeproperty).build(),
-                    DatalessEntity::of(pass.params),
-                ),
-                None => local,
-            };
+            let mut histories = merge_temporal_query_results(
+                local,
+                progress.parts.take(&entity_ids, settled),
+                TemporalWindow::builder().interval(pass.interval).timeproperty(timeproperty).build(),
+                DatalessEntity::of(pass.params),
+            );
             let reduced = self
                 .sources
                 .temporal
@@ -144,20 +179,23 @@ impl SnapshotExecutor {
             if let Err(error) = self.sources.temporal.project_histories(&mut histories, &projection, capture.context).await {
                 return temporal_failure(error, TemporalStep::Query).map(Some);
             }
-            let documents = match instance_documents(histories, capture) {
+            let mut documents = match instance_documents(histories, capture) {
                 Ok(documents) => documents,
                 Err(failure) => return Ok(Some(failure)),
             };
+            if let Some(last_n) = &mut progress.last_n {
+                last_n.cut(&mut documents);
+            }
             // clone: the query counts the entities after the page is stored
-            captured.extend(documents.iter().filter_map(TemporalDocument::id).cloned());
+            progress.captured.extend(documents.iter().filter_map(TemporalDocument::id).cloned());
             let detail = self.persist_temporal_results(capture, documents).await?;
             if detail.result_status == ExecutionResultStatus::Failure {
                 return Ok(Some(detail));
             }
-            match walk.advance(range.as_ref()) {
-                Ok(WalkProgress::Complete) => return Ok(None),
-                Ok(WalkProgress::Resumed) => {}
-                Err(refusal) => return Ok(Some(capture_refused(capture, &ExecutionFailure::LocalWalkRefused(refusal)))),
+            match walked {
+                WalkProgress::Complete => return Ok(None),
+                WalkProgress::Resumed if progress.last_n.is_some() && settled == pass.settled => return Ok(None),
+                WalkProgress::Resumed => {}
             }
         }
     }

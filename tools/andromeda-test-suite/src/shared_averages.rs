@@ -145,11 +145,20 @@ pub fn mixing_units(id: &EntityId, entity_type: &EntityTypeName, temperature: i6
 ///
 /// Returns the error of the build when a member is not valid.
 pub fn rooms_at(namespace: &Namespace, endpoint: Url, cooldown: Option<u32>) -> Result<CSourceRegistration<Input>> {
+    numbered_rooms_at(namespace, 1, endpoint, cooldown)
+}
+
+/// The registration [`rooms_at`] makes, as the registration `number` of the namespace, for a test with several sources.
+///
+/// # Errors
+///
+/// As for [`rooms_at`].
+pub fn numbered_rooms_at(namespace: &Namespace, number: u32, endpoint: Url, cooldown: Option<u32>) -> Result<CSourceRegistration<Input>> {
     let management = cooldown
         .map(|milliseconds| RegistrationManagementInfo::builder().cooldown(milliseconds).build())
         .transpose()?;
     Ok(CSourceRegistration::builder(endpoint)
-        .id(namespace.registration_id(1)?)
+        .id(namespace.registration_id(number)?)
         .information([RegistrationInfo::builder()
             .entities([EntityInfo::new(namespace.entity_type("Room")?).with_id_pattern(namespace.id_pattern("Room")?)])
             .build()?])

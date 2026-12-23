@@ -51,8 +51,6 @@ mod admission;
 mod answered_page;
 /// A page answered whole, merged with what the context sources contributed.
 mod assembled_page;
-/// Who keeps the instances of the datasets the query names.
-mod dataset_keeping;
 /// What the context sources first answer, and what it leaves open.
 mod first_answers;
 /// A followed pointer of a POST query, resolved to the held query.

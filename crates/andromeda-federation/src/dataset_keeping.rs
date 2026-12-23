@@ -10,13 +10,13 @@
 //! latest one of any dataset says: each source keeps the named datasets itself,
 //! and is asked once more for what the list selects by.
 
-use crate::temporal::TemporalQueryParameters;
-use andromeda_federation::split_entities::SplitEntities;
+use crate::split_entities::SplitEntities;
+use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use std::borrow::Cow;
 
 /// Who keeps the instances of the named datasets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum DatasetKeeping {
+pub enum DatasetKeeping {
     /// Each source, of its own part: nothing here reads the others.
     Sources,
     /// This broker, once a filter was applied to the instances of every
@@ -29,7 +29,8 @@ pub(super) enum DatasetKeeping {
 
 impl DatasetKeeping {
     /// Who keeps them for `params`, whose sources are asked under `split`.
-    pub(super) fn of(params: &TemporalQueryParameters, split: SplitEntities) -> DatasetKeeping {
+    #[must_use]
+    pub fn of(params: &TemporalQueryParameters, split: SplitEntities) -> DatasetKeeping {
         match split {
             SplitEntities::Split if params.names_datasets() && params.filters_merged_entities() => DatasetKeeping::Merge,
             SplitEntities::Split if params.names_datasets() && params.selects_over_every_dataset() => DatasetKeeping::SourcesBesideSelection,
@@ -40,7 +41,8 @@ impl DatasetKeeping {
     /// `params` as the sources are asked for them. Without the list, which a
     /// split query is forwarded without all the same, nothing withholds the
     /// `datasetId`s.
-    pub(super) fn asked(self, params: Cow<'_, TemporalQueryParameters>) -> Cow<'_, TemporalQueryParameters> {
+    #[must_use]
+    pub fn asked(self, params: Cow<'_, TemporalQueryParameters>) -> Cow<'_, TemporalQueryParameters> {
         match self {
             DatasetKeeping::Sources | DatasetKeeping::Merge => params,
             DatasetKeeping::SourcesBesideSelection => Cow::Owned(params.without_attribute_list()),
@@ -50,8 +52,8 @@ impl DatasetKeeping {
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal::{TemporalQueryParameters, query::dataset_keeping::DatasetKeeping};
-    use andromeda_federation::split_entities::SplitEntities;
+    use crate::{dataset_keeping::DatasetKeeping, split_entities::SplitEntities};
+    use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use pretty_assertions::assert_eq;
     use std::borrow::Cow;
 

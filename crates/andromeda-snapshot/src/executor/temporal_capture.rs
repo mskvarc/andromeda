@@ -3,12 +3,21 @@
 //!
 //! The context sources are asked first: every offset page of the window the
 //! query asked for is read whole, charged to one budget as Query Temporal
-//! Evolution of Entities charges the sources of one request (clause 4.12). The
-//! local entities are then paged, and each local page is stored beside the
-//! source page read in the same position. The instances of each page of local
+//! Evolution of Entities charges the sources of one request (clause 4.12), and
+//! what they answered is gathered by entity. The local entities are then paged,
+//! each page stored with what the sources answered of its entities, and the
+//! entities the sources alone hold follow. The instances of each page of local
 //! entities are read to the end of the window, page after page (clause
 //! 6.3.10). What the sources cut short is read in further passes over every
 //! source page, each over the window resumed past the previous pass.
+//!
+//! Under `lastN` those passes run backwards, and an instance one source answers
+//! in a later pass can be among the last n of an Attribute another holder was
+//! read to the end of. Once a source answered an entity, each pass therefore
+//! settles the stretch every holder was read for and no more: the parts held
+//! here are read over that stretch, in every pass, and what a source answered
+//! before it waits for the next one. No pass stores an instance that a later one
+//! would leave out, and what waits is part of one page of each source.
 //!
 //! Once a source answered an entity, Query Temporal Evolution of Entities
 //! refuses a merged collection past the entity limit (clause 4.12), counting
@@ -16,9 +25,9 @@
 //! reads the identifier of every local entity before it stores anything, and
 //! refuses the query when they and the sources' entities together pass the
 //! limit; a later pass holding a source entity is held to it with every entity
-//! already captured. A capture no source answered an entity for pages its
-//! local entities unbounded, as Query Temporal Evolution of Entities pages
-//! them.
+//! met before. A capture no source answered an entity for pages its local
+//! entities unbounded, as Query Temporal Evolution of Entities pages them,
+//! unless a source stopped short of its `lastN` and may answer one past the cut.
 //!
 //! Under `splitEntities` each pass decides the query's values filter,
 //! geoquery and Scope query over the gathered parts of every entity its
@@ -41,14 +50,18 @@ use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
+        capture_progress::CaptureProgress,
+        captured_pass::{CapturePass, HeldHere},
         execution_failure::ExecutionFailure,
+        merged_last_n::MergedLastN,
         query_capture::{QueryCapture, Staging},
+        settled_stretch::SettledStretch,
         source_instance_walk::SourceInstanceWalk,
         source_shortfall::SourceShortfall,
-        split_verdict::{FilterGathering, PassJudgement, SplitVerdict},
+        split_verdict::{FilterGathering, PassJudgement},
         status::{answered_detail, failure_detail},
-        temporal_failure::{TemporalStep, temporal_failure},
         temporal_local_entities::{LocalAdmission, LocalEntities},
+        temporal_page_capture::ReadingTurn,
         translation::temporal_parameters,
     },
 };
@@ -58,13 +71,12 @@ use andromeda_failure_classification::{
     query_failure::classify_query_error,
     result_limit_failure::classify_result_budget_refusal,
 };
-use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, outcome::ForwardedTemporalEntities};
+use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::{query::body::Query, snapshot::ExecutionResultDetails, temporal::temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::{query::body::Query, snapshot::ExecutionResultDetails};
 use andromeda_ngsi_ld_query::{query_error::QueryError, temporal::window::TimeInterval};
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
-use std::collections::HashSet;
 use tracing::warn;
 
 /// One snapshot temporal query, as every page of its capture reads it.
@@ -84,20 +96,11 @@ pub(super) struct TemporalCapture<'q> {
     /// The query's context source filter and geoquery, which select the
     /// registrations it reaches.
     pub(super) filters: &'q ExpandedRegistrationFilters,
+    /// Whether an entity may be spread over several sources, as the query or the
+    /// deployment says.
+    pub(super) split: SplitEntities,
     /// Where the query's values filter, geoquery and Scope query are decided.
     pub(super) gathering: FilterGathering,
-}
-
-/// One pass of a capture: the request it stands for, over the pass's own
-/// window, and what it decided of its split filters.
-#[derive(Clone, Copy)]
-pub(super) struct CapturePass<'p> {
-    /// The query over the pass's window.
-    pub(super) params: &'p AdmittedTemporalRequest,
-    /// The pass's window.
-    pub(super) interval: TimeInterval,
-    /// What the pass decided of its split filters.
-    pub(super) verdict: &'p SplitVerdict,
 }
 
 impl SnapshotExecutor {
@@ -117,16 +120,17 @@ impl SnapshotExecutor {
         index: usize,
         context: &ContextSpec,
     ) -> Result<QueryCapture, SnapshotError> {
-        let mut captured = HashSet::new();
-        let detail = self.capture_temporal_result(target, snapshot_id, query, index, context, &mut captured).await?;
-        // Every entity of `captured` was handed to the staging branch with the
-        // page it came in.
-        let staging = if captured.is_empty() { Staging::Untouched } else { Staging::Written };
+        let mut progress = CaptureProgress::default();
+        // Boxed: the round that captures every query would carry it inline.
+        let detail = Box::pin(self.capture_temporal_result(target, snapshot_id, query, index, context, &mut progress)).await?;
+        // Every captured entity was handed to the staging branch with the page
+        // it came in.
+        let staging = if progress.captured.is_empty() { Staging::Untouched } else { Staging::Written };
         Ok(QueryCapture::of(detail, staging))
     }
 
-    /// Capture the whole result of one snapshot temporal query, every entity
-    /// a page of it stores added to `captured`.
+    /// Capture the whole result of one snapshot temporal query, `progress`
+    /// saying what of it was stored.
     ///
     /// # Errors
     ///
@@ -138,7 +142,7 @@ impl SnapshotExecutor {
         query: Query,
         index: usize,
         context: &ContextSpec,
-        captured: &mut HashSet<Identifier>,
+        progress: &mut CaptureProgress,
     ) -> Result<ExecutionResultDetails, SnapshotError> {
         let params = match temporal_parameters(query) {
             Ok(params) => params,
@@ -157,6 +161,7 @@ impl SnapshotExecutor {
             Ok(filters) => filters,
             Err(error) => return Ok(failure_detail(classify_query_error(&error).into_problem())),
         };
+        let split = self.sources.forwarding.split_entities(params.split_entities);
         let capture = TemporalCapture {
             target,
             snapshot_id,
@@ -165,17 +170,21 @@ impl SnapshotExecutor {
             interval,
             context,
             filters: &filters,
-            gathering: FilterGathering::of(&params, self.sources.forwarding.split_entities(params.split_entities)),
+            split,
+            gathering: FilterGathering::of(&params, split),
         };
         let mut sources = SourceInstanceWalk::new(interval, params.timeproperty_or_default(), params.last_n);
         let mut shortfall = SourceShortfall::default();
-        if let Some(failure) = self.capture_first_pass(&capture, &mut sources, &mut shortfall, captured).await? {
+        if let Some(failure) = self.capture_first_pass(&capture, &mut sources, &mut shortfall, progress).await? {
             return Ok(failure);
         }
-        if let Some(failure) = self.capture_resumed_source_passes(&capture, sources, &mut shortfall, captured).await? {
+        if let Some(failure) = self.capture_resumed_source_passes(&capture, sources, &mut shortfall, progress).await? {
             return Ok(failure);
         }
-        Ok(answered_detail(captured.len(), &shortfall))
+        if let Some(failure) = self.capture_selected_alone(&capture, progress).await? {
+            return Ok(failure);
+        }
+        Ok(answered_detail(progress.captured.len(), &shortfall))
     }
 
     /// The query's context source filter and geoquery expanded under `context`,
@@ -191,16 +200,17 @@ impl SnapshotExecutor {
     }
 
     /// Capture the first pass over the window the query asked for: every
-    /// local page beside the source page read in the same position. The
-    /// failed sources it met are recorded in `shortfall`.
+    /// local entity with what the sources answered of it, then the entities
+    /// the sources alone hold. The failed sources it met are recorded in
+    /// `shortfall`.
     ///
-    /// Returns the query's failure, or `None` once every page is stored.
+    /// Returns the query's failure, or `None` once the pass is stored.
     async fn capture_first_pass(
         &self,
         capture: &TemporalCapture<'_>,
         sources: &mut SourceInstanceWalk,
         shortfall: &mut SourceShortfall,
-        captured: &mut HashSet<Identifier>,
+        progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         let mut pass = match self.gather_source_pass(capture, capture.params, sources.repeating()).await {
             Ok(pass) => pass,
@@ -211,38 +221,53 @@ impl SnapshotExecutor {
             PassJudgement::Judged(verdict) => verdict,
             PassJudgement::Ended(failure) => return Ok(Some(failure)),
         };
-        let mut local = if pass.holds_entities() {
-            match self.admitted_local_entities(capture, &pass, verdict.contributed()).await? {
-                LocalAdmission::Admitted(identifiers) => LocalEntities::Admitted(identifiers.into_iter()),
+        progress.selecting = match self.selecting_answers(capture, &pass, shortfall).await {
+            Ok(selecting) => selecting,
+            Err(failure) => return Ok(Some(failure)),
+        };
+        let timeproperty = capture.params.timeproperty_or_default();
+        let elsewhere = progress.met_with(&pass);
+        // Query Temporal Evolution of Entities holds every entity of a collection
+        // a source contributed to to `lastN` once merged, those held here alone
+        // among them, and a source that cut its answer short may contribute one
+        // past the cut.
+        let contributed_to = !elsewhere.is_empty() || pass.is_partial() || !verdict.contributed().is_empty();
+        let merged = capture.params.last_n.filter(|_| contributed_to);
+        let admitted = if !elsewhere.is_empty() || (merged.is_some() && pass.is_partial()) {
+            match self.admitted_local_entities(capture, &pass, elsewhere, verdict.contributed()).await? {
+                LocalAdmission::Admitted(identifiers) => Some(identifiers),
                 LocalAdmission::Ended(failure) => return Ok(Some(failure)),
             }
         } else {
-            LocalEntities::from_first(self.capture_page_size)
+            None
         };
+        progress.last_n = merged.map(|last_n| MergedLastN::new(last_n, timeproperty));
         pass.settle(&verdict, sources);
+        progress.parts.gather(pass.into_answers());
+        let cut = merged.and_then(|_| sources.pass_cut());
+        if let (Some(_), Some(admitted)) = (cut, &admitted) {
+            // clone: the later passes read the same entities on
+            let kept = admitted.iter().filter(|entity_id| verdict.keeps(entity_id)).cloned().collect();
+            progress.read_on.extend(kept, &verdict);
+        }
         let request = CapturePass {
             params: capture.params,
             interval: capture.interval,
-            verdict: &verdict,
+            settled: SettledStretch::new(cut, timeproperty),
         };
-        loop {
-            let page = match self.next_local_page(capture, &mut local, verdict.contributed()).await {
-                Ok(page) => page,
-                Err(error) => {
-                    warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Snapshot temporal query failed");
-                    return temporal_failure(error, TemporalStep::Query).map(Some);
-                }
-            };
-            let local_on = local.continues_after(&page, self.capture_page_size);
-            let entity_ids = page.into_iter().filter(|entity_id| verdict.keeps(entity_id)).collect();
-            let forwarded = pass.next_page().unwrap_or_default();
-            if let Some(failure) = self.capture_temporal_page(capture, request, entity_ids, forwarded, captured).await? {
-                return Ok(Some(failure));
-            }
-            if !local_on && !pass.holds_pages() {
-                return Ok(None);
-            }
+        let held_here = HeldHere {
+            entities: admitted.map_or_else(
+                || LocalEntities::from_first(self.capture_page_size),
+                |identifiers| LocalEntities::Admitted(identifiers.into_iter()),
+            ),
+            verdict: &verdict,
+            window: capture.interval,
+            turn: ReadingTurn::First,
+        };
+        if let Some(failure) = self.capture_held_here(capture, request, held_here, progress).await? {
+            return Ok(Some(failure));
         }
+        self.capture_held_elsewhere(capture, request, progress).await
     }
 
     /// Walk every source page again over the rest of the window past the cut
@@ -250,7 +275,7 @@ impl SnapshotExecutor {
     /// answer.
     ///
     /// Each pass is read whole before it is stored, and a pass holding a source
-    /// entity is held to the entity limit with every entity already captured.
+    /// entity is held to the entity limit with every entity met before it.
     /// The sources that fail in a pass are recorded in `shortfall`.
     ///
     /// Returns the query's failure, or `None` once the sources answered the
@@ -260,7 +285,7 @@ impl SnapshotExecutor {
         capture: &TemporalCapture<'_>,
         mut sources: SourceInstanceWalk,
         shortfall: &mut SourceShortfall,
-        captured: &mut HashSet<Identifier>,
+        progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         let mut resumed: Option<AdmittedTemporalRequest> = None;
         loop {
@@ -282,42 +307,42 @@ impl SnapshotExecutor {
                 PassJudgement::Judged(verdict) => verdict,
                 PassJudgement::Ended(failure) => return Ok(Some(failure)),
             };
-            if pass.holds_entities() {
-                let joining = pass.identifiers().into_iter().filter(|identifier| !captured.contains(*identifier)).count();
-                if let Err(exceeded) = pass.admit_collection(captured.len().saturating_add(joining)) {
-                    return Ok(Some(failure_detail(classify_result_budget_refusal(&exceeded).into_problem())));
-                }
+            if pass.holds_entities()
+                && let Err(exceeded) = pass.admit_collection(progress.met_with(&pass).len())
+            {
+                return Ok(Some(failure_detail(classify_result_budget_refusal(&exceeded).into_problem())));
             }
+            let joining = progress.joining(&pass, &verdict);
             pass.settle(&verdict, &mut sources);
+            progress.parts.gather(pass.into_answers());
+            let cut = progress.last_n.as_ref().and_then(|_| sources.pass_cut());
             let request = CapturePass {
                 params,
                 interval,
-                verdict: &verdict,
+                settled: SettledStretch::new(cut, capture.params.timeproperty_or_default()),
             };
-            while let Some(page) = pass.next_page() {
-                let entity_ids = uncaptured_contributions(&verdict, &page, captured);
-                if let Some(failure) = self.capture_temporal_page(capture, request, entity_ids, page, captured).await? {
+            if let Some(failure) = self.capture_read_on(capture, request, progress).await? {
+                return Ok(Some(failure));
+            }
+            if !joining.is_empty() {
+                let held_here = HeldHere {
+                    entities: LocalEntities::Admitted(joining.clone().into_iter()), // clone: the later passes may read them on
+                    verdict: &verdict,
+                    window: interval,
+                    turn: ReadingTurn::First,
+                };
+                if let Some(failure) = self.capture_held_here(capture, request, held_here, progress).await? {
                     return Ok(Some(failure));
                 }
+                if cut.is_some() {
+                    progress.read_on.extend(joining, &verdict);
+                }
+            }
+            if let Some(failure) = self.capture_held_elsewhere(capture, request, progress).await? {
+                return Ok(Some(failure));
             }
         }
     }
-}
-
-/// The contributed entities `page` answers that the capture holds nothing of,
-/// whose part held here a resumed pass reads over its own window.
-///
-/// An entity the capture holds was captured with its part held here, read
-/// over a window holding this pass's, or the local read listed no part of it
-/// there; an entity no source contributed to was decided by the local read.
-fn uncaptured_contributions(verdict: &SplitVerdict, page: &[ForwardedTemporalEntities], captured: &HashSet<Identifier>) -> Vec<Identifier> {
-    let uncaptured: HashSet<&Identifier> = page
-        .iter()
-        .flat_map(|answer| answer.entities.iter())
-        .filter_map(TemporalHistory::id)
-        .filter(|entity_id| verdict.contributed().contains(entity_id) && !captured.contains(*entity_id))
-        .collect();
-    uncaptured.into_iter().cloned().collect()
 }
 
 /// The query's failure when the capture cannot read the rest of its answer:
@@ -326,71 +351,4 @@ fn uncaptured_contributions(verdict: &SplitVerdict, page: &[ForwardedTemporalEnt
 pub(super) fn capture_refused(capture: &TemporalCapture<'_>, failure: &ExecutionFailure<'_>) -> ExecutionResultDetails {
     warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, %failure, "Snapshot temporal capture cannot read the rest of its answer");
     failure_detail(failure.problem())
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::executor::{split_verdict::SplitVerdict, temporal_capture::uncaptured_contributions};
-    use andromeda_federation::outcome::ForwardedTemporalEntities;
-    use andromeda_ngsi_ld_entity::document::EntityDocument;
-    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_model::{
-        entity_system_times::EntitySystemTimes,
-        registration::forwarding_mode::ForwardingMode,
-        temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
-    };
-    use andromeda_ngsi_ld_query::temporal::contributed_entities::{ContributedEntities, ContributedRendering};
-    use andromeda_temporal::split_settlement::SplitSettlement;
-    use indexmap::IndexMap;
-    use std::collections::HashSet;
-
-    fn identifier(number: u32) -> Identifier {
-        format!("urn:ngsi-ld:Vehicle:{number}").parse().expect("a valid identifier")
-    }
-
-    fn answer(numbers: &[u32]) -> ForwardedTemporalEntities {
-        let vehicle = |number: u32| {
-            let document = EntityDocument::new(
-                Some(identifier(number)),
-                vec!["https://example.com/Vehicle".parse().expect("a type")],
-                None,
-                None,
-                IndexMap::new(),
-            );
-            TemporalHistory::Instances(TemporalDocument::new(document, EntitySystemTimes::default(), IndexMap::new()))
-        };
-        ForwardedTemporalEntities {
-            registration_id: Some("urn:ngsi-ld:ContextSourceRegistration:1".parse().expect("a valid identifier")),
-            mode: ForwardingMode::Inclusive,
-            entities: numbers.iter().copied().map(vehicle).collect(),
-            warnings: Vec::new(),
-            linked_map: None,
-            partial_pages: Vec::new(),
-        }
-    }
-
-    /// A resumed pass reads the part held here of a contributed entity the
-    /// capture holds nothing of, once however many sources answered it; an
-    /// entity it holds was captured with that part already.
-    #[test]
-    fn a_resumed_pass_reads_the_local_part_of_an_uncaptured_contribution_alone() {
-        let verdict = SplitVerdict::new(
-            ContributedEntities::new([identifier(1), identifier(2)], ContributedRendering::Local),
-            SplitSettlement::default(),
-        );
-        let captured: HashSet<Identifier> = [identifier(1)].into_iter().collect();
-
-        let read = uncaptured_contributions(&verdict, &[answer(&[1, 2]), answer(&[2])], &captured);
-
-        pretty_assertions::assert_eq!(read, vec![identifier(2)]);
-    }
-
-    /// A pass whose holders decided their own filters reads no local part:
-    /// the local read decided every local entity on the first pass.
-    #[test]
-    fn a_pass_of_holders_deciding_their_own_filters_reads_no_local_part() {
-        let read = uncaptured_contributions(&SplitVerdict::default(), &[answer(&[1])], &HashSet::new());
-
-        pretty_assertions::assert_eq!(read, Vec::<Identifier>::new());
-    }
 }

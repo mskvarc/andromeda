@@ -3,10 +3,14 @@
 /// Telling a source that pages on from one that repeats itself.
 mod answered_pages;
 mod attempts;
+/// How far the capture of one snapshot temporal query is, across its passes over the sources.
+mod capture_progress;
 /// Where a snapshot capture reads the context it freezes.
 pub mod capture_sources;
 /// The states one page of a snapshot entity capture leaves in the Snapshot's branch.
 mod captured_page;
+/// Storing what one pass of a snapshot temporal capture settles.
+mod captured_pass;
 /// What a captured state keeps of what it holds.
 mod captured_state;
 mod drain;
@@ -17,6 +21,9 @@ mod execution;
 mod execution_failure;
 /// Merging a capture's entities with what its sources answered, and writing the merged ones.
 mod forwarded_capture;
+/// Histories the capture tests put in the mouth of a source or of this broker.
+#[cfg(test)]
+mod history_fixture;
 /// Reading the instances of a captured temporal answer to the end of its window.
 mod instance_walk;
 /// How many instances of each attribute stream a temporal capture holds under the query's `lastN`.
@@ -24,14 +31,22 @@ mod last_n_tally;
 mod lease_renewal;
 /// Reading one local page of a snapshot entity capture.
 mod local_page;
+/// The `lastN` of a captured query over the merged entities.
+mod merged_last_n;
 /// How reading or selecting one page of a snapshot entity capture ended.
 mod page_outcome;
 /// What the Context Sources answered an entity query, until the capture takes it.
 mod pending_sources;
 /// How one Snapshot query's capture ended, beside what it left in the staging branch.
 mod query_capture;
+/// What the `attrs` list of a captured split query selects by, beside the datasets the query names.
+mod selecting_answers;
+/// The stretch of the time axis one page of a temporal capture settles.
+mod settled_stretch;
 /// Reading what the Context Sources answer a captured temporal query to the end of its window.
 mod source_instance_walk;
+/// What the Context Sources answered of each entity and no page of the capture stored yet.
+mod source_parts;
 /// Every page the Context Sources answer a captured temporal query over one window, read before it is stored.
 mod source_pass;
 /// The failed Context Sources a Snapshot query's answer was given without.

@@ -30,7 +30,7 @@ use andromeda_ngsi_ld_query::{
     temporal::contributed_entities::ContributedEntities,
 };
 use andromeda_temporal::{candidate_listing::CandidateListing, error::TemporalError, query_reading::QueryReading, requested_identifiers::RequestedIdentifiers};
-use std::vec::IntoIter;
+use std::{collections::HashSet, vec::IntoIter};
 use tracing::warn;
 
 /// Where the local entities of a capture's pages come from.
@@ -72,9 +72,9 @@ pub(super) enum LocalAdmission {
 
 impl SnapshotExecutor {
     /// Every local entity of the query, read before anything is stored once
-    /// `pass` holds a source entity, and counted with the pass's entities
-    /// against the entity limit, each entity once; the filters do not hold
-    /// `contributed`.
+    /// `pass` holds a source entity, and counted with `elsewhere`, the entities
+    /// the sources answered, against the entity limit, each entity once; the
+    /// filters do not hold `contributed`.
     ///
     /// # Errors
     ///
@@ -83,9 +83,10 @@ impl SnapshotExecutor {
         &self,
         capture: &TemporalCapture<'_>,
         pass: &SourcePass,
+        elsewhere: HashSet<&Identifier>,
         contributed: &ContributedEntities,
     ) -> Result<LocalAdmission, SnapshotError> {
-        let mut unclaimed = pass.identifiers();
+        let mut unclaimed = elsewhere;
         let mut admitted = Vec::new();
         let mut window = PageWindow {
             limit: self.capture_page_size,

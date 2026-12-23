@@ -33,6 +33,7 @@ use andromeda_temporal::{
     query_reading::QueryReading,
     split_settlement::{AnsweredParts, SplitSettlement},
 };
+use std::collections::HashSet;
 use tracing::warn;
 
 /// Where a captured temporal query's values filter, geoquery and Scope query
@@ -75,6 +76,19 @@ impl SplitVerdict {
     /// retained.
     pub(super) const fn new(contributed: ContributedEntities, settlement: SplitSettlement) -> SplitVerdict {
         SplitVerdict { contributed, settlement }
+    }
+
+    /// The verdict exempting and keeping `kept`, the entities an earlier pass
+    /// decided.
+    pub(super) fn keeping(kept: HashSet<Identifier>) -> SplitVerdict {
+        SplitVerdict {
+            contributed: ContributedEntities::new(kept.iter().cloned(), ContributedRendering::Local), // clone: both halves of the verdict name them
+            settlement: SplitSettlement {
+                retained: kept,
+                incomplete: Vec::new(),
+                narrowing: None,
+            },
+        }
     }
 
     /// The entities a source contributed to, which every local read of the

@@ -250,26 +250,6 @@ fn last_n_after_a_merge_leaves_out_the_instances_with_no_instant() {
     pretty_assertions::assert_eq!(local.instance_count(), 3);
 }
 
-/// Clause 4.5.7: a read on `observedAt` keeps the instances observed and
-/// leaves the others out; an attribute left without an instance stays with
-/// the family it recorded.
-#[test]
-fn keeping_the_positioned_instances_leaves_out_the_unobserved_ones() {
-    let mut mixed = document(vec![
-        undated("urn:ngsi-ld:i:u1"),
-        instance("2020-01-01T00:00:00Z", None),
-        undated("urn:ngsi-ld:i:u2"),
-    ]);
-    mixed.retain_positioned(TimeProp::Observed);
-    pretty_assertions::assert_eq!(observed(&mixed), vec![at("2020-01-01T00:00:00Z")]);
-    pretty_assertions::assert_eq!(mixed.instance_count(), 1);
-
-    let mut unobserved = document(vec![undated("urn:ngsi-ld:i:u3")]);
-    unobserved.retain_positioned(TimeProp::Observed);
-    pretty_assertions::assert_eq!(unobserved.instance_count(), 0);
-    pretty_assertions::assert_eq!(unobserved.emptied().get(&speed()), Some(&AttributeType::Property));
-}
-
 /// Trimming to a bound leaves an attribute that lost every instance in place,
 /// with the family it recorded, and reports the span the rest carries.
 #[test]
@@ -302,6 +282,29 @@ fn instances_are_kept_by_the_attribute_they_belong_to_and_an_emptied_attribute_k
     held.retain_instances(|name, kept| name == &speed() && kept.instant_on(TimeProp::Observed) > Some(at("2024-01-01T00:00:00Z")));
     pretty_assertions::assert_eq!(held.instance_count(), 1);
     assert!(held.emptied().is_empty());
+}
+
+/// The instances taken out and those left are of the one entity, and every
+/// instance is in one of the two.
+#[test]
+fn splitting_an_evolution_leaves_each_instance_in_one_part() {
+    let (early, late) = ("2020-01-01T00:00:00Z", "2020-01-02T00:00:00Z");
+    let on = |days: &[&str]| -> Vec<InstanceDocument> { days.iter().map(|day| instance(day, None)).collect() };
+    let bound = at(late);
+    let admits = |instance: &InstanceDocument| instance.instant_on(TimeProp::Observed).is_some_and(|instant| instant >= bound);
+    for (held, taken, left) in [
+        (on(&[early, late]), on(&[late]), on(&[early])),
+        (on(&[early]), on(&[]), on(&[early])),
+        (on(&[late]), on(&[late]), on(&[])),
+        (on(&[]), on(&[]), on(&[])),
+    ] {
+        let mut rest = document(held);
+        let split = rest.split_instances(|_, instance| admits(instance));
+        let instances = |part: &TemporalDocument| part.instances().map(|(_, instance)| instance.clone()).collect::<Vec<_>>();
+        pretty_assertions::assert_eq!((instances(&split), instances(&rest)), (taken, left));
+        pretty_assertions::assert_eq!(split.id(), document(vec![]).id());
+        pretty_assertions::assert_eq!(split.types(), document(vec![]).types());
+    }
 }
 
 /// `speed` holds a default stream of 3 admitted instances and a dataset

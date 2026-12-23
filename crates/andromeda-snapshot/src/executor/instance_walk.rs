@@ -47,7 +47,8 @@ pub(crate) struct InstanceWalk {
     /// The instances captured of every stream under the query's `lastN`;
     /// `None` when the query asks for no `lastN`.
     tally: Option<LastNTally>,
-    /// The entities a page of the walk captured, whose Scope history is held.
+    /// The entities a page of this walk or of an earlier one captured, whose
+    /// Scope history is held.
     captured: HashSet<Identifier>,
 }
 
@@ -100,9 +101,21 @@ impl InstanceWalk {
         }
     }
 
+    /// This walk of entities earlier walks captured, `entities`: their Scope
+    /// history is held, and a page that holds nothing else of one is left out.
+    pub(crate) fn holding(mut self, entities: impl IntoIterator<Item = Identifier>) -> InstanceWalk {
+        self.captured.extend(entities);
+        self
+    }
+
     /// The interval the next page of instances is read over.
     pub(crate) const fn interval(&self) -> TimeInterval {
         self.interval
+    }
+
+    /// The instant the last partial page was cut at, `None` until one was.
+    pub(crate) const fn edge(&self) -> Option<DateTime<Utc>> {
+        self.edge
     }
 
     /// Leave out of `histories` what an earlier page of the walk captured, the
@@ -345,6 +358,27 @@ mod tests {
         walk.trim(&mut resumed);
         assert_eq!(resumed.len(), 1, "the first entity has nothing new: {resumed:?}");
         assert_eq!(kept(&resumed[0]), (vec![at("2024-01-02T00:00:00Z")], 1));
+    }
+
+    /// A walk of entities an earlier one captured holds their Scope history, so
+    /// its first page keeps their other instances alone.
+    #[test]
+    fn a_walk_of_captured_entities_keeps_no_scope_of_them() {
+        let held = "urn:ngsi-ld:Vehicle:1".parse().expect("an identifier");
+        let mut walk = InstanceWalk::new(TimeInterval::After(at("2024-01-01T00:00:00Z")), TimeProp::Observed, Some(last_n())).holding([held]);
+        let mut page = vec![
+            page_of("urn:ngsi-ld:Vehicle:1", &["2024-01-01T00:00:00Z"]),
+            page_of("urn:ngsi-ld:Vehicle:2", &["2024-01-02T00:00:00Z"]),
+        ];
+        walk.trim(&mut page);
+        assert_eq!(
+            page.iter().map(kept).collect::<Vec<_>>(),
+            [(vec![at("2024-01-01T00:00:00Z")], 0), (vec![at("2024-01-02T00:00:00Z")], 1)]
+        );
+        assert_eq!(walk.edge(), None);
+        walk.advance(Some(&backward_cut("2024-01-01T12:00:00Z", "2024-01-02T00:00:00Z")))
+            .expect("a resumable page");
+        assert_eq!(walk.edge(), Some(at("2024-01-01T12:00:00Z")));
     }
 
     /// A `between` window keeps its closing instant as it resumes.

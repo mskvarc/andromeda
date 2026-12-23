@@ -1,0 +1,147 @@
+//! What the Context Sources answered of each entity and no page of the capture
+//! stored yet (clauses 5.7.4.4 and 5.16.1.4).
+//!
+//! The sources answer one entity on whatever offset page they hold it, and the
+//! merged entity is what the query's datasets, lists and `lastN` read. The
+//! parts are therefore gathered by entity here, and a page of the capture takes
+//! those of its entities.
+//!
+//! Under `lastN` a page takes the instances down to where every holder's part is
+//! read, and the older ones wait for the page that reads the others there. What
+//! waits of one Attribute stream a registration answered lies between that
+//! instant and the end of its own answer, so it is part of one page of the
+//! source.
+
+use crate::executor::settled_stretch::SettledStretch;
+use andromeda_federation::outcome::ForwardedTemporalEntities;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
+use indexmap::IndexMap;
+use std::collections::HashSet;
+
+/// What one source answered of one entity.
+struct SourcePart {
+    /// The mode of the registration it came by, which says how it joins the
+    /// other parts (clause 4.3.6.2).
+    mode: ForwardingMode,
+    /// The history answered.
+    history: TemporalHistory,
+}
+
+/// The parts the sources answered, by entity, in the order they arrived.
+#[derive(Default)]
+pub(super) struct SourceParts {
+    /// The parts of each entity no page took yet.
+    waiting: IndexMap<Identifier, Vec<SourcePart>>,
+}
+
+impl SourceParts {
+    /// Gather every entity of `answers`; one that names no identifier is part
+    /// of no entity.
+    pub(super) fn gather(&mut self, answers: impl IntoIterator<Item = ForwardedTemporalEntities>) {
+        for answer in answers {
+            for history in answer.entities {
+                // clone: the parts are keyed by the identifier the history names
+                if let Some(entity_id) = history.id().cloned() {
+                    self.waiting.entry(entity_id).or_default().push(SourcePart { mode: answer.mode, history });
+                }
+            }
+        }
+    }
+
+    /// The entities a part of waits.
+    pub(super) fn entities(&self) -> impl Iterator<Item = &Identifier> {
+        self.waiting.keys()
+    }
+
+    /// Whether a part of the entity `entity_id` waits.
+    pub(super) fn hold(&self, entity_id: &Identifier) -> bool {
+        self.waiting.contains_key(entity_id)
+    }
+
+    /// Leave out the parts of the entities `entity_ids`.
+    pub(super) fn forget(&mut self, entity_ids: &HashSet<Identifier>) {
+        self.waiting.retain(|entity_id, _| !entity_ids.contains(entity_id));
+    }
+
+    /// Every waiting part of the entities `entity_ids`.
+    pub(super) fn of<'p>(&'p self, entity_ids: &'p [Identifier]) -> impl Iterator<Item = &'p TemporalHistory> {
+        let held = entity_ids.iter().filter_map(|entity_id| self.waiting.get(entity_id));
+        held.flatten().map(|part| &part.history)
+    }
+
+    /// Take what the parts of the entities `entity_ids` hold in `stretch`, each
+    /// as an answer the merge reads. A part with nothing there waits whole, and
+    /// one answered without any instance is taken at once, since it has none to
+    /// wait for.
+    pub(super) fn take(&mut self, entity_ids: &[Identifier], stretch: SettledStretch) -> Vec<ForwardedTemporalEntities> {
+        let mut taken = Vec::new();
+        for entity_id in entity_ids {
+            let Some(parts) = self.waiting.get_mut(entity_id) else {
+                continue;
+            };
+            parts.retain_mut(|part| {
+                if let Some(history) = stretch.take_from(&mut part.history) {
+                    taken.push(as_answer(part.mode, history));
+                }
+                part.history.instance_count() > 0
+            });
+            if parts.is_empty() {
+                self.waiting.swap_remove(entity_id);
+            }
+        }
+        taken
+    }
+}
+
+/// `history` as the answer of a source registered in `mode`.
+fn as_answer(mode: ForwardingMode, history: TemporalHistory) -> ForwardedTemporalEntities {
+    ForwardedTemporalEntities {
+        registration_id: None,
+        mode,
+        entities: vec![history],
+        warnings: Vec::new(),
+        linked_map: None,
+        partial_pages: Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::executor::{
+        history_fixture::{answer, at, held, identifier, vehicle},
+        settled_stretch::SettledStretch,
+        source_parts::SourceParts,
+    };
+    use andromeda_federation::outcome::ForwardedTemporalEntities;
+    use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
+    use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+    use pretty_assertions::assert_eq;
+
+    /// The `speed` days of every part of `answers`, in order.
+    fn days(answers: &[ForwardedTemporalEntities]) -> Vec<Vec<u32>> {
+        let parts = answers.iter().flat_map(|answer| &answer.entities).filter_map(TemporalHistory::instances);
+        parts.map(|document| held(document).0).collect()
+    }
+
+    /// Two sources answer parts of vehicle 1 on different pages: a page of it
+    /// takes both, and an older instance waits for the page that settles it.
+    #[test]
+    fn the_parts_of_an_entity_are_taken_together_as_far_as_they_are_settled() {
+        let mut parts = SourceParts::default();
+        parts.gather([
+            answer(vec![vehicle(2, "Vehicle", &[5], false), vehicle(1, "Vehicle", &[2, 4], false)]),
+            answer(vec![vehicle(1, "Vehicle", &[1], false), vehicle(3, "Vehicle", &[], false)]),
+        ]);
+        let from = |day: Option<u32>| SettledStretch::new(day.map(at), TimeProp::Observed);
+        let one_and_three = [identifier(1), identifier(3)];
+
+        assert_eq!(parts.of(&one_and_three).count(), 3);
+        assert_eq!(days(&parts.take(&one_and_three, from(Some(3)))), vec![vec![4], vec![]]);
+        assert!(parts.hold(&identifier(1)) && !parts.hold(&identifier(3)));
+        assert_eq!(days(&parts.take(&one_and_three, from(None))), vec![vec![2], vec![1]]);
+        assert_eq!(parts.entities().collect::<Vec<_>>(), [&identifier(2)]);
+        parts.forget(&[identifier(2)].into_iter().collect());
+        assert_eq!(parts.entities().count(), 0);
+    }
+}

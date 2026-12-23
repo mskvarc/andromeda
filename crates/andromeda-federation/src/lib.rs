@@ -26,6 +26,8 @@ pub mod cooldown;
 mod cooldown_forwarding_tests;
 /// The broker's own cooldown after a failed forwarded request (Table 5.2.34-1, clause 6.3.17).
 pub mod cooldown_policy;
+/// Who keeps the instances of the datasets a temporal query names.
+pub mod dataset_keeping;
 /// Context-source discovery request execution.
 pub mod discovery;
 /// The warnings of a discovery answer that is not merged in full.

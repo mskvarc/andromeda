@@ -7,6 +7,9 @@
 //! whoever held it, and compacted once, under the client's context, when the
 //! answer is written.
 
+/// Which instances `lastN` keeps, of an evolution held whole or read page after page.
+pub mod last_instances;
+
 use crate::entity_system_times::EntitySystemTimes;
 use andromeda_ngsi_ld_entity::{
     document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument},
@@ -23,11 +26,7 @@ use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
-use std::{
-    cmp::{Ordering, Reverse},
-    collections::HashMap,
-    num::NonZeroU32,
-};
+use std::{cmp::Ordering, collections::HashMap, mem};
 
 /// How the history another holder contributed joins the one already held
 /// (clauses 4.3.6.2 and 5.7.3.4).
@@ -165,14 +164,34 @@ impl TemporalDocument {
         self.reshape_instances(|name, instances| instances.retain(|instance| keep(name, instance)));
     }
 
-    /// Keep only the instances that carry an instant on `timeproperty`. Clause
-    /// 4.5.7 places every instance of a temporal representation "at a
-    /// particular point in time, which is recorded as a Temporal Property of
-    /// the instance", so an instance with none on the requested property has
-    /// no place in a read on it. An attribute left without an instance stays,
-    /// with the family its instances recorded.
-    pub fn retain_positioned(&mut self, timeproperty: TimeProp) {
-        self.reshape_instances(|_, instances| instances.retain(|instance| instance.instant_on(timeproperty).is_some()));
+    /// Take the instances `take` admits out of the evolution, given the
+    /// attribute each belongs to, as an evolution of the same entity. The
+    /// attributes left without an instance leave with them.
+    #[must_use]
+    pub fn split_instances(&mut self, take: impl Fn(&AttributeName, &InstanceDocument) -> bool) -> TemporalDocument {
+        if self.instances().all(|(name, instance)| take(name, instance)) {
+            return mem::take(self);
+        }
+        let mut taken = IndexMap::new();
+        self.entity.attributes_mut().retain(|name, member| {
+            let AttributeMember::Instances(instances) = member else {
+                return false;
+            };
+            let admitted: Vec<InstanceDocument> = instances.extract_if(.., |instance| take(name, instance)).collect();
+            if !admitted.is_empty() {
+                taken.insert(name.clone(), AttributeMember::Instances(admitted)); // clone: both evolutions may hold instances of the attribute
+            }
+            !instances.is_empty()
+        });
+        // clone: both evolutions are of the one entity
+        let entity = EntityDocument::new(
+            self.entity.id().cloned(),
+            self.entity.types().to_vec(),
+            self.entity.scope().cloned(),
+            self.entity.expires_at().cloned(),
+            taken,
+        );
+        TemporalDocument::new(entity, self.system_times, mem::take(&mut self.emptied))
     }
 
     /// Keep only the instances lying in `window`: those carrying an instant
@@ -225,62 +244,6 @@ impl TemporalDocument {
                 AttributeMember::Remove => {}
             }
         }
-    }
-
-    /// Keep, for every attribute, the `last_n` instances with the most recent
-    /// instant on `timeproperty`, in ascending order of it: clause 5.7.3.4
-    /// fixes which instants are kept, never the order of the response, and
-    /// every response lists its instances oldest first. An instance with no
-    /// instant there is left out: clause 5.7.3.4 has `lastN` "correspond to
-    /// the last n timestamps [...] of the temporal property", and it has none.
-    pub fn keep_last(&mut self, timeproperty: TimeProp, last_n: NonZeroU32) {
-        let keep = usize::try_from(last_n.get()).unwrap_or(usize::MAX);
-        self.retain_positioned(timeproperty);
-        self.reshape_instances(|_, instances| {
-            instances.sort_by_key(|instance| Reverse(instance.instant_on(timeproperty)));
-            instances.truncate(keep);
-            instances.sort_by_key(|instance| instance.instant_on(timeproperty));
-        });
-    }
-
-    /// Keep, of every attribute stream (an attribute and the `datasetId` of its
-    /// instances), only the most recent instances on `timeproperty` that
-    /// `room` admits for the stream, in ascending order of it. An instance
-    /// with no instant there is left out, as [`TemporalDocument::keep_last`]
-    /// leaves it out. Scope history is valid over a span rather than at an
-    /// instant (clause 4.18), so it is kept whole.
-    pub fn keep_latest(&mut self, timeproperty: TimeProp, room: impl Fn(&AttributeName, Option<&Identifier>) -> usize) {
-        self.reshape_instances(|name, instances| {
-            if name.as_str() == expanded_properties::SCOPE.as_str() {
-                return;
-            }
-            instances.retain(|instance| instance.instant_on(timeproperty).is_some());
-            instances.sort_by_key(|instance| Reverse(instance.instant_on(timeproperty)));
-            let kept: Vec<bool> = {
-                let mut taken: Vec<(Option<&Identifier>, usize, usize)> = Vec::new();
-                instances
-                    .iter()
-                    .map(|instance| {
-                        let dataset = instance.dataset_id();
-                        match taken.iter_mut().find(|(held, _, _)| *held == dataset) {
-                            Some((_, room, count)) if *count < *room => {
-                                *count += 1;
-                                true
-                            }
-                            Some(_) => false,
-                            None => {
-                                let room = room(name, dataset);
-                                taken.push((dataset, room, usize::from(room > 0)));
-                                room > 0
-                            }
-                        }
-                    })
-                    .collect()
-            };
-            let mut kept = kept.into_iter();
-            instances.retain(|_| kept.next().unwrap_or(false));
-            instances.sort_by_key(|instance| instance.instant_on(timeproperty));
-        });
     }
 
     /// Put `other`'s history of the same entity beside this one, by the

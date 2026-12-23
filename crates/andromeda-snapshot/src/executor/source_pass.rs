@@ -35,7 +35,10 @@ use andromeda_failure_classification::{
     forwarding_failure::local_federation_failure,
     result_limit_failure::{classify_instance_budget_refusal, classify_result_budget_refusal},
 };
+#[cfg(test)]
+use andromeda_federation::result_budget::ResultLimits;
 use andromeda_federation::{
+    dataset_keeping::DatasetKeeping,
     in_effect_probe::InEffectReading,
     operation::ForwardingOperation,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
@@ -44,6 +47,7 @@ use andromeda_federation::{
     request::{CsrModeFilter, EntityMapInUse, ForwardTemporalQueryRequest, SourcePage, SourcePaging, TriggeringRequest},
     result_budget::{ResultBudget, ResultBudgetExceeded},
     source_reach::SourceReach,
+    split_entities::SplitEntities,
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -52,41 +56,56 @@ use andromeda_ngsi_ld_model::{
     temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
 };
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
-use std::{
-    collections::{HashSet, VecDeque},
-    mem,
-};
+#[cfg(test)]
+use std::num::NonZeroU32;
+use std::{borrow::Cow, collections::HashSet, mem};
 use tracing::warn;
 
 /// Every offset page the sources answered over one window, not yet stored.
 pub(super) struct SourcePass {
-    /// The pages, in the order they were asked for, none of them cut short at
-    /// no readable range: as the sources answered them until the pass is
-    /// settled, then each trimmed of what the pass dropped and of what an
-    /// earlier page or pass captured.
-    pages: VecDeque<Vec<ForwardedTemporalEntities>>,
+    /// Every source's answer on every page, in the order they were asked for,
+    /// none of them cut short at no readable range: as the sources answered
+    /// them until the pass is settled, then each trimmed of what the pass
+    /// dropped and of what an earlier page or pass answered.
+    answers: Vec<ForwardedTemporalEntities>,
     /// The budget every page of the pass was charged to.
     budget: ResultBudget,
     /// The registrations whose source repeated a page in this pass.
     repeating: Vec<Identifier>,
+    /// The registrations whose source failed a page of this pass.
+    failing: Vec<Identifier>,
 }
 
 impl SourcePass {
     /// Whether a source answered an entity on any page of the pass.
     pub(super) fn holds_entities(&self) -> bool {
-        self.answers().any(|answer| !answer.entities.is_empty())
+        self.answers.iter().any(|answer| !answer.entities.is_empty())
+    }
+
+    /// Whether a source answered part of the window alone.
+    pub(super) fn is_partial(&self) -> bool {
+        self.answers.iter().any(|answer| !answer.partial_pages.is_empty())
     }
 
     /// The distinct entities the pass answers.
     pub(super) fn identifiers(&self) -> HashSet<&Identifier> {
-        self.answers()
+        self.answers
+            .iter()
             .flat_map(|answer| answer.entities.iter().filter_map(|history| history.id()))
             .collect()
     }
 
     /// The instances of every entity part the pass answers.
     pub(super) fn answered_documents(&self) -> impl Iterator<Item = &TemporalDocument> {
-        self.answers().flat_map(|answer| answer.entities.iter()).filter_map(TemporalHistory::instances)
+        self.answers
+            .iter()
+            .flat_map(|answer| answer.entities.iter())
+            .filter_map(TemporalHistory::instances)
+    }
+
+    /// The registrations whose source failed the pass or repeated a page of it.
+    pub(super) fn unanswering(&self) -> impl Iterator<Item = &Identifier> {
+        self.failing.iter().chain(&self.repeating)
     }
 
     /// Whether a merged collection of `entities` distinct entities fits the
@@ -99,48 +118,51 @@ impl SourcePass {
         self.budget.admit_collection(u64::try_from(entities).unwrap_or(u64::MAX))
     }
 
-    /// Leave out of every page the entities `verdict` drops, then, page after
-    /// page, what `walk` says an earlier page or pass captured.
+    /// Leave out of every answer the entities `verdict` drops, then what `walk`
+    /// says an earlier page or pass answered.
     ///
-    /// A dropped entity is left out before the walk reads the page, so the
+    /// A dropped entity is left out before the walk reads the answers, so the
     /// walk remembers only what the capture stores. The walk asks the sources
     /// that repeated a page no further.
     pub(super) fn settle(&mut self, verdict: &SplitVerdict, walk: &mut SourceInstanceWalk) {
         walk.stop_asking(mem::take(&mut self.repeating));
-        for page in &mut self.pages {
-            for answer in page.iter_mut() {
-                answer.entities.retain(|history| history.id().is_none_or(|entity_id| verdict.keeps(entity_id)));
-            }
-            walk.trim(page);
+        for answer in &mut self.answers {
+            answer.entities.retain(|history| history.id().is_none_or(|entity_id| verdict.keeps(entity_id)));
         }
+        walk.trim(&mut self.answers);
     }
 
-    /// Take the next page of the pass, `None` once every page was taken.
-    pub(super) fn next_page(&mut self) -> Option<Vec<ForwardedTemporalEntities>> {
-        self.pages.pop_front()
+    /// Every source's answer on every page, in the order they were asked for.
+    pub(super) fn into_answers(self) -> Vec<ForwardedTemporalEntities> {
+        self.answers
     }
 
-    /// Whether a page of the pass is still to be taken.
-    pub(super) fn holds_pages(&self) -> bool {
-        !self.pages.is_empty()
-    }
-
-    /// The clause 6.3.17 warnings every source answered with on the pages
-    /// still held.
+    /// The clause 6.3.17 warnings every source answered with.
     pub(super) fn warnings(&self) -> impl Iterator<Item = &NgsiLdWarning> {
-        self.answers().flat_map(|answer| answer.warnings.iter())
-    }
-
-    /// Every source's answer on every page still held.
-    fn answers(&self) -> impl Iterator<Item = &ForwardedTemporalEntities> {
-        self.pages.iter().flatten()
+        self.answers.iter().flat_map(|answer| answer.warnings.iter())
     }
 }
 
 impl SnapshotExecutor {
-    /// Ask the sources for every offset page of `params` under one budget, but
-    /// those of the registrations `stopped`, which an earlier pass found
-    /// repeating a page.
+    /// Ask the sources for `params`, but those of the registrations `stopped`,
+    /// which an earlier pass found repeating a page. A source keeps the
+    /// datasets `params` names itself where [`DatasetKeeping`] says so.
+    ///
+    /// # Errors
+    ///
+    /// The failures of [`SnapshotExecutor::every_source_page`].
+    pub(super) async fn gather_source_pass(
+        &self,
+        capture: &TemporalCapture<'_>,
+        params: &TemporalQueryParameters,
+        stopped: &[Identifier],
+    ) -> Result<SourcePass, ExecutionResultDetails> {
+        let asked = DatasetKeeping::of(params, capture.split).asked(Cow::Borrowed(params));
+        self.every_source_page(capture, &asked, capture.split, stopped).await
+    }
+
+    /// Ask the sources for every offset page of `params` under `split` and one
+    /// budget, but those of the registrations `stopped`.
     ///
     /// # Errors
     ///
@@ -148,14 +170,16 @@ impl SnapshotExecutor {
     /// forwarding failed in this broker's own store, a partial answer names no
     /// instant to read on from, or the pages run past the offsets a source can
     /// be asked for.
-    pub(super) async fn gather_source_pass(
+    pub(super) async fn every_source_page(
         &self,
         capture: &TemporalCapture<'_>,
         params: &TemporalQueryParameters,
+        split: SplitEntities,
         stopped: &[Identifier],
     ) -> Result<SourcePass, ExecutionResultDetails> {
         let budget = ResultBudget::new(self.sources.forwarding.result_limits());
-        let mut pages = VecDeque::new();
+        let mut answers = Vec::new();
+        let mut failing = Vec::new();
         let mut answered = AnsweredPages::default();
         // clone: the sources this pass stops asking join those of the earlier ones
         let mut not_asked = stopped.to_vec();
@@ -173,17 +197,26 @@ impl SnapshotExecutor {
                 .forwarding
                 .forward_temporal_query(
                     &self.sources.live_target,
-                    self.forwarded_request(capture, params, page, SourceReach::Excluding(&not_asked)),
+                    forwarded_request(capture, (params, split), page, SourceReach::Excluding(&not_asked)),
                 )
                 .await;
-            let mut forwarded = forwarded_results(capture, forwarded)?;
+            let ForwardReadOutcome {
+                results: mut forwarded,
+                sources,
+            } = forwarded_outcome(capture, forwarded)?;
+            failing.extend(sources.failing);
             refuse_unpositioned(&forwarded).map_err(|refusal| capture_refused(capture, &ExecutionFailure::SourceWalkRefused(refusal)))?;
             let PageReading { continues, repeating } = answered.read(&mut forwarded, self.capture_page_size);
-            pages.push_back(forwarded);
+            answers.extend(forwarded);
             not_asked.extend(repeating);
             if continues == PassContinues::Ended {
                 let repeating = not_asked.split_off(stopped.len());
-                return Ok(SourcePass { pages, budget, repeating });
+                return Ok(SourcePass {
+                    answers,
+                    budget,
+                    repeating,
+                    failing,
+                });
             }
             offset = offset
                 .checked_add(self.capture_page_size)
@@ -214,38 +247,37 @@ impl SnapshotExecutor {
                 .forwarding
                 .forward_in_effect_probe(
                     &self.sources.live_target,
-                    self.forwarded_request(capture, params, SourcePaging::Walk(&budget), SourceReach::Every),
+                    forwarded_request(capture, (params, capture.split), SourcePaging::Walk(&budget), SourceReach::Every),
                     reading,
                 )
                 .await;
-            answers.extend(forwarded_results(capture, forwarded)?);
+            answers.extend(forwarded_outcome(capture, forwarded)?.results);
         }
         Ok(answers)
     }
+}
 
-    /// The forwarding of `params` to the registrations of `reach` the query
-    /// matches, read as `paging` says.
-    fn forwarded_request<'r>(
-        &'r self,
-        capture: &'r TemporalCapture<'_>,
-        params: &'r TemporalQueryParameters,
-        paging: SourcePaging<'r>,
-        reach: SourceReach<'r>,
-    ) -> ForwardTemporalQueryRequest<'r> {
-        ForwardTemporalQueryRequest {
-            client_query: params,
-            split: self.sources.forwarding.split_entities(params.split_entities),
-            context: capture.context,
-            operation: ForwardingOperation::QueryTemporalEntity,
-            triggering: TriggeringRequest::default(),
-            csf: capture.filters.csf(),
-            geo: capture.filters.geo(),
-            mode_filter: CsrModeFilter::All,
-            reach,
-            entity_map: EntityMapInUse::None,
-            paging,
-            refused: RefusedAggregate::Reported,
-        }
+/// The forwarding of a query under a `splitEntities` to the registrations of
+/// `reach` that `capture` matches, read as `paging` says.
+fn forwarded_request<'r>(
+    capture: &'r TemporalCapture<'_>,
+    (client_query, split): (&'r TemporalQueryParameters, SplitEntities),
+    paging: SourcePaging<'r>,
+    reach: SourceReach<'r>,
+) -> ForwardTemporalQueryRequest<'r> {
+    ForwardTemporalQueryRequest {
+        client_query,
+        split,
+        context: capture.context,
+        operation: ForwardingOperation::QueryTemporalEntity,
+        triggering: TriggeringRequest::default(),
+        csf: capture.filters.csf(),
+        geo: capture.filters.geo(),
+        mode_filter: CsrModeFilter::All,
+        reach,
+        entity_map: EntityMapInUse::None,
+        paging,
+        refused: RefusedAggregate::Reported,
     }
 }
 
@@ -256,20 +288,37 @@ impl SnapshotExecutor {
 /// Returns the query's failure when the answers exceed their budget or the
 /// forwarding failed in this broker's own store; any other failure leaves the
 /// capture with no answer.
-fn forwarded_results(
+fn forwarded_outcome(
     capture: &TemporalCapture<'_>,
     forwarded: Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError>,
-) -> Result<Vec<ForwardedTemporalEntities>, ExecutionResultDetails> {
+) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, ExecutionResultDetails> {
     match forwarded {
-        Ok(forwarded) => Ok(forwarded.results),
+        Ok(outcome) => Ok(outcome),
         Err(QueryForwardingError::TooManyResults(exceeded)) => Err(failure_detail(classify_result_budget_refusal(&exceeded).into_problem())),
         Err(QueryForwardingError::TooManyInstances(exceeded)) => Err(failure_detail(classify_instance_budget_refusal(&exceeded).into_problem())),
         Err(QueryForwardingError::Federation(error)) => {
             warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Snapshot temporal CSR forwarding failed");
             match local_federation_failure(&error) {
                 Some(report) => Err(failure_detail(report.into_problem())),
-                None => Ok(Vec::new()),
+                None => Ok(ForwardReadOutcome::empty()),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+impl SourcePass {
+    /// The pass the sources answered `answers`, held to a collection of
+    /// `entities`.
+    pub(super) fn answering(answers: Vec<ForwardedTemporalEntities>, entities: u32) -> SourcePass {
+        SourcePass {
+            answers,
+            budget: ResultBudget::new(ResultLimits {
+                distinct_entities: NonZeroU32::new(entities).expect("a positive limit"),
+                source_rows: NonZeroU32::MAX,
+            }),
+            repeating: Vec::new(),
+            failing: Vec::new(),
         }
     }
 }
@@ -277,10 +326,7 @@ fn forwarded_results(
 #[cfg(test)]
 mod tests {
     use crate::executor::{source_instance_walk::SourceInstanceWalk, source_pass::SourcePass, split_verdict::SplitVerdict};
-    use andromeda_federation::{
-        outcome::ForwardedTemporalEntities,
-        result_budget::{ResultBudget, ResultBudgetExceeded, ResultLimits},
-    };
+    use andromeda_federation::{outcome::ForwardedTemporalEntities, result_budget::ResultBudgetExceeded};
     use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
     use andromeda_ngsi_ld_entity::document::EntityDocument;
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
@@ -296,7 +342,7 @@ mod tests {
     use andromeda_temporal::split_settlement::SplitSettlement;
     use chrono::DateTime;
     use indexmap::IndexMap;
-    use std::{collections::VecDeque, num::NonZeroU32};
+    use std::num::NonZeroU32;
 
     fn vehicle(number: u32) -> TemporalHistory {
         let document = EntityDocument::new(
@@ -321,14 +367,7 @@ mod tests {
     }
 
     fn pass(pages: Vec<Vec<ForwardedTemporalEntities>>, entities: u32) -> SourcePass {
-        SourcePass {
-            pages: VecDeque::from(pages),
-            budget: ResultBudget::new(ResultLimits {
-                distinct_entities: NonZeroU32::new(entities).expect("a positive limit"),
-                source_rows: NonZeroU32::MAX,
-            }),
-            repeating: Vec::new(),
-        }
+        SourcePass::answering(pages.into_iter().flatten().collect(), entities)
     }
 
     fn identifier(number: u32) -> Identifier {
@@ -378,20 +417,6 @@ mod tests {
     }
 
     #[test]
-    fn the_pages_of_a_pass_are_taken_in_the_order_they_were_asked_for() {
-        let mut pass = pass(vec![vec![answer(&[1])], vec![answer(&[2])]], 10);
-
-        let first = pass.next_page().expect("a first page");
-        assert!(pass.holds_pages());
-        let second = pass.next_page().expect("a second page");
-
-        pretty_assertions::assert_eq!(first[0].entities[0].id(), Some(&identifier(1)));
-        pretty_assertions::assert_eq!(second[0].entities[0].id(), Some(&identifier(2)));
-        assert!(!pass.holds_pages());
-        assert!(pass.next_page().is_none());
-    }
-
-    #[test]
     fn a_pass_holds_the_warnings_of_every_answer_on_every_page() {
         let failed = |registration: u32| NgsiLdWarning::new(WarnCode::MiscellaneousWarning, format!("registration {registration} did not respond"));
         let warned = |registration: u32| ForwardedTemporalEntities {
@@ -424,14 +449,11 @@ mod tests {
         pass.settle(&verdict, &mut walk);
 
         pretty_assertions::assert_eq!(walk.repeating(), [identifier(9)]);
-        let kept = |page: Vec<ForwardedTemporalEntities>| -> Vec<Identifier> {
-            page.iter()
-                .flat_map(|answer| &answer.entities)
-                .filter_map(TemporalHistory::id)
-                .cloned()
-                .collect()
-        };
-        pretty_assertions::assert_eq!(kept(pass.next_page().expect("a first page")), vec![identifier(2)]);
-        pretty_assertions::assert_eq!(kept(pass.next_page().expect("a second page")), vec![identifier(3)]);
+        let kept: Vec<Vec<Identifier>> = pass
+            .into_answers()
+            .iter()
+            .map(|answer| answer.entities.iter().filter_map(TemporalHistory::id).cloned().collect())
+            .collect();
+        pretty_assertions::assert_eq!(kept, vec![vec![identifier(2)], vec![identifier(3)]]);
     }
 }
