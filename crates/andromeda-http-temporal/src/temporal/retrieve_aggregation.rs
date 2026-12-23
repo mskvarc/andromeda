@@ -325,6 +325,48 @@ impl RetrievalRound<'_> {
             language_targeting: self.service.language_targeting(),
         }
     }
+
+    /// How the parts of the retrieved entity are put together, given what the sources answered the first round with. Under [`AggregationGathering::OverlapsAgain`] the instances are asked in a second round, whose clause 6.3.17 warnings come back beside the parts, once more than one part holds the entity, or the one that does answered instances in place of aggregates, having disregarded the representation it was asked for, or left a requested Attribute unjudged.
+    ///
+    /// # Errors
+    ///
+    /// The failures of the second round, and the classified failure of expanding a name the retrieval or an answer carries.
+    async fn gather_parts(
+        self,
+        aggregation: RetrievalAggregation,
+        local: LocalPart,
+        mut answered: Vec<ForwardedTemporalEntities>,
+    ) -> Result<(RetrievedParts, Vec<NgsiLdWarning>), ProblemResponse> {
+        let answering = answered.iter().filter(|source| !source.entities.is_empty()).count();
+        let held_parts = answering + usize::from(local == LocalPart::Included);
+        let unjudged = match self.gap() {
+            AggregateGap::Closed | AggregateGap::Refusal => Vec::new(),
+            AggregateGap::Omission => self
+                .service
+                .unjudged_aggregates(answered.iter().flat_map(|source| source.entities.iter()), self.params, self.request.context)
+                .await
+                .with_instance(self.instance)?,
+        };
+        self.judging_methods().leave_out_of(&mut answered);
+        let unaggregated = answered.iter().flat_map(|source| &source.entities).any(|entity| entity.instances().is_some());
+        match aggregation {
+            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) if answering > 0 => {
+                Ok((RetrievedParts::AggregatedHere(instance_documents(answered, self.request.entity_id)), Vec::new()))
+            }
+            RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) if held_parts > 1 || unaggregated || !unjudged.is_empty() => {
+                let regathered = self.instances().await?;
+                let warnings = collect_temporal_warnings(&regathered.results);
+                let parts = instance_documents(regathered.results, self.request.entity_id);
+                if parts.is_empty() {
+                    return Ok((RetrievedParts::Merged(answered), warnings));
+                }
+                Ok((RetrievedParts::AggregatedHere(parts), warnings))
+            }
+            RetrievalAggregation::AsAnswered | RetrievalAggregation::AtHub(AggregationGathering::EveryInstance | AggregationGathering::OverlapsAgain) => {
+                Ok((RetrievedParts::Merged(answered), Vec::new()))
+            }
+        }
+    }
 }
 
 /// A retrieved entity put together from its parts.
