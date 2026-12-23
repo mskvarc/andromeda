@@ -195,7 +195,7 @@ impl InstanceWalk {
 
     /// The direction a partial page of the query runs in: backwards under a
     /// `lastN`, forwards without one (clause 6.3.10).
-    fn direction(&self) -> PageDirection {
+    pub(super) fn direction(&self) -> PageDirection {
         self.tally
             .as_ref()
             .map_or(PageDirection::Forward, |tally| PageDirection::Backward { requested: tally.last_n() })

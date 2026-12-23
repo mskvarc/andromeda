@@ -10,8 +10,11 @@
 //! ones beyond wait for the page that reads the others there. What waits of one
 //! Attribute stream a registration answered lies between that instant and the
 //! end of its own answer, so it is part of one page of the source.
+//!
+//! The Scope waits for nothing. Where the pages of an entity each take a part of
+//! its instances, it is taken out of all of them at once.
 
-use crate::executor::settled_stretch::SettledStretch;
+use crate::executor::{held_scopes::HeldScopes, settled_stretch::SettledStretch};
 use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
@@ -20,6 +23,8 @@ use std::collections::HashSet;
 
 /// What one source answered of one entity.
 struct SourcePart {
+    /// The registration it came by.
+    registration: Option<Identifier>,
     /// The mode of the registration it came by, which says how it joins the
     /// other parts (clause 4.3.6.2).
     mode: ForwardingMode,
@@ -42,7 +47,11 @@ impl SourceParts {
             for history in answer.entities {
                 // clone: the parts are keyed by the identifier the history names
                 if let Some(entity_id) = history.id().cloned() {
-                    self.waiting.entry(entity_id).or_default().push(SourcePart { mode: answer.mode, history });
+                    self.waiting.entry(entity_id).or_default().push(SourcePart {
+                        registration: answer.registration_id.clone(), // clone: every part of the answer names it
+                        mode: answer.mode,
+                        history,
+                    });
                 }
             }
         }
@@ -62,6 +71,23 @@ impl SourceParts {
     pub(super) fn of<'p>(&'p self, entity_ids: &'p [Identifier]) -> impl Iterator<Item = &'p TemporalHistory> {
         let held = entity_ids.iter().filter_map(|entity_id| self.waiting.get(entity_id));
         held.flatten().map(|part| &part.history)
+    }
+
+    /// Take the Scopes of the entities `entity_ids` out of their parts and hold
+    /// them in `scopes`. A part that holds nothing else is left out.
+    pub(super) fn hold_scopes(&mut self, entity_ids: &[Identifier], scopes: &mut HeldScopes) {
+        for entity_id in entity_ids {
+            let Some(parts) = self.waiting.get_mut(entity_id) else {
+                continue;
+            };
+            parts.retain_mut(|part| {
+                scopes.take_part(part.registration.as_ref(), part.mode, &mut part.history);
+                part.history.id().is_some()
+            });
+            if parts.is_empty() {
+                self.waiting.swap_remove(entity_id);
+            }
+        }
     }
 
     /// Take what the parts of the entities `entity_ids` hold in `stretch`, each
@@ -110,7 +136,9 @@ mod tests {
     use andromeda_federation::outcome::ForwardedTemporalEntities;
     use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
     use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+    use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
     use pretty_assertions::assert_eq;
+    use std::num::NonZeroU32;
 
     /// The `speed` days of every part of `answers`, in order.
     fn days(answers: &[ForwardedTemporalEntities]) -> Vec<Vec<u32>> {
@@ -127,7 +155,8 @@ mod tests {
             answer(vec![vehicle(2, "Vehicle", &[5], false), vehicle(1, "Vehicle", &[2, 4], false)]),
             answer(vec![vehicle(1, "Vehicle", &[1], false), vehicle(3, "Vehicle", &[], false)]),
         ]);
-        let from = |day: Option<u32>| SettledStretch::whole(TimeProp::Observed).no_older_than(day.map(at));
+        let backward = PageDirection::Backward { requested: NonZeroU32::MIN };
+        let from = |day: Option<u32>| SettledStretch::read_to(backward, day.map(at), TimeProp::Observed);
         let one_and_three = [identifier(1), identifier(3)];
 
         assert_eq!(parts.of(&one_and_three).count(), 3);

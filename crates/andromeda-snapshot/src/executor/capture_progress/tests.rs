@@ -1,8 +1,8 @@
 use crate::executor::{
-    capture_progress::{CaptureProgress, LocalRest, SettledHere},
+    capture_progress::{AnsweredOfPage, CaptureProgress, LocalRest, SettledHere},
     captured_pass::CapturePass,
     earlier_observations::EarlierObservations,
-    held_scopes::ScopeParts,
+    held_scopes::{HeldScopes, ScopeParts},
     history_fixture::{answer, at, identifier, recorded, vehicle},
     instance_walk::InstanceWalk,
     merged_page::{OtherPages, PageParts},
@@ -10,6 +10,7 @@ use crate::executor::{
     source_instance_walk::SourceInstanceWalk,
     source_pass::SourcePass,
     split_verdict::SplitVerdict,
+    stored_entities::StoredEntities,
     stored_versions::LaterVersions,
     temporal_double::{BranchInstances, holding},
     temporal_page_capture::CapturePage,
@@ -17,7 +18,7 @@ use crate::executor::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, instance_identity::InstanceIdentity, time::rendering::instant_text, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{instance_identity::InstanceIdentity, time::rendering::instant_text, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{
     emptied_entity::EmptiedEntity,
@@ -31,7 +32,7 @@ use chrono::{DateTime, Datelike, Utc};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::{
-    collections::HashSet,
+    iter,
     mem,
     slice,
     sync::{Arc, Mutex},
@@ -244,7 +245,7 @@ impl Rig<'_> {
     /// Store `page` of `pass`, page after page of what this broker holds.
     async fn capture_page(&mut self, pass: CapturePass<'_>, page: CapturePage, progress: &mut CaptureProgress) {
         let CapturePage { entity_ids, mut held_here } = page;
-        let mut shared: HashSet<Identifier> = progress.parts.of(&entity_ids).filter_map(TemporalHistory::id).cloned().collect();
+        let answered = AnsweredOfPage::of(&progress.parts, &entity_ids, pass);
         let mut observed = EarlierObservations::default();
         let rest = loop {
             let here = match &mut held_here {
@@ -262,7 +263,9 @@ impl Rig<'_> {
                         next: None,
                     });
                     let histories = vehicle.into_iter().map(TemporalHistory::Instances).collect();
-                    progress.settle_here(walk, pass, histories, range.as_ref()).expect("a page to read on from")
+                    progress
+                        .settle_here(walk, pass, &entity_ids, histories, range.as_ref())
+                        .expect("a page to read on from")
                 }
                 None => SettledHere::none(pass.settled),
             };
@@ -271,17 +274,7 @@ impl Rig<'_> {
                 answered: progress.parts.take(&entity_ids, here.settled),
                 emptied: EmptiedEntity::LeftOut,
             };
-            let others = OtherPages {
-                later: if progress.last_n.is_some() && !pass.settled.is_whole() {
-                    LaterVersions::OfEvery
-                } else if here.rest == LocalRest::NextPage {
-                    LaterVersions::Of(&shared)
-                } else {
-                    LaterVersions::OfNone
-                },
-                last_n: progress.last_n.as_mut(),
-                versions: &mut progress.versions,
-            };
+            let others = progress.others(pass, &answered, here.rest);
             let mut documents = reduced(self.temporal, pass, parts, others).await;
             if let Some(earlier) = &progress.earlier {
                 earlier
@@ -291,15 +284,13 @@ impl Rig<'_> {
                 observed.remember(&documents);
             }
             self.store(&documents, progress);
-            if progress.last_n.is_none() {
-                shared.clear();
-            }
             if here.rest != LocalRest::NextPage {
                 break here.rest;
             }
         };
-        if progress.last_n.is_none() || pass.settled.is_whole() {
-            progress.versions.forget(&entity_ids);
+        progress.forget_pages(pass, &entity_ids);
+        if let Some(scopes) = progress.scopes.take_of_page() {
+            self.capture_scopes(scopes, progress).await;
         }
         if let Some(earlier) = &mut progress.earlier {
             earlier.extend(observed);
@@ -309,11 +300,8 @@ impl Rig<'_> {
         }
     }
 
-    /// Store the Scopes the passes held apart.
-    async fn capture_scopes(&mut self, verdict: &SplitVerdict, progress: &mut CaptureProgress) {
-        let Some(mut scopes) = progress.scopes.take() else {
-            return;
-        };
+    /// Store the Scopes held apart in `scopes`.
+    async fn capture_scopes(&mut self, mut scopes: HeldScopes, progress: &mut CaptureProgress) {
         let ScopeParts { held_here, answered } = scopes.take(&[identifier(1)], EmptiedEntity::LeftOut);
         let parts = PageParts {
             held_here,
@@ -322,12 +310,14 @@ impl Rig<'_> {
         };
         let others = OtherPages {
             last_n: None,
+            entities: &mut StoredEntities::default(),
             versions: &mut progress.versions,
-            later: LaterVersions::OfNone,
+            later: LaterVersions::Nothing,
         };
+        let verdict = SplitVerdict::default();
         let pass = CapturePass {
             interval: self.window,
-            ..whole_pass(self.params, verdict)
+            ..whole_pass(self.params, &verdict)
         };
         let documents = reduced(self.temporal, pass, parts, others).await;
         self.store(&documents, progress);
@@ -399,7 +389,9 @@ async fn captured_since(day: u32, members: &Value, last_n: Option<u32>, here: &H
         rig.captured.most_waiting = rig.captured.most_waiting.max(waiting);
         next = walk.next_pass().expect("a pass to read on from");
     }
-    rig.capture_scopes(&verdict, &mut progress).await;
+    if let Some(scopes) = progress.scopes.take_of_capture() {
+        rig.capture_scopes(scopes, &mut progress).await;
+    }
     let captured = rig.captured;
     let asked = branch.lock().expect("no test panics holding the branch").asked;
     (captured, asked)
@@ -458,6 +450,36 @@ async fn an_instance_two_holders_state_without_an_instance_id_is_stored_once() {
         let (captured, _) = captured(&json!({}), last_n, &here, slice::from_ref(&source)).await;
         let days: Vec<u32> = captured.levels().into_iter().map(|(day, _)| day).collect();
         assert_eq!(days, (2..=20).collect::<Vec<u32>>(), "lastN {last_n:?}");
+    }
+}
+
+/// A source that maintains no `instanceId` (clause 4.5.7) states what this broker
+/// recorded, on whichever page of either the instance is. It is one, by the
+/// `instanceId` given here, and two alike a holder has are two.
+#[tokio::test]
+async fn an_instance_a_source_answers_without_its_instance_id_is_stored_once() {
+    let recorded_here = || (1..=20).map(|day| named(property(5, day), &day.to_string())).collect::<Vec<Value>>();
+    let every_day: Vec<u32> = (1..=20).collect();
+    for shared_on in [2, 11, 19] {
+        for page_here in [3, usize::MAX] {
+            for page_there in [2, usize::MAX] {
+                for last_n in [None, Some(30)] {
+                    for alike in [1, 2] {
+                        let there = others(iter::repeat_n(shared_on, alike).chain([1, 12, 20]));
+                        let here = Holder::of(recorded_here()).paging(page_here).scoped(&[4]);
+                        let source = Holder::of(there).paging(page_there).scoped(&[4]);
+                        let (captured, asked) = captured(&json!({}), last_n, &here, slice::from_ref(&source)).await;
+                        let label = format!("day {shared_on} {alike} times, {page_here} at once here and {page_there} there, lastN {last_n:?}");
+                        let mut days: Vec<u32> = captured.levels().into_iter().map(|(day, _)| day).collect();
+                        let unnamed = captured.levels.iter().filter(|level| level.instance_id().is_none()).count();
+                        assert_eq!(unnamed, alike - 1, "{label}");
+                        days.dedup();
+                        assert_eq!((days.len(), captured.levels.len()), (every_day.len(), every_day.len() + alike - 1), "{label}");
+                        assert_eq!((&captured.scopes[..], asked), (&[4][..], 0), "{label}");
+                    }
+                }
+            }
+        }
     }
 }
 

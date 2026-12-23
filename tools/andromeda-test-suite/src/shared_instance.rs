@@ -112,7 +112,11 @@ impl HeldTemperatures {
     }
 
     /// The evolution of `room` holding them.
-    fn evolution(&self, room: &Room) -> Result<TemporalEntity<Input>> {
+    ///
+    /// # Errors
+    ///
+    /// Returns the error of the build when a member is not valid.
+    pub fn evolution(&self, room: &Room) -> Result<TemporalEntity<Input>> {
         let start = TemporalEntity::builder().id(room.id.clone()).entity_type(room.entity_type.clone());
         let evolution = self.0.iter().fold(start, |builder, temperature| {
             let property = Property::builder(temperature.value)

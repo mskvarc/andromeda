@@ -13,9 +13,12 @@
 //! What it remembers of an instance is its `instanceId` and the two instants the
 //! clause orders by. An instance without an `instanceId` is no version of
 //! another. What is remembered is bounded: under `lastN` by the instances the
-//! query asks for, and without it by what the sources answered in one pass. The
-//! passes of a query without `lastN` follow the window, whose length bounds
-//! nothing, so no version is remembered from one to the next.
+//! query asks for, and without it by what the sources answered in one pass.
+//! This broker holds one version of an instance, so of two on the pages of a
+//! pass one is a source's. The passes of a query without `lastN` follow the
+//! window, whose length bounds nothing, so no version is remembered from one to
+//! the next. On `observedAt` the order of the pages decides as clause 4.5.5.3
+//! does, and nothing is remembered at all.
 
 use andromeda_ngsi_ld_entity::{document::instance_document::InstanceDocument, history::instance_recency::InstanceRecency};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
@@ -25,26 +28,31 @@ use std::{
     collections::{HashMap, HashSet},
 };
 
-/// The entities whose versions a page stores are remembered, because a later page
-/// may hold another.
+/// Which of the versions a page stores are remembered, because a later page may
+/// hold another.
 #[derive(Debug, Clone, Copy)]
 pub(super) enum LaterVersions<'p> {
     /// Every one: under `lastN` a source stopped short, and the rest of its answer
     /// may hold a part of an entity it has not answered yet.
-    OfEvery,
-    /// Those a source answered, whose parts held here take more pages.
-    Of(&'p HashSet<Identifier>),
+    Everything,
+    /// Those of the entities a source answered, whose parts held here take more
+    /// pages.
+    Entities(&'p HashSet<Identifier>),
+    /// Those of the instances the sources answered, by `instanceId`.
+    Instances(&'p HashSet<Identifier>),
     /// None.
-    OfNone,
+    Nothing,
 }
 
 impl LaterVersions<'_> {
-    /// Whether the versions of the entity `entity_id` are remembered.
-    fn may_come_of(self, entity_id: &Identifier) -> bool {
+    /// Whether the version of the instance `instance_id` of the entity
+    /// `entity_id` is remembered.
+    fn may_come_of(self, entity_id: &Identifier, instance_id: &Identifier) -> bool {
         match self {
-            LaterVersions::OfEvery => true,
-            LaterVersions::Of(answered) => answered.contains(entity_id),
-            LaterVersions::OfNone => false,
+            LaterVersions::Everything => true,
+            LaterVersions::Entities(answered) => answered.contains(entity_id),
+            LaterVersions::Instances(answered) => answered.contains(instance_id),
+            LaterVersions::Nothing => false,
         }
     }
 }
@@ -62,19 +70,15 @@ impl EntityVersions {
         Some(InstanceRecency::of_document(instance).order(stored))
     }
 
-    /// Remember the version `document` holds of each instance it names.
-    fn remember(&mut self, document: &TemporalDocument) {
-        for (name, instance) in document.instances() {
-            let Some(instance_id) = instance.instance_id() else {
-                continue;
-            };
-            let position = self.0.iter().position(|(held, _)| held == name).unwrap_or_else(|| {
-                self.0.push((name.clone(), HashMap::new())); // clone: the versions outlive the page
-                self.0.len() - 1
-            });
-            if let Some((_, versions)) = self.0.get_mut(position) {
-                versions.insert(instance_id.clone(), InstanceRecency::of_document(instance)); // clone: the versions outlive the page
-            }
+    /// Remember `version`, the one stored of the instance `instance_id` of the
+    /// attribute `name`.
+    fn remember(&mut self, name: &AttributeName, instance_id: &Identifier, version: InstanceRecency) {
+        let position = self.0.iter().position(|(held, _)| held == name).unwrap_or_else(|| {
+            self.0.push((name.clone(), HashMap::new())); // clone: the versions outlive the page
+            self.0.len() - 1
+        });
+        if let Some((_, versions)) = self.0.get_mut(position) {
+            versions.insert(instance_id.clone(), version); // clone: the versions outlive the page
         }
     }
 }
@@ -88,11 +92,6 @@ pub(super) struct StoredVersions {
 }
 
 impl StoredVersions {
-    /// Whether versions of the entity `entity_id` are remembered.
-    pub(super) fn hold(&self, entity_id: Option<&Identifier>) -> bool {
-        entity_id.is_some_and(|entity_id| self.entities.contains_key(entity_id))
-    }
-
     /// Leave out of `documents`, the next page, every instance a version of
     /// which is stored, and return the ones more current than that, to be stored
     /// in its place.
@@ -113,12 +112,18 @@ impl StoredVersions {
         replacing
     }
 
-    /// Remember the versions `documents` stores of the entities `later` says.
+    /// Remember the versions `documents` stores, those `later` says.
     pub(super) fn remember<'d>(&mut self, documents: impl IntoIterator<Item = &'d TemporalDocument>, later: LaterVersions<'_>) {
         for document in documents {
-            if let Some(entity_id) = document.id().filter(|entity_id| later.may_come_of(entity_id)) {
-                // clone: the versions outlive the page
-                self.entities.entry(entity_id.clone()).or_default().remember(document);
+            let Some(entity_id) = document.id() else {
+                continue;
+            };
+            for (name, instance) in document.instances() {
+                if let Some(instance_id) = instance.instance_id().filter(|instance_id| later.may_come_of(entity_id, instance_id)) {
+                    // clone: the versions outlive the page
+                    let versions = self.entities.entry(entity_id.clone()).or_default();
+                    versions.remember(name, instance_id, InstanceRecency::of_document(instance));
+                }
             }
         }
     }
@@ -137,6 +142,7 @@ mod tests {
         history_fixture::{identifier, recorded},
         stored_versions::{LaterVersions, StoredVersions},
     };
+    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
@@ -155,25 +161,34 @@ mod tests {
         )
     }
 
-    /// Whether the entities 1 and 2 are remembered once a page stored both under
-    /// `later`.
-    fn remembered(later: LaterVersions<'_>) -> [bool; 2] {
-        let mut versions = StoredVersions::default();
-        versions.remember(&[vehicle(1, 5), vehicle(2, 5)], later);
-        [1, 2].map(|number| versions.hold(Some(&identifier(number))))
+    /// Whether the versions a page stored of the vehicles 1 and 2 are still
+    /// remembered in `versions`: the same version again is left out.
+    fn remembered(versions: &StoredVersions) -> [bool; 2] {
+        [1, 2].map(|number| {
+            let mut page = [vehicle(number, 5)];
+            versions.settle(&mut page);
+            page[0].instance_count() == 0
+        })
     }
 
     /// A version is remembered while a later page may hold another of its
-    /// entity, and no longer than that.
+    /// instance, and no longer than that.
     #[test]
-    fn the_versions_of_the_entities_a_later_page_may_hold_are_remembered() {
-        assert_eq!(remembered(LaterVersions::OfEvery), [true, true]);
-        assert_eq!(remembered(LaterVersions::Of(&HashSet::from([identifier(2)]))), [false, true]);
-        assert_eq!(remembered(LaterVersions::OfNone), [false, false]);
-        let mut versions = StoredVersions::default();
-        versions.remember(&[vehicle(1, 5), vehicle(2, 5)], LaterVersions::OfEvery);
-        versions.forget(&[identifier(1)]);
-        assert_eq!([1, 2].map(|number| versions.hold(Some(&identifier(number)))), [false, true]);
+    fn the_versions_of_the_instances_a_later_page_may_hold_are_remembered() {
+        let instance: Identifier = "urn:ngsi-ld:instance:x".parse().expect("a valid identifier");
+        for (later, kept) in [
+            (LaterVersions::Everything, [true, true]),
+            (LaterVersions::Entities(&HashSet::from([identifier(2)])), [false, true]),
+            (LaterVersions::Instances(&HashSet::from([instance])), [true, true]),
+            (LaterVersions::Instances(&HashSet::from([identifier(2)])), [false, false]),
+            (LaterVersions::Nothing, [false, false]),
+        ] {
+            let mut versions = StoredVersions::default();
+            versions.remember(&[vehicle(1, 5), vehicle(2, 5)], later);
+            assert_eq!(remembered(&versions), kept, "{later:?}");
+            versions.forget(&[identifier(1)]);
+            assert_eq!(remembered(&versions), [false, kept[1]], "{later:?}");
+        }
     }
 
     /// One `instanceId` names an instance of one entity: the version stored of
@@ -182,12 +197,12 @@ mod tests {
     #[test]
     fn only_a_more_current_version_of_the_same_instance_is_stored_in_its_place() {
         let mut versions = StoredVersions::default();
-        versions.remember(&[vehicle(1, 5)], LaterVersions::OfEvery);
+        versions.remember(&[vehicle(1, 5)], LaterVersions::Everything);
         for (number, day, left, replacing) in [(1, 4, 0, 0), (1, 5, 0, 0), (1, 6, 0, 1), (1, 5, 0, 0), (2, 4, 1, 0)] {
             let mut page = [vehicle(number, day)];
             let later = versions.settle(&mut page);
             assert_eq!((page[0].instance_count(), later.len()), (left, replacing), "vehicle {number} on day {day}");
-            versions.remember(&later, LaterVersions::OfEvery);
+            versions.remember(&later, LaterVersions::Everything);
         }
     }
 }

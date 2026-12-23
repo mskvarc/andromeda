@@ -69,6 +69,8 @@ mod split_verdict;
 /// Capturing every query into the staging branch, starting over without one that failed after staging.
 mod staged_capture;
 mod status;
+/// The entities the pages of a capture stored, with the types they named.
+mod stored_entities;
 /// The versions a capture stored of the instances a later page may hold in another one.
 mod stored_versions;
 /// Capturing the whole answer of one snapshot temporal query.

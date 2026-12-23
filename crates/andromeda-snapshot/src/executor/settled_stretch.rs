@@ -10,6 +10,11 @@
 //! (clause 4.5.5.3). The stretches of a capture are then stored in the order of
 //! their instants, so of two versions apart on `observedAt` the one observed
 //! later is stored later, in place of the other.
+//!
+//! A page of the instances held here ends at an instant too, and settles the
+//! stretch up to it. One instance two holders have stands at the same instant of
+//! both, so what a source answered without an `instanceId` meets the page that
+//! holds the same instance here, whichever page that is.
 
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
@@ -28,6 +33,9 @@ enum Extent {
     /// From its start up to this instant. The instances at it are left to the
     /// next pass, whose window opens there.
     UpTo(DateTime<Utc>),
+    /// From its start up to this instant, the instances at it included: a page
+    /// of instances holds every one at the instant it ends at.
+    Through(DateTime<Utc>),
 }
 
 /// What a page settles of the window it is read over.
@@ -59,13 +67,13 @@ impl SettledStretch {
         SettledStretch { extent, timeproperty }
     }
 
-    /// This stretch, no older than `cut`, the instant another part was read
-    /// down to, `None` when that part was read to the end.
-    pub(super) fn no_older_than(self, cut: Option<DateTime<Utc>>) -> SettledStretch {
-        let extent = match (self.extent, cut) {
-            (Extent::Whole, Some(cut)) => Extent::DownTo(cut),
-            (Extent::DownTo(since), Some(cut)) => Extent::DownTo(since.max(cut)),
-            (extent @ (Extent::Whole | Extent::DownTo(_)), None) | (extent @ Extent::UpTo(_), _) => extent,
+    /// What of this stretch a page of instances read in `direction` as far as
+    /// `cut` settles, all of it where the page was read to the end.
+    pub(super) fn as_far_as(self, direction: PageDirection, cut: Option<DateTime<Utc>>) -> SettledStretch {
+        let extent = match (cut.filter(|_| !self.is_covered_to(cut)), direction) {
+            (None, PageDirection::Forward | PageDirection::Backward { .. }) => self.extent,
+            (Some(cut), PageDirection::Forward) => Extent::Through(cut),
+            (Some(cut), PageDirection::Backward { .. }) => Extent::DownTo(cut),
         };
         SettledStretch { extent, ..self }
     }
@@ -83,7 +91,7 @@ impl SettledStretch {
             (_, None) => true,
             (Extent::Whole, Some(_)) => false,
             (Extent::DownTo(since), Some(cut)) => cut <= since,
-            (Extent::UpTo(until), Some(cut)) => cut >= until,
+            (Extent::UpTo(until) | Extent::Through(until), Some(cut)) => cut >= until,
         }
     }
 
@@ -93,6 +101,7 @@ impl SettledStretch {
             Extent::Whole => true,
             Extent::DownTo(since) => instant >= since,
             Extent::UpTo(until) => instant < until,
+            Extent::Through(until) => instant <= until,
         }
     }
 
@@ -145,9 +154,13 @@ mod tests {
     use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
     use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
     use pretty_assertions::assert_eq;
+    use std::num::NonZeroU32;
+
+    /// The direction a query with `lastN` is read in.
+    const BACKWARD: PageDirection = PageDirection::Backward { requested: NonZeroU32::MIN };
 
     fn since(day: Option<u32>) -> SettledStretch {
-        SettledStretch::whole(TimeProp::Observed).no_older_than(day.map(at))
+        SettledStretch::read_to(BACKWARD, day.map(at), TimeProp::Observed)
     }
 
     fn until(day: u32) -> SettledStretch {
@@ -232,13 +245,25 @@ mod tests {
         }
     }
 
+    /// A page of instances holds every one at the instant it ends at, so it
+    /// settles them, and one that reaches past the stretch settles all of it.
     #[test]
-    fn a_stretch_read_backwards_ends_at_the_latest_cut_of_its_parts() {
-        assert_eq!(since(Some(4)).no_older_than(Some(at(5))), since(Some(5)));
-        assert_eq!(since(Some(4)).no_older_than(Some(at(3))), since(Some(4)));
-        assert_eq!(since(None).no_older_than(Some(at(3))), since(Some(3)));
-        assert_eq!(since(Some(4)).no_older_than(None), since(Some(4)));
-        assert_eq!(until(4).no_older_than(Some(at(3))), until(4));
+    fn a_page_settles_the_stretch_as_far_as_it_was_read() {
+        for (stretch, direction, page, settled) in [
+            (since(Some(4)), BACKWARD, Some(5), since(Some(5))),
+            (since(Some(4)), BACKWARD, Some(3), since(Some(4))),
+            (since(None), BACKWARD, Some(3), since(Some(3))),
+            (since(Some(4)), BACKWARD, None, since(Some(4))),
+            (until(4), PageDirection::Forward, Some(4), until(4)),
+            (until(4), PageDirection::Forward, None, until(4)),
+        ] {
+            assert_eq!(stretch.as_far_as(direction, page.map(at)), settled, "{stretch:?} as far as {page:?}");
+        }
+        for (stretch, kept) in [(until(4), vec![1, 2, 3]), (since(None), vec![1, 2, 3]), (until(3), vec![1, 2])] {
+            let mut history = TemporalHistory::Instances(vehicle(1, "Vehicle", &[1, 2, 3, 4], false));
+            let taken = stretch.as_far_as(PageDirection::Forward, Some(at(3))).take_from(&mut history);
+            assert_eq!(taken.as_ref().map(held_by), Some((kept, 0)), "{stretch:?} as far as day 3");
+        }
         assert!(since(None).is_whole() && !since(Some(1)).is_whole() && !until(9).is_whole());
     }
 }

@@ -211,7 +211,9 @@ impl SnapshotExecutor {
         if let Some(failure) = self.capture_resumed_source_passes(capture, sources, shortfall, progress).await? {
             return Ok(Some(failure));
         }
-        if let Some(failure) = self.capture_scopes(capture, progress).await? {
+        if let Some(scopes) = progress.scopes.take_of_capture()
+            && let Some(failure) = self.capture_scopes(capture, scopes, progress).await?
+        {
             return Ok(Some(failure));
         }
         self.capture_selected_alone(capture, progress).await

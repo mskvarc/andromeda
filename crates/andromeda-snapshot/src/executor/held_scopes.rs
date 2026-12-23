@@ -12,7 +12,10 @@
 //!
 //! The Scopes are therefore held apart, by entity and holder, until every source
 //! is read to the end of the window, and merged once. What is held is no more
-//! than each holder answers of an entity on one page.
+//! than each holder answers of an entity on one page. Where the sources answered
+//! the whole window at once, only the entities whose part held here takes
+//! several pages are stored in stretches, and their Scopes are held until the
+//! last of those pages.
 
 use crate::executor::source_parts::as_answer;
 use andromeda_federation::outcome::ForwardedTemporalEntities;
@@ -23,6 +26,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_query::temporal::{emptied_entity::EmptiedEntity, window::TemporalWindow};
 use indexmap::IndexMap;
+use std::mem;
 
 /// Whether a source has data of an entity in the window of the query, without
 /// which the entity it answered joins no other part (clause 5.7.4.4).
@@ -63,6 +67,61 @@ pub(super) struct ScopeParts {
     pub(super) held_here: Vec<TemporalHistory>,
     /// The ones of the sources whose part of the entity joins.
     pub(super) answered: Vec<ForwardedTemporalEntities>,
+}
+
+/// Where the Scopes of the entities are while their instances are stored.
+#[derive(Debug, Default)]
+pub(super) enum ScopeKeeping {
+    /// With the instances: one page holds every part of an entity whole.
+    #[default]
+    WithInstances,
+    /// Apart for the page of entities being captured, whose instances several
+    /// pages store.
+    ApartForPage(HeldScopes),
+    /// Apart until every source is read to the end of the window.
+    ApartForCapture(HeldScopes),
+}
+
+impl ScopeKeeping {
+    /// The Scopes held apart, `None` where they stay with the instances.
+    pub(super) const fn apart(&mut self) -> Option<&mut HeldScopes> {
+        match self {
+            ScopeKeeping::WithInstances => None,
+            ScopeKeeping::ApartForPage(scopes) | ScopeKeeping::ApartForCapture(scopes) => Some(scopes),
+        }
+    }
+
+    /// The entities a Scope is held apart of.
+    pub(super) fn entities(&self) -> impl Iterator<Item = &Identifier> {
+        let held = match self {
+            ScopeKeeping::WithInstances => None,
+            ScopeKeeping::ApartForPage(scopes) | ScopeKeeping::ApartForCapture(scopes) => Some(scopes),
+        };
+        held.into_iter().flat_map(HeldScopes::entities)
+    }
+
+    /// Take the Scopes held for the page of entities that is captured now, if
+    /// they were.
+    pub(super) fn take_of_page(&mut self) -> Option<HeldScopes> {
+        match mem::take(self) {
+            ScopeKeeping::ApartForPage(scopes) => Some(scopes),
+            keeping @ (ScopeKeeping::WithInstances | ScopeKeeping::ApartForCapture(_)) => {
+                *self = keeping;
+                None
+            }
+        }
+    }
+
+    /// Take the Scopes held for the whole capture, if they were.
+    pub(super) fn take_of_capture(&mut self) -> Option<HeldScopes> {
+        match mem::take(self) {
+            ScopeKeeping::ApartForCapture(scopes) => Some(scopes),
+            keeping @ (ScopeKeeping::WithInstances | ScopeKeeping::ApartForPage(_)) => {
+                *self = keeping;
+                None
+            }
+        }
+    }
 }
 
 /// The Scope histories held apart from the instances of their entities.
@@ -112,7 +171,7 @@ impl HeldScopes {
 
     /// [`HeldScopes::take_answered`] for `history`, answered through
     /// `registration` in `mode`.
-    fn take_part(&mut self, registration: Option<&Identifier>, mode: ForwardingMode, history: &mut TemporalHistory) {
+    pub(super) fn take_part(&mut self, registration: Option<&Identifier>, mode: ForwardingMode, history: &mut TemporalHistory) {
         let scope = scope_of(history);
         let holds_data = history
             .instances()

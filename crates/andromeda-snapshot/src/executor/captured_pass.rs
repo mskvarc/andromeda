@@ -11,11 +11,12 @@ use crate::{
     executor::{
         SnapshotExecutor,
         capture_progress::CaptureProgress,
-        held_scopes::ScopeParts,
+        held_scopes::{HeldScopes, ScopeParts},
         instance_walk::InstanceWalk,
         merged_page::{OtherPages, PageParts, PageSelection, ReducedPage, reduced_page},
         settled_stretch::SettledStretch,
         split_verdict::SplitVerdict,
+        stored_entities::StoredEntities,
         stored_versions::LaterVersions,
         temporal_capture::TemporalCapture,
         temporal_failure::{TemporalStep, temporal_failure},
@@ -24,7 +25,7 @@ use crate::{
     },
 };
 use andromeda_federation::temporal_result::{emptied_at_a_source, listed_without_data};
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::{snapshot::ExecutionResultDetails, temporal::temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{emptied_entity::EmptiedEntity, window::TimeInterval};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
@@ -56,6 +57,13 @@ impl<'p> CapturePass<'p> {
             settled: SettledStretch::whole(capture.timeproperty()),
             verdict,
         }
+    }
+
+    /// Whether the pages are stored in the order of `observedAt`, so that of two
+    /// versions of an instance the later page brings the current one (clause
+    /// 4.5.5.3).
+    pub(super) fn follows_observations(self) -> bool {
+        self.params.last_n.is_none() && self.params.timeproperty_or_default() == TimeProp::Observed
     }
 }
 
@@ -122,20 +130,18 @@ impl SnapshotExecutor {
         }
     }
 
-    /// Capture the Scopes the passes held apart, every source being read to the
+    /// Capture the Scopes held apart in `scopes`, every source being read to the
     /// end of the window.
     ///
-    /// An entity left no Scope is stored only where no pass stored it.
+    /// An entity left no Scope is stored only where no page stored it.
     ///
     /// Returns the query's failure, or `None` once they are stored.
     pub(super) async fn capture_scopes(
         &self,
         capture: &TemporalCapture<'_>,
+        mut scopes: HeldScopes,
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let Some(mut scopes) = progress.scopes.take() else {
-            return Ok(None);
-        };
         let temporal = &self.sources.temporal;
         let projection = match temporal.request_projection(capture.params, capture.context).await {
             Ok(projection) => projection,
@@ -171,8 +177,9 @@ impl SnapshotExecutor {
             };
             let others = OtherPages {
                 last_n: None,
+                entities: &mut StoredEntities::default(),
                 versions: &mut progress.versions,
-                later: LaterVersions::OfNone,
+                later: LaterVersions::Nothing,
             };
             let mut documents = match reduced_page(temporal, capture, CapturePass::whole(capture, &verdict), parts, selection, others).await? {
                 ReducedPage::Stored(documents) => documents,

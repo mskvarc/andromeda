@@ -16,25 +16,30 @@
 //! settle from the most recent end: a page stores those of the stretch every
 //! holder was read for, and leaves the older ones to the next.
 //!
+//! Without `lastN` the pages of an entity a source answered settle their
+//! stretches from the oldest end in the same way. A source can answer an instance
+//! without its `instanceId` (clause 4.5.7), and it is told by what it holds and
+//! the instant it stands at, so the parts of one instant are merged on one page
+//! whichever holder has what.
+//!
 //! Two holders can have one instance in two versions, which different pages then
 //! hold. Under `lastN` every version stored is remembered while a page may
 //! follow, no more than `lastN` of each Attribute of an entity. Without it the
-//! first page of what is held here stores everything the sources answered of the
-//! stretch the pass settles, and its versions are remembered for the other pages
-//! of the pass. The order of the stretches decides between two passes.
+//! versions of the instances the sources answered are remembered for the other
+//! pages of the pass, where the order of the pages doesn't decide. The order of
+//! the stretches decides between two passes.
 
 use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
-        capture_progress::{CaptureProgress, LocalRest, SettledHere},
+        capture_progress::{AnsweredOfPage, CaptureProgress, LocalRest, SettledHere},
         captured_pass::CapturePass,
         earlier_observations::EarlierObservations,
         execution_failure::ExecutionFailure,
         instance_walk::InstanceWalk,
-        merged_page::{OtherPages, PageParts, PageSelection, ReducedPage, reduced_page},
+        merged_page::{PageParts, PageSelection, ReducedPage, reduced_page},
         status::{failure_detail, success_detail},
-        stored_versions::LaterVersions,
         temporal_capture::{TemporalCapture, capture_refused},
         temporal_failure::{TemporalStep, temporal_failure},
     },
@@ -57,7 +62,6 @@ use andromeda_temporal::{
     query_reading::QueryReading,
     service::{TemporalQueryResult, TemporalRange},
 };
-use std::collections::HashSet;
 use thiserror::Error;
 use tracing::{error, warn};
 
@@ -124,12 +128,11 @@ impl SnapshotExecutor {
         };
         // clone: the identifiers outlive the parts, which the pages of the walk take
         selected.extend(listed_without_data(progress.parts.of(&entity_ids), capture.params, capture.split).cloned());
-        // clone: the later pages still tell which entities a source answered
-        let mut shared: HashSet<Identifier> = progress.parts.of(&entity_ids).filter_map(TemporalHistory::id).cloned().collect();
+        let answered = AnsweredOfPage::of(&progress.parts, &entity_ids, pass);
         let mut observed = EarlierObservations::default();
         let rest = loop {
             let (here, projection) = match self
-                .next_page_here(capture, pass, (&mut narrowed, &contributed), held_here.as_mut(), progress)
+                .next_page_here(capture, pass, (&mut narrowed, &contributed), (&entity_ids, held_here.as_mut()), progress)
                 .await?
             {
                 PageHere::Read { here, projection } => (here, projection),
@@ -146,17 +149,7 @@ impl SnapshotExecutor {
                 selected: &selected,
                 projection: &projection,
             };
-            let others = OtherPages {
-                later: if progress.last_n.is_some() && !pass.settled.is_whole() {
-                    LaterVersions::OfEvery
-                } else if here.rest == LocalRest::NextPage {
-                    LaterVersions::Of(&shared)
-                } else {
-                    LaterVersions::OfNone
-                },
-                last_n: progress.last_n.as_mut(),
-                versions: &mut progress.versions,
-            };
+            let others = progress.others(pass, &answered, here.rest);
             let mut documents = match reduced_page(&self.sources.temporal, capture, pass, parts, selection, others).await? {
                 ReducedPage::Stored(documents) => documents,
                 ReducedPage::Ended(failure) => return Ok(Some(failure)),
@@ -170,17 +163,15 @@ impl SnapshotExecutor {
             if let Some(failure) = self.store_captured(capture, documents, progress).await? {
                 return Ok(Some(failure));
             }
-            if progress.last_n.is_none() {
-                // Everything of the stretch a source answered is stored with the
-                // first page, and this broker holds no instance in two versions.
-                shared.clear();
-            }
             if here.rest != LocalRest::NextPage {
                 break here.rest;
             }
         };
-        if progress.last_n.is_none() || pass.settled.is_whole() {
-            progress.versions.forget(&entity_ids);
+        progress.forget_pages(pass, &entity_ids);
+        if let Some(scopes) = progress.scopes.take_of_page()
+            && let Some(failure) = self.capture_scopes(capture, scopes, progress).await?
+        {
+            return Ok(Some(failure));
         }
         if let Some(earlier) = &mut progress.earlier {
             earlier.extend(observed);
@@ -191,9 +182,9 @@ impl SnapshotExecutor {
         Ok(None)
     }
 
-    /// The next page of the instances held here `walk` is at, as far as `pass`
-    /// settles them, none without a walk: `narrowed` is the query for the
-    /// entities of the capture's page, whose filters do not hold `contributed`.
+    /// The next page of the instances held here of `entity_ids` that `walk` is at,
+    /// as far as `pass` settles them, none without a walk: `narrowed` is the query
+    /// for those entities, whose filters do not hold `contributed`.
     ///
     /// # Errors
     ///
@@ -204,7 +195,7 @@ impl SnapshotExecutor {
         capture: &TemporalCapture<'_>,
         pass: CapturePass<'_>,
         (narrowed, contributed): (&mut AdmittedTemporalRequest, &ContributedEntities),
-        walk: Option<&mut InstanceWalk>,
+        (entity_ids, walk): (&[Identifier], Option<&mut InstanceWalk>),
         progress: &mut CaptureProgress,
     ) -> Result<PageHere, SnapshotError> {
         let Some(walk) = walk else {
@@ -227,7 +218,7 @@ impl SnapshotExecutor {
                 return temporal_failure(error, TemporalStep::Query).map(PageHere::Ended);
             }
         };
-        Ok(match progress.settle_here(walk, pass, local, range.as_ref()) {
+        Ok(match progress.settle_here(walk, pass, entity_ids, local, range.as_ref()) {
             Ok(here) => PageHere::Read { here, projection },
             Err(refusal) => PageHere::Ended(capture_refused(capture, &ExecutionFailure::LocalWalkRefused(refusal))),
         })

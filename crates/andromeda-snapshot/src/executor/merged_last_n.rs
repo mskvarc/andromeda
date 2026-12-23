@@ -8,21 +8,9 @@
 //! taken back. An instance a more recent page stored in another version is not
 //! among those a page brings here, so it counts once.
 
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, last_instances::KeptInstances};
-use std::{
-    collections::{HashMap, hash_map::Entry},
-    num::NonZeroU32,
-};
-
-/// What the pages of a capture stored of one merged entity.
-#[derive(Debug, Default)]
-struct MergedEntity {
-    /// The instances kept of each attribute.
-    kept: KeptInstances,
-    /// The types its parts named.
-    types: Vec<EntityTypeName>,
-}
+use std::{collections::HashMap, num::NonZeroU32};
 
 /// The merged entities of a capture, held to the query's `lastN`.
 #[derive(Debug)]
@@ -31,8 +19,8 @@ pub(super) struct MergedLastN {
     last_n: NonZeroU32,
     /// The Temporal Property the instances are ordered by.
     timeproperty: TimeProp,
-    /// The entities a page held.
-    entities: HashMap<Identifier, MergedEntity>,
+    /// The instances kept of each attribute of the entities a page held.
+    kept: HashMap<Identifier, KeptInstances>,
 }
 
 impl MergedLastN {
@@ -42,31 +30,18 @@ impl MergedLastN {
         MergedLastN {
             last_n,
             timeproperty,
-            entities: HashMap::new(),
+            kept: HashMap::new(),
         }
     }
 
     /// Keep of `documents`, the next page of merged entities, the instances
-    /// among the last `lastN` of their attribute, and leave out an entity an
-    /// earlier page held that this one adds neither an instance nor a type to.
-    pub(super) fn cut(&mut self, documents: &mut Vec<TemporalDocument>) {
-        documents.retain_mut(|document| {
-            let Some(entity_id) = document.id().cloned() else {
-                return true;
-            };
-            let (met, entity) = match self.entities.entry(entity_id) {
-                Entry::Occupied(held) => (true, held.into_mut()),
-                Entry::Vacant(new) => (false, new.insert(MergedEntity::default())),
-            };
-            document.keep_last_after(&mut entity.kept, self.timeproperty, self.last_n);
-            let named = entity.types.len();
-            for name in document.types() {
-                if !entity.types.contains(name) {
-                    entity.types.push(name.clone()); // clone: the types outlive the page they were named on
-                }
+    /// among the last `lastN` of their attribute.
+    pub(super) fn cut(&mut self, documents: &mut [TemporalDocument]) {
+        for document in documents {
+            if let Some(entity_id) = document.id().cloned() {
+                document.keep_last_after(self.kept.entry(entity_id).or_default(), self.timeproperty, self.last_n);
             }
-            !met || document.instance_count() > 0 || entity.types.len() > named
-        });
+        }
     }
 }
 
@@ -81,24 +56,22 @@ mod tests {
     use pretty_assertions::assert_eq;
     use std::num::NonZeroU32;
 
-    /// Clause 5.7.4.4: the pages of an entity keep its last n instances together,
-    /// and one that adds neither an instance nor a type is not stored. A type
-    /// the older part alone names is of the merged entity all the same (clause
-    /// 4.16).
+    /// Clause 5.7.4.4: the pages of an entity keep its last n instances together.
     #[test]
     fn the_pages_of_an_entity_keep_its_last_n_instances_together() {
         let mut merged = MergedLastN::new(NonZeroU32::new(3).expect("a positive lastN"), TimeProp::Observed);
-        let mut cut = |page: Vec<TemporalDocument>| -> Vec<(usize, Vec<u32>)> {
-            let mut page = page;
+        let mut cut = |mut page: Vec<TemporalDocument>| -> Vec<Vec<u32>> {
             merged.cut(&mut page);
-            page.iter().map(|document| (document.types().len(), held(document).0)).collect()
+            page.iter().map(|document| held(document).0).collect()
         };
-        assert_eq!(cut(vec![vehicle(1, "Vehicle", &[8, 9], false)]), [(1, vec![8, 9])]);
+        assert_eq!(cut(vec![vehicle(1, "Vehicle", &[8, 9], false)]), [vec![8, 9]]);
         assert_eq!(
-            cut(vec![vehicle(1, "Vehicle", &[5, 6], false), vehicle(2, "Vehicle", &[], false)]),
-            [(1, vec![6]), (1, vec![])]
+            cut(vec![vehicle(1, "Vehicle", &[5, 6], false), vehicle(2, "Vehicle", &[2], false)]),
+            [vec![6], vec![2]]
         );
-        assert_eq!(cut(vec![vehicle(1, "Vehicle", &[3, 4], false), vehicle(2, "Vehicle", &[], false)]), []);
-        assert_eq!(cut(vec![vehicle(1, "Car", &[1], false)]), [(1, vec![])]);
+        assert_eq!(
+            cut(vec![vehicle(1, "Vehicle", &[3, 4], false), vehicle(2, "Vehicle", &[1], false)]),
+            [vec![], vec![1]]
+        );
     }
 }

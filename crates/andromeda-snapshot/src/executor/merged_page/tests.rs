@@ -4,6 +4,7 @@ use crate::executor::{
     merged_page::{OtherPages, PageParts},
     page_fixture::{LEVEL, instance, level, modified, named, property, query, reduced, whole_pass},
     split_verdict::SplitVerdict,
+    stored_entities::StoredEntities,
     stored_versions::{LaterVersions, StoredVersions},
     temporal_double::judging,
 };
@@ -72,8 +73,9 @@ async fn stored(members: &Value, last_n: Option<u32>, truths: &[bool], (held_her
     let mut merged_last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
     let others = OtherPages {
         last_n: merged_last_n.as_mut(),
+        entities: &mut StoredEntities::default(),
         versions: &mut StoredVersions::default(),
-        later: LaterVersions::OfNone,
+        later: LaterVersions::Nothing,
     };
     reduced(&temporal, whole_pass(&params, &verdict), parts, others).await
 }
@@ -192,6 +194,7 @@ async fn branch_after(members: &Value, last_n: Option<u32>, pages: Vec<LevelPage
     let temporal = judging([]);
     let params = query(&temporal, members, last_n);
     let mut merged_last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
+    let mut entities = StoredEntities::default();
     let mut versions = StoredVersions::default();
     let mut branch: Vec<InstanceDocument> = Vec::new();
     let vehicle = HashSet::from([identifier(1)]);
@@ -205,8 +208,13 @@ async fn branch_after(members: &Value, last_n: Option<u32>, pages: Vec<LevelPage
         };
         let others = OtherPages {
             last_n: merged_last_n.as_mut(),
+            entities: &mut entities,
             versions: &mut versions,
-            later: if index == last { LaterVersions::OfNone } else { LaterVersions::Of(&vehicle) },
+            later: if index == last {
+                LaterVersions::Nothing
+            } else {
+                LaterVersions::Entities(&vehicle)
+            },
         };
         for document in reduced(&temporal, whole_pass(&params, &SplitVerdict::default()), parts, others).await {
             for (_, instance) in document.instances() {
@@ -246,7 +254,10 @@ async fn a_page_left_without_an_instance_of_a_stored_entity_is_not_written() {
     let temporal = judging([]);
     let params = query(&temporal, &json!({}), None);
     let mut versions = StoredVersions::default();
-    versions.remember(&[recorded(1, &json!({LEVEL: [named(property(2, 20), "x")]}))], LaterVersions::OfEvery);
+    let mut entities = StoredEntities::default();
+    let mut stored = vec![recorded(1, &json!({LEVEL: [named(property(2, 20), "x")]}))];
+    versions.remember(&stored, LaterVersions::Everything);
+    entities.keep_adding(&mut stored);
     let parts = PageParts {
         held_here: vec![TemporalHistory::Instances(recorded(1, &json!({LEVEL: [named(property(1, 11), "x")]})))],
         answered: Vec::new(),
@@ -254,8 +265,9 @@ async fn a_page_left_without_an_instance_of_a_stored_entity_is_not_written() {
     };
     let others = OtherPages {
         last_n: None,
+        entities: &mut entities,
         versions: &mut versions,
-        later: LaterVersions::OfNone,
+        later: LaterVersions::Nothing,
     };
     assert_eq!(reduced(&temporal, whole_pass(&params, &SplitVerdict::default()), parts, others).await, []);
 }

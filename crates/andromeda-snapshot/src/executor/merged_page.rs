@@ -14,7 +14,8 @@
 //! The parts of an entity can take several pages, which hold two versions of an
 //! instance apart. One an earlier page stored is the same instance (clause
 //! 4.5.5.3): it is stored again only in a more current version, and counts once
-//! towards `lastN`, where the pages met it first.
+//! towards `lastN`, where the pages met it first. An entity a page leaves
+//! nothing new of is not written again.
 
 use crate::{
     error::SnapshotError,
@@ -23,6 +24,7 @@ use crate::{
         execution_failure::ExecutionFailure,
         merged_last_n::MergedLastN,
         status::failure_detail,
+        stored_entities::StoredEntities,
         stored_versions::{LaterVersions, StoredVersions},
         temporal_capture::TemporalCapture,
         temporal_failure::{TemporalStep, temporal_failure},
@@ -67,9 +69,11 @@ pub(super) struct OtherPages<'p> {
     /// The `lastN` of a query a source contributed to, and how much of it is
     /// used up; `None` for every other query.
     pub(super) last_n: Option<&'p mut MergedLastN>,
+    /// The entities stored so far.
+    pub(super) entities: &'p mut StoredEntities,
     /// The versions stored so far.
     pub(super) versions: &'p mut StoredVersions,
-    /// The entities whose versions this page stores are remembered.
+    /// Which of the versions this page stores are remembered.
     pub(super) later: LaterVersions<'p>,
 }
 
@@ -121,11 +125,10 @@ pub(super) async fn reduced_page(
         Err(failure) => return Ok(ReducedPage::Ended(failure)),
     };
     let replacing = others.versions.settle(&mut documents);
-    match others.last_n {
-        Some(last_n) => last_n.cut(&mut documents),
-        // A later page of what is held here names no type the first did not.
-        None => documents.retain(|document| document.instance_count() > 0 || !others.versions.hold(document.id())),
+    if let Some(last_n) = others.last_n {
+        last_n.cut(&mut documents);
     }
+    others.entities.keep_adding(&mut documents);
     documents.extend(replacing);
     others.versions.remember(&documents, others.later);
     Ok(ReducedPage::Stored(documents))
