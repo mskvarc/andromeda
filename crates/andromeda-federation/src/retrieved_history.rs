@@ -8,8 +8,9 @@ use crate::{
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
     refused_aggregate::RefusedAggregate,
-    request::{ForwardRetrieveRequest, HistoryBudget, TemporalAnswer},
+    request::ForwardRetrieveRequest,
     result_budget::ResultBudget,
+    source_paging::{HistoryBudget, TemporalAnswer},
     temporal::{RetrieveReads, retrieve_conditions},
 };
 use andromeda_context_space::context_target::ContextTarget;

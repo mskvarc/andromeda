@@ -11,6 +11,7 @@ use crate::{
     answer_standing::AnswerStanding,
     cache::Cacheability,
     error::FederationError,
+    linked_pages::LinkedPages,
     outcome::{ForwardGetOutcome, ForwardReadOutcome, MatchedSources},
     request::{EntityMapInUse, TriggeringRequest},
     source_read::SourceRead,
@@ -186,6 +187,7 @@ pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>, m
             refusing,
             failing,
             asked: Vec::new(),
+            linked: LinkedPages::default(),
         },
     }
 }

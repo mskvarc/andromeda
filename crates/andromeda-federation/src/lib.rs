@@ -59,6 +59,8 @@ pub mod error;
 mod expanded_constraints;
 /// The filters a query places on registrations, expanded under its context.
 pub mod expanded_registration_filters;
+/// One explicit page of a source's answer to a temporal query.
+mod explicit_page;
 /// The invariants federation relies on.
 pub mod federation_invariant;
 /// The concrete reasons a single registered source cannot serve an operation.
@@ -109,6 +111,8 @@ mod large_id_list_forwarding_tests;
 /// A forwarded query links a source's map only for a registration read once.
 #[cfg(test)]
 mod linked_map_forwarding_tests;
+/// The next pages the sources of a read of one explicit page named.
+pub mod linked_pages;
 /// Resolving a locally-held entity's type for federated-write coverage.
 pub mod local_entity_type;
 /// This broker as a Context Source, seen from the tenant a service serves.
@@ -205,6 +209,8 @@ mod source_continuation;
 mod source_exchange;
 /// What a registered Context Source says about its own configuration.
 pub mod source_identity;
+/// How much of each source's answer a forwarded temporal read asks for.
+pub mod source_paging;
 /// Which of the registrations matching a forwarded read it contacts.
 pub mod source_reach;
 /// Reads forwarded to one registration and how their answers are read back.

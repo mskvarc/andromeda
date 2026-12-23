@@ -6,20 +6,21 @@ use crate::{
     cache::Cacheability,
     entity_read::own_loop_warning,
     error::FederationError,
+    explicit_page::{ExplicitPage, charged_pages},
     forwarded_query::client_query::ClientQuery,
     forwarding_context::BodyPresence,
     forwarding_url::{build_temporal_query_url, build_temporal_retrieve_url},
+    linked_pages::LinkedPages,
     operation::ForwardingOperation,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
     query_forwarding_error::QueryForwardingError,
-    read_fan_out::{ForwardedGetConditions, ForwardedRead, SourceAnswer, expand_registration_targets},
+    read_fan_out::{ForwardedGetConditions, ForwardedRead, expand_registration_targets},
     received_temporal_answer::ReceivedTemporalAnswer,
     refused_aggregate::RefusedAggregate,
     registration_narrowing::{Narrowing, get_reads},
     registration_selection::{RegistrationSelection, RegistrationServing},
-    request::{ForwardRetrieveRequest, ForwardTemporalQueryRequest, SourcePaging, TemporalAnswer},
-    result_budget::{ResultBudget, ResultBudgetExceeded},
-    source_walk::{ReadPage, WalkedAnswer},
+    request::{ForwardRetrieveRequest, ForwardTemporalQueryRequest},
+    source_paging::{SourcePaging, TemporalAnswer},
     split_entities::SplitEntities,
     term_resolver::TermResolver,
 };
@@ -29,45 +30,6 @@ use andromeda_ngsi_ld_model::{
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
 };
 use andromeda_ngsi_ld_query::entity_constraint::EntityConstraint;
-
-/// The pages every source answered, each charged to `budget` as a walk charges
-/// its pages: every element the source sent as a row, and the entities it
-/// named as entities (clause 4.12).
-///
-/// # Errors
-///
-/// Returns [`ResultBudgetExceeded`] once everything charged to `budget`, by
-/// these pages and every earlier one of the request, exceeds it.
-fn charged_pages(
-    received: Vec<SourceAnswer<(ReceivedTemporalAnswer<ContextualEntity>, usize)>>,
-    budget: &ResultBudget,
-) -> Result<Vec<SourceAnswer<ReceivedTemporalAnswer<ContextualEntity>>>, ResultBudgetExceeded> {
-    received
-        .into_iter()
-        .map(
-            |SourceAnswer {
-                 registration,
-                 mode,
-                 standing,
-                 entry,
-             }| {
-                let entry = match entry {
-                    Some((answer, sent)) => {
-                        budget.charge_page(sent, answer.entities.iter().map(ReceivedTemporalAnswer::identifier))?;
-                        Some(answer)
-                    }
-                    None => None,
-                };
-                Ok(SourceAnswer {
-                    registration,
-                    mode,
-                    standing,
-                    entry,
-                })
-            },
-        )
-        .collect()
-}
 
 /// The outcome of a temporal read whose request already looped back onto this
 /// broker: no registration is selected, only the warning is reported.
@@ -90,7 +52,8 @@ impl FederationService {
     /// 5.7.4.4), each sent the part of the client's query it is registered for,
     /// and read as much of each source's answer as `paging` asks for: every
     /// page it links with `next` (clauses 4.3.6.7 and 5.5.9.1), or one
-    /// explicit page. Either is charged to the request's budget.
+    /// explicit page, beside which the outcome says what page each names next.
+    /// Either is charged to the request's budget.
     ///
     /// # Errors
     ///
@@ -159,10 +122,13 @@ impl FederationService {
             .presence(BodyPresence::Absent)
             .build();
         for registration in registrations {
-            let reads = self
-                .registration_queries(&registration, &narrowing)
-                .await?
-                .into_reads(|query| get_reads(&registration, query, build_temporal_query_url));
+            let reads = match paging.linked_reads(&registration.id) {
+                Some(linked) => linked,
+                None => self
+                    .registration_queries(&registration, &narrowing)
+                    .await?
+                    .into_reads(|query| get_reads(&registration, query, build_temporal_query_url)),
+            };
             expand_registration_targets(registration, reads, &mut targets);
         }
         if targets.is_empty() {
@@ -178,6 +144,7 @@ impl FederationService {
             acted_on: refused.acted_on(),
         };
         let asked = paging.temporal_answer().shape(client);
+        let mut linked = LinkedPages::default();
         let answers = match paging {
             SourcePaging::Walk(budget) => {
                 let walked = self
@@ -188,23 +155,17 @@ impl FederationService {
             SourcePaging::WalkHistory(budget) | SourcePaging::WalkScope(budget) => {
                 self.fan_out_history_walk(targets, conditions, budget, paging.temporal_answer()).await?
             }
-            SourcePaging::Page { budget, .. } => {
+            SourcePaging::Page { linked: named, budget, .. } => {
                 let received = self
-                    .fan_out_read(
-                        targets,
-                        |registration, outcome| {
-                            let ReadPage { answer, sent } = FederationService::received_temporal_answer(registration, outcome);
-                            answer.map(|answer| (answer, sent))
-                        },
-                        conditions,
-                    )
+                    .fan_out_read(targets, |registration, outcome| ExplicitPage::read(registration, outcome, named), conditions)
                     .await;
-                self.read_temporal_answers(charged_pages(received, budget)?, asked).await
+                let answers = charged_pages(received, budget, &mut linked)?;
+                self.read_temporal_answers(answers, asked).await
             }
         };
-        Ok(self
-            .answered_temporal(asked_of.outcome(answers), context, client_query.timeproperty_or_default())
-            .await)
+        let mut outcome = asked_of.outcome(answers);
+        outcome.sources.linked = linked;
+        Ok(self.answered_temporal(outcome, context, client_query.timeproperty_or_default()).await)
     }
 
     /// Forward a temporal entity retrieval to the matching context sources

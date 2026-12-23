@@ -1,12 +1,7 @@
 //! Which registrations may hold a part of the entity a temporal retrieval names
 //! (clause 5.7.3.4).
 
-use crate::{
-    FederationService,
-    error::FederationError,
-    request::{ForwardRetrieveRequest, TemporalAnswer},
-    temporal::RetrieveReads,
-};
+use crate::{FederationService, error::FederationError, request::ForwardRetrieveRequest, source_paging::TemporalAnswer, temporal::RetrieveReads};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 

@@ -15,7 +15,7 @@ use crate::{
     forwarding_context::BodyPresence,
     read_fan_out::ForwardedRead,
     registration_payload::forwarding_decision,
-    request::{SourcePage, TemporalAnswer},
+    source_paging::{SourcePage, TemporalAnswer},
     split_entities::SplitEntities,
     term_resolver::TermResolver,
 };

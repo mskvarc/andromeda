@@ -25,8 +25,9 @@ use andromeda_federation::{
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
     refused_aggregate::RefusedAggregate,
-    request::{EntityMapInUse, HistoryBudget, SourcePaging, TriggeringRequest},
+    request::{EntityMapInUse, TriggeringRequest},
     result_budget::{ResultBudget, ResultBudgetExceeded},
+    source_paging::{HistoryBudget, SourcePaging},
     source_reach::SourceReach,
     split_entities::SplitEntities,
 };

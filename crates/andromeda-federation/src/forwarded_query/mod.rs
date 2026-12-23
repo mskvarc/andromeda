@@ -35,7 +35,7 @@ use crate::{
         client_query::{ClientQuery, TemporalTraversal},
         dataset_ids::dataset_ids_parameter,
     },
-    request::{SourcePage, TemporalAnswer},
+    source_paging::{SourcePage, TemporalAnswer},
     source_walk::SOURCE_PAGE_SIZE,
     split_entities::SplitEntities,
 };
@@ -401,7 +401,7 @@ mod tests {
             client_query::{ClientQuery, TemporalTraversal},
         },
         forwarding_context::Rewording,
-        request::{SourcePage, TemporalAnswer},
+        source_paging::{SourcePage, TemporalAnswer},
         split_entities::SplitEntities,
         term_resolver::TermResolver,
     };

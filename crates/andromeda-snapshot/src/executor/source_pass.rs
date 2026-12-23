@@ -24,7 +24,7 @@
 
 use crate::executor::{
     SnapshotExecutor,
-    answered_pages::{AnsweredPages, PageReading, PassContinues},
+    answered_pages::AnsweredPages,
     execution_failure::ExecutionFailure,
     source_instance_walk::{SourceInstanceWalk, refuse_unpositioned},
     split_verdict::SplitVerdict,
@@ -40,12 +40,14 @@ use andromeda_federation::result_budget::ResultLimits;
 use andromeda_federation::{
     dataset_keeping::DatasetKeeping,
     in_effect_probe::InEffectReading,
+    linked_pages::LinkedPages,
     operation::ForwardingOperation,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
     refused_aggregate::RefusedAggregate,
-    request::{CsrModeFilter, EntityMapInUse, ForwardTemporalQueryRequest, SourcePage, SourcePaging, TriggeringRequest},
+    request::{CsrModeFilter, EntityMapInUse, ForwardTemporalQueryRequest, TriggeringRequest},
     result_budget::{ResultBudget, ResultBudgetExceeded},
+    source_paging::{SourcePage, SourcePaging},
     source_reach::SourceReach,
     split_entities::SplitEntities,
 };
@@ -173,8 +175,10 @@ impl SnapshotExecutor {
         self.every_source_page(capture, &asked, capture.split, stopped).await
     }
 
-    /// Ask the sources for every offset page of `params` under `split` and one
-    /// budget, but those of the registrations `stopped`.
+    /// Ask the sources for every page of `params` under `split` and one budget, but
+    /// those of the registrations `stopped`. After the first page each is asked
+    /// for the one it named, or for the next offset where it named none, and those
+    /// that hold no more are not asked.
     ///
     /// # Errors
     ///
@@ -192,9 +196,10 @@ impl SnapshotExecutor {
         let budget = ResultBudget::new(self.sources.forwarding.result_limits());
         let mut answers = Vec::new();
         let mut failing = Vec::new();
-        let mut answered = AnsweredPages::default();
-        // clone: the sources this pass stops asking join those of the earlier ones
-        let mut not_asked = stopped.to_vec();
+        let mut answered = AnsweredPages::of_size(self.capture_page_size, budget.limits());
+        let mut repeating = Vec::new();
+        let mut linked = LinkedPages::default();
+        let mut asked_on: Option<Vec<Identifier>> = None;
         let mut offset = 0_u32;
         loop {
             let page = SourcePaging::Page {
@@ -202,15 +207,17 @@ impl SnapshotExecutor {
                     limit: self.capture_page_size,
                     offset,
                 },
+                linked: &linked,
                 budget: &budget,
+            };
+            let reach = match &asked_on {
+                Some(promising) => SourceReach::Among(promising),
+                None => SourceReach::Excluding(stopped),
             };
             let forwarded = self
                 .sources
                 .forwarding
-                .forward_temporal_query(
-                    &self.sources.live_target,
-                    forwarded_request(capture, (params, split), page, SourceReach::Excluding(&not_asked)),
-                )
+                .forward_temporal_query(&self.sources.live_target, forwarded_request(capture, (params, split), page, reach))
                 .await;
             let ForwardReadOutcome {
                 results: mut forwarded,
@@ -218,11 +225,10 @@ impl SnapshotExecutor {
             } = forwarded_outcome(capture, forwarded)?;
             failing.extend(sources.failing);
             refuse_unpositioned(&forwarded).map_err(|refusal| capture_refused(capture, &ExecutionFailure::SourceWalkRefused(refusal)))?;
-            let PageReading { continues, repeating } = answered.read(&mut forwarded, self.capture_page_size);
+            let read = answered.read(&mut forwarded, |registration| sources.linked.follow(registration));
             answers.extend(forwarded);
-            not_asked.extend(repeating);
-            if continues == PassContinues::Ended {
-                let repeating = not_asked.split_off(stopped.len());
+            repeating.extend(read.repeating);
+            if read.promising.is_empty() {
                 return Ok(SourcePass {
                     answers,
                     budget,
@@ -230,6 +236,8 @@ impl SnapshotExecutor {
                     failing,
                 });
             }
+            asked_on = Some(read.promising);
+            linked = sources.linked;
             offset = offset
                 .checked_add(self.capture_page_size)
                 .ok_or_else(|| capture_refused(capture, &ExecutionFailure::OffsetOverflow))?;

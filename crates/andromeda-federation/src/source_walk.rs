@@ -9,7 +9,10 @@
 //! exchanges: the first request, then each page its `Link rel="next"` points
 //! at, until a page carries no such pointer. Clause 5.5.9.1 is explicit that
 //! the pointer, not the size of the page, is what says the answer ended: "the
-//! number of Elements retrieved per page can be lower than L".
+//! number of Elements retrieved per page can be lower than L". A temporal
+//! source that stopped short leaves out of a page every entity without an
+//! instance before that, so even an empty page can point at one that holds
+//! some.
 //!
 //! Each page is a forwarded request of its own, so the registration's clause
 //! 5.2.34 `timeout` applies per page and every page is recorded on its health
@@ -159,11 +162,14 @@ struct AnswerPosition {
     /// ignores `offset` (answering the same entities again) ends instead of
     /// gathering them forever.
     gathered: HashSet<Identifier>,
+    /// How many pages in a row, the last one among them, held no element.
+    empty_pages: u32,
 }
 
 impl AnswerPosition {
     /// Advance past a page of `elements` elements.
     fn advance(&mut self, elements: usize) {
+        self.empty_pages = if elements == 0 { self.empty_pages.saturating_add(1) } else { 0 };
         self.elements = self.elements.saturating_add(u64::try_from(elements).unwrap_or(u64::MAX));
     }
 
@@ -326,10 +332,11 @@ impl FederationService {
                 // page adding nothing new: a source that ignores `offset`
                 // answers its whole result again rather than an empty page.
                 PageEnd::Continue(NextPage::Offset { .. }) if sent == 0 || !progressed => PageEnd::Stop(None),
-                // An empty page that still points onward makes no progress a
-                // bounded walk could rely on.
-                PageEnd::Continue(NextPage::Pointer(_)) if sent == 0 => {
-                    PageEnd::Stop(Some(incomplete_answer(&registration.id, IncompleteReason::EmptyPageWithNext)))
+                // The pointer says whether a page follows, but a source that
+                // answers nothing for as many entities as the query may gather
+                // promises what it never gives.
+                PageEnd::Continue(NextPage::Pointer(_)) if budget.limits().are_spent_by(position.empty_pages, SOURCE_PAGE_SIZE.get()) => {
+                    PageEnd::Stop(Some(incomplete_answer(&registration.id, IncompleteReason::EmptyPagesWithNext)))
                 }
                 continuing @ (PageEnd::Continue(_) | PageEnd::Stop(_)) => continuing,
             };
@@ -381,6 +388,7 @@ mod tests {
         fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
         forwarded_query::client_query::ClientQuery,
         instance_budget::{InstanceBudget, InstanceBudgetExceeded},
+        linked_pages::LinkedPages,
         local_source::LocalSource,
         mock_source::{answer_in_turn, endpoint, received},
         operation::ForwardingOperation,
@@ -388,19 +396,9 @@ mod tests {
         partial_page::PartialPage,
         query_forwarding_error::QueryForwardingError,
         refused_aggregate::RefusedAggregate,
-        request::{
-            CsrModeFilter,
-            EntityMapInUse,
-            ForwardQueryRequest,
-            ForwardTemporalQueryRequest,
-            HistoryBudget,
-            QueryDelivery,
-            SourcePage,
-            SourcePaging,
-            TemporalAnswer,
-            TriggeringRequest,
-        },
+        request::{CsrModeFilter, EntityMapInUse, ForwardQueryRequest, ForwardTemporalQueryRequest, QueryDelivery, TriggeringRequest},
         result_budget::{ResultBudget, ResultBudgetExceeded, ResultLimits},
+        source_paging::{HistoryBudget, SourcePage, SourcePaging, TemporalAnswer},
         source_reach::SourceReach,
         split_entities::SplitEntities,
     };
@@ -422,6 +420,7 @@ mod tests {
     use http::StatusCode;
     use sonic_rs::json;
     use std::{
+        iter,
         num::{NonZeroU32, NonZeroUsize},
         ops::Range,
         sync::Arc,
@@ -731,28 +730,49 @@ mod tests {
         assert!(warned(&outcome, WarnCode::RevalidationFailed, "already answered"), "{:?}", warnings(&outcome));
     }
 
-    /// An empty page that still points onward makes no progress, so the walk
-    /// ends there with a warning rather than following it.
+    /// Clause 5.5.9.1: the pointer says that a page follows, whatever the one it
+    /// comes with holds. However long the run of empty pages, the walk reads on.
     #[tokio::test]
-    async fn an_empty_page_that_still_points_onward_ends_the_walk_with_a_warning() {
+    async fn an_empty_page_that_points_onward_is_followed() {
         let source = source().await;
+        let next = |offset: usize| format!("/ngsi-ld/v1/entities?type=Vehicle&offset={offset}");
         answer_in_turn(
             &source,
             "GET",
             QUERY_PATH,
             [
-                page(0, 2, Some("/ngsi-ld/v1/entities?type=Vehicle&offset=2")),
-                page(2, 0, Some("/ngsi-ld/v1/entities?type=Vehicle&offset=3")),
+                page(0, 2, Some(&next(2))),
+                page(2, 0, Some(&next(3))),
+                page(2, 0, Some(&next(4))),
+                page(2, 0, Some(&next(5))),
+                page(2, 1, None),
             ],
         )
         .await;
         let service = service(registration(&source, &["queryEntity"]));
 
-        let outcome = walk(&service, QueryDelivery::Query, 100).await.expect("the walk completes");
+        let outcome = walk(&service, QueryDelivery::Query, 10_000).await.expect("the walk completes");
+
+        pretty_assertions::assert_eq!(gathered(&outcome), numbered(0..3));
+        pretty_assertions::assert_eq!(warnings(&outcome), Vec::<&NgsiLdWarning>::new());
+    }
+
+    /// A source whose empty pages point onward for ever is asked for as many as
+    /// hold the entities the query may gather, and reported.
+    #[tokio::test]
+    async fn empty_pages_that_point_onward_for_ever_end_the_walk_with_a_warning() {
+        let source = source().await;
+        let next = |offset: usize| format!("/ngsi-ld/v1/entities?type=Vehicle&offset={offset}");
+        let first = page(0, 2, Some(&next(2)));
+        let empty = (3..10).map(|offset| page(2, 0, Some(&next(offset))));
+        answer_in_turn(&source, "GET", QUERY_PATH, iter::once(first).chain(empty)).await;
+        let service = service(registration(&source, &["queryEntity"]));
+
+        let outcome = walk(&service, QueryDelivery::Query, 4_000).await.expect("the walk completes");
 
         pretty_assertions::assert_eq!(gathered(&outcome), numbered(0..2));
-        pretty_assertions::assert_eq!(received(&source).await.len(), 2);
-        assert!(warned(&outcome, WarnCode::RevalidationFailed, "empty page"), "{:?}", warnings(&outcome));
+        pretty_assertions::assert_eq!(received(&source).await.len(), 5);
+        assert!(warned(&outcome, WarnCode::RevalidationFailed, "empty pages"), "{:?}", warnings(&outcome));
     }
 
     /// Clause 6.3.17: a page that fails keeps what the earlier pages gathered
@@ -1311,10 +1331,12 @@ mod tests {
     }
 
     /// Forward a temporal `type=Vehicle` query asking every source for its
-    /// page of three entities starting at `offset`, charged to `budget`.
+    /// page of three entities starting at `offset`, or for those `linked` holds
+    /// of it, charged to `budget`.
     async fn temporal_page_at(
         service: &FederationService,
         offset: u32,
+        linked: &LinkedPages,
         budget: &ResultBudget,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
         let query: TemporalQueryParameters =
@@ -1336,6 +1358,7 @@ mod tests {
                     entity_map: EntityMapInUse::None,
                     paging: SourcePaging::Page {
                         page: SourcePage { limit: 3, offset },
+                        linked,
                         budget,
                     },
                     refused: RefusedAggregate::Reported,
@@ -1360,8 +1383,11 @@ mod tests {
         let service = service(registration(&source, &["queryTemporal"]));
         let budget = ResultBudget::new(limits(5, u32::MAX));
 
-        let first = temporal_page_at(&service, 0, &budget).await.expect("three entities fit a limit of five");
-        let refused = refusal(temporal_page_at(&service, 3, &budget).await);
+        let unlinked = LinkedPages::default();
+        let first = temporal_page_at(&service, 0, &unlinked, &budget)
+            .await
+            .expect("three entities fit a limit of five");
+        let refused = refusal(temporal_page_at(&service, 3, &unlinked, &budget).await);
 
         pretty_assertions::assert_eq!(temporal_gathered(&first), numbered(0..3));
         pretty_assertions::assert_eq!(refused, ResultBudgetExceeded::DistinctEntities { maximum: positive(5) });
@@ -1380,13 +1406,59 @@ mod tests {
     async fn an_explicit_page_whose_sources_send_past_the_row_ceiling_is_refused_naming_source_rows() {
         let (_sources, service) = three_overlapping_sources(TEMPORAL_PATH, "queryTemporal", || temporal_page(0, 3, StatusCode::OK, None, None)).await;
 
-        let fits = temporal_page_at(&service, 0, &ResultBudget::new(limits(3, 9)))
+        let unlinked = LinkedPages::default();
+        let fits = temporal_page_at(&service, 0, &unlinked, &ResultBudget::new(limits(3, 9)))
             .await
             .expect("nine rows fit a ceiling of nine");
-        let refused = refusal(temporal_page_at(&service, 0, &ResultBudget::new(limits(3, 8))).await);
+        let refused = refusal(temporal_page_at(&service, 0, &unlinked, &ResultBudget::new(limits(3, 8))).await);
 
         pretty_assertions::assert_eq!(temporal_gathered(&fits).len(), 9);
         pretty_assertions::assert_eq!(refused, ResultBudgetExceeded::SourceRows { maximum: positive(8) });
+    }
+
+    /// Clause 6.3.10: a page is asked for as the source named it, whatever the
+    /// offset, and the outcome says what page each source names next. A pointer to
+    /// another origin still says that one follows, and is asked for by offset. A
+    /// source that answers 404 for a page it named is reported, and one past the end
+    /// is not.
+    #[tokio::test]
+    async fn an_explicit_page_a_source_named_is_asked_for_as_it_named_it() {
+        let source = source().await;
+        let elsewhere = "http://elsewhere:1026/ngsi-ld/v1/temporal/entities?cursor=b";
+        answer_in_turn(
+            &source,
+            "GET",
+            TEMPORAL_PATH,
+            [
+                temporal_page(0, 1, StatusCode::OK, Some("/ngsi-ld/v1/temporal/entities?cursor=a"), None),
+                temporal_page(0, 0, StatusCode::OK, Some(elsewhere), None),
+                temporal_page(1, 1, StatusCode::OK, Some("/ngsi-ld/v1/temporal/entities?cursor=c"), None),
+                failure(StatusCode::NOT_FOUND),
+                failure(StatusCode::NOT_FOUND),
+            ],
+        )
+        .await;
+        let registration = registration(&source, &["queryTemporal"]);
+        let registration_id = registration.id.clone();
+        let service = service(registration);
+        let budget = ResultBudget::new(limits(5, u32::MAX));
+
+        let mut linked = LinkedPages::default();
+        let mut read = Vec::new();
+        for offset in [0, 3, 6, 9, 12] {
+            let outcome = temporal_page_at(&service, offset, &linked, &budget).await.expect("the pages fit");
+            linked = outcome.sources.linked;
+            read.push((
+                linked.follow(&registration_id),
+                outcome.results.iter().map(|answer| answer.warnings.len()).sum::<usize>(),
+            ));
+        }
+
+        pretty_assertions::assert_eq!(read, vec![(true, 0), (true, 0), (true, 0), (false, 1), (false, 0)]);
+        let requests = received(&source).await;
+        let asked: Vec<Option<&str>> = requests.iter().map(|request| request.url.query()).collect();
+        pretty_assertions::assert_eq!(asked[1], Some("cursor=a"));
+        assert!(asked[2].is_some_and(|query| query.contains("offset=6")), "{asked:?}");
     }
 
     /// Clause 6.23 carries the query in the body, so the POST binding walks by

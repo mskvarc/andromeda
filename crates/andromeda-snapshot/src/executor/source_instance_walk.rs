@@ -1,13 +1,13 @@
 //! Reading what the Context Sources answer a captured temporal query to the
 //! end of its window (clauses 5.16.1.4 and 6.3.10).
 //!
-//! A source pages its answer in two dimensions: its entities, by the offset
-//! the capture asks for, and the instances of each, which a partial answer
-//! cuts at the instant its `Content-Range` ends at. One offset page cannot be
-//! asked again over the rest of the window: clause 5.7.4.4 removes from the
-//! result every entity with no instance in the interval, so the same offset
-//! over a later window names other entities. The sources are walked in passes
-//! instead: once every offset page of a pass is read, the next pass walks them
+//! A source pages its answer in two dimensions: its entities, by the next page
+//! it names or the offset the capture asks for, and the instances of each, which
+//! a partial answer cuts at the instant its `Content-Range` ends at. One page of
+//! entities cannot be asked again over the rest of the window: clause 5.7.4.4
+//! removes from the result every entity with no instance in the interval, so the
+//! same offset over a later window names other entities. The sources are walked
+//! in passes instead: once every page of a pass is read, the next pass walks them
 //! again from the first page, over the rest of the window past the cut any
 //! partial answer of the pass reached least far, until a pass holds no partial
 //! answer.

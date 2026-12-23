@@ -5,7 +5,7 @@ use crate::{
     asked_source::AskedSource,
     error::FederationError,
     linked_pages::LinkedPages,
-    partial_page::{PartialPage, nearest_range_end, says_where_it_stops},
+    partial_page::{PartialPage, nearest_range_end},
     remote_effect::RemoteEffect,
     source_continuation::SourceContinuation,
     source_read_warning::SourceReadWarning,
@@ -268,6 +268,8 @@ pub struct MatchedSources {
     pub failing: Vec<Identifier>,
     /// The sources of a temporal read, one for each registration sent it.
     pub asked: Vec<AskedSource>,
+    /// The next pages the sources of a temporal read of one explicit page named.
+    pub linked: LinkedPages,
 }
 
 /// The result of forwarding a read: what each registration answered, and what
@@ -284,7 +286,7 @@ pub struct ForwardReadOutcome<T> {
 impl<T> ForwardReadOutcome<T> {
     /// The outcome of a read that selected no registration at all.
     #[must_use]
-    pub const fn empty() -> ForwardReadOutcome<T> {
+    pub fn empty() -> ForwardReadOutcome<T> {
         ForwardReadOutcome {
             results: Vec::new(),
             sources: MatchedSources {
@@ -293,6 +295,7 @@ impl<T> ForwardReadOutcome<T> {
                 refusing: Vec::new(),
                 failing: Vec::new(),
                 asked: Vec::new(),
+                linked: LinkedPages::default(),
             },
         }
     }

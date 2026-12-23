@@ -21,9 +21,10 @@ pub(crate) enum IncompleteReason<'a> {
     /// The source no longer found the page it had pointed at.
     #[error("no longer found the next page of its answer")]
     NextPageGone,
-    /// The source answered an empty page that still points at a next one.
-    #[error("answered an empty page that still points at a next one")]
-    EmptyPageWithNext,
+    /// The source answered nothing but empty pages for as many entities as the
+    /// query may gather, the last of which still points at a next one.
+    #[error("answered empty pages that still point at a next one")]
+    EmptyPagesWithNext,
     /// The source's next-page pointer is not followed.
     #[error("{0}")]
     Unfollowable(&'a UnfollowableNext),
@@ -40,7 +41,7 @@ impl IncompleteReason<'_> {
             IncompleteReason::HistoryCutShort
             | IncompleteReason::PointedBack
             | IncompleteReason::PageRepeated
-            | IncompleteReason::EmptyPageWithNext
+            | IncompleteReason::EmptyPagesWithNext
             | IncompleteReason::Unfollowable(_) => WarnCode::RevalidationFailed,
         }
     }

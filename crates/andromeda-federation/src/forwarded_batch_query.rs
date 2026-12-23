@@ -288,7 +288,7 @@ mod tests {
         forwarded_parameter::ForwardedParameter,
         forwarded_query::{ForwardedQuery, client_query::ClientQuery},
         forwarding_context::Rewording,
-        request::{SourcePage, TemporalAnswer},
+        source_paging::{SourcePage, TemporalAnswer},
         source_walk::SOURCE_PAGE_SIZE,
         split_entities::SplitEntities,
         term_resolver::TermResolver,

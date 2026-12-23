@@ -22,8 +22,8 @@ use crate::{
     query_forwarding_error::QueryForwardingError,
     read_fan_out::{ForwardedGetConditions, ForwardedRead, SourceAnswer},
     received_temporal_answer::ReceivedTemporalAnswer,
-    request::{HistoryBudget, TemporalAnswer},
     result_budget::ResultBudget,
+    source_paging::{HistoryBudget, TemporalAnswer},
     temporal_answer_reading::ReadTemporalEntity,
 };
 use andromeda_fan_out::bounded::fan_out_unordered;

@@ -13,8 +13,9 @@ use crate::{
     mock_source::{answer_in_turn, endpoint, received},
     operation::ForwardingOperation,
     refused_aggregate::RefusedAggregate,
-    request::{CsrModeFilter, EntityMapInUse, ForwardQueryRequest, ForwardTemporalQueryRequest, QueryDelivery, SourcePaging, TriggeringRequest},
+    request::{CsrModeFilter, EntityMapInUse, ForwardQueryRequest, ForwardTemporalQueryRequest, QueryDelivery, TriggeringRequest},
     result_budget::{ResultBudget, ResultLimits},
+    source_paging::SourcePaging,
     source_reach::SourceReach,
     split_entities::SplitEntities,
 };

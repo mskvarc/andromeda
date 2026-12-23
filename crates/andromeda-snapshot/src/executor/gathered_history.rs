@@ -25,8 +25,8 @@ use crate::executor::{
 use andromeda_federation::{
     instance_budget::InstanceBudget,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
-    request::{HistoryBudget, SourcePaging},
     result_budget::ResultBudget,
+    source_paging::{HistoryBudget, SourcePaging},
     source_reach::SourceReach,
 };
 use andromeda_ngsi_ld_model::snapshot::ExecutionResultDetails;

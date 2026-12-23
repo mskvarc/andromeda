@@ -1,7 +1,7 @@
 //! The temporal parameters a forwarded temporal query carries (clauses 5.7.3.4,
 //! 5.7.4.4, 6.3.12).
 
-use crate::{forwarded_parameter::ForwardedParameter, forwarded_query::ForwardedQuery, request::TemporalAnswer};
+use crate::{forwarded_parameter::ForwardedParameter, forwarded_query::ForwardedQuery, source_paging::TemporalAnswer};
 use andromeda_ngsi_ld_lexicon::{temporal_format::TemporalFormat, time::rendering::instant_text};
 use andromeda_ngsi_ld_model::temporal::temporal_body::EvolutionShape;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
@@ -74,7 +74,7 @@ mod tests {
             ForwardedQuery,
             client_query::{ClientQuery, TemporalTraversal},
         },
-        request::TemporalAnswer,
+        source_paging::TemporalAnswer,
     };
     use andromeda_ngsi_ld_model::temporal::temporal_body::EvolutionShape;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;

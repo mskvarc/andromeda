@@ -14,8 +14,9 @@ use andromeda_federation::{
     in_effect_probe::InEffectReading,
     outcome::ForwardedTemporalEntities,
     refused_aggregate::RefusedAggregate,
-    request::{EntityMapInUse, SourcePaging},
+    request::EntityMapInUse,
     result_budget::ResultBudget,
+    source_paging::SourcePaging,
     source_reach::SourceReach,
 };
 use andromeda_ngsi_ld_query::filter::language_targeting::LanguageTargeting;

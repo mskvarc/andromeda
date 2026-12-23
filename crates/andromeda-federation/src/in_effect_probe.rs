@@ -103,7 +103,7 @@ mod tests {
         forwarded_query::{ForwardedQuery, client_query::ClientQuery},
         forwarding_context::Rewording,
         in_effect_probe::InEffectReading,
-        request::TemporalAnswer,
+        source_paging::TemporalAnswer,
         split_entities::SplitEntities,
         term_resolver::TermResolver,
     };

@@ -72,6 +72,21 @@ pub enum ResultBudgetExceeded {
     },
 }
 
+impl ResultLimits {
+    /// Whether `pages` empty pages in a row, each asked for `page_size` entities,
+    /// stand for as many entities as the query may gather.
+    ///
+    /// A source can leave every entity of a page out of it, a temporal one those
+    /// without an instance before the instant it stopped at (clause 6.3.10), and
+    /// clause 5.5.9.1 has its `next` pointer say whether a page follows. Whatever
+    /// the source holds past that many entities would refuse the query, so one
+    /// that still points onward there has failed to page.
+    #[must_use]
+    pub fn are_spent_by(self, pages: u32, page_size: u32) -> bool {
+        u64::from(pages) * u64::from(page_size) >= u64::from(self.distinct_entities.get())
+    }
+}
+
 impl ResultBudget {
     /// A budget holding a query to `limits`.
     #[must_use]

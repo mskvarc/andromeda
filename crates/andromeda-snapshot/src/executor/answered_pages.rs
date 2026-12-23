@@ -1,57 +1,59 @@
 //! Telling a source that pages on from one that repeats itself (clauses 5.5.9
 //! and 6.3.10).
 //!
-//! A capture asks for the offset pages of a source until one says nothing lies
-//! past it. A source that disregards `offset` answers the same page to every
-//! one, and where that page is full or partial it always promises another. The
-//! walk of a live query ends on the first page that brings nothing new, and so
-//! does a pass: the source has failed to page, what it answered stands, and the
-//! query's execution result names it (clause 6.3.17).
+//! Clause 5.5.9.1 has a source say with each page whether another follows, by a
+//! `Link` with the relation `next`. A capture asks a source that names one for it,
+//! whatever the page it came with holds: a partial page leaves out every entity
+//! without an instance before its cut, so however many empty ones follow each
+//! other an entity can lie past them. The answer ends with the first page that
+//! names none.
 //!
-//! Table 6.3.10-2 has a source asked past its end answer the last element of
-//! its result set again. That is the end of its answer and no failure. Neither
-//! are two pages in a row that hold no entity, once the pass met one: a source
-//! that itself gathers partial answers marks every page partial, those past its
-//! last entity too. The next pass asks it on, over the rest of the window. An
-//! entity on a page past those two is then read from the cut onwards, since
-//! nothing in the answers tells such a page from the end. A source that answers
-//! a pass with empty partial pages alone promises what it never gives, and has
-//! failed as one that repeats a page has.
+//! A source that has named no page is asked for the next offset for as long as
+//! its pages are full or partial. Two partial ones in a row that hold no entity
+//! are its end, once the pass met one: a source that itself gathers partial
+//! answers marks every page partial, those past its last entity too. The next
+//! pass asks it on, over the rest of the window. An entity on a page past those
+//! two is then read from the cut onwards, since nothing in the answers tells such
+//! a page from the end.
+//!
+//! A source that disregards what it is asked for answers the same page every
+//! time, and always promises another. The walk of a live query ends on the first
+//! page that brings nothing new, and so does a pass: the source has failed to
+//! page, what it answered stands, and the query's execution result names it
+//! (clause 6.3.17). So has one whose empty pages name a next one for as many
+//! entities as the query may gather, or are all it answers without naming any.
+//! Table 6.3.10-2 has a source asked past its end answer the last element of its
+//! result set again. That is the end of its answer and no failure.
 //!
 //! A registration is sent one read for each information block that covers the
 //! query, so a page holds an entity once for each of its reads at most, and an
 //! entity met less often than that may be new to one of them.
 
-use andromeda_federation::{incomplete_answer::page_repeated, outcome::ForwardedTemporalEntities};
+use andromeda_federation::{incomplete_answer::page_repeated, outcome::ForwardedTemporalEntities, result_budget::ResultLimits};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use std::collections::{HashMap, HashSet};
 
-/// What every registration answered on the offset pages of one pass.
-#[derive(Debug, Default)]
+/// What every registration answered on the pages of one pass.
+#[derive(Debug)]
 pub(super) struct AnsweredPages {
     /// The pages of each registration.
     of_registration: HashMap<Identifier, RegistrationPages>,
+    /// How many entities each source is asked for on a page.
+    page_size: u32,
+    /// The limits the pass is charged under.
+    limits: ResultLimits,
 }
 
-/// Whether the sources may hold another offset page, and which of them repeated
-/// the one before.
-#[derive(Debug, PartialEq, Eq)]
+/// Which sources may hold another page, and which of them repeated the one
+/// before.
+#[derive(Debug, PartialEq, Eq, Default)]
 pub(super) struct PageReading {
-    /// Whether another page is asked for.
-    pub(super) continues: PassContinues,
+    /// The registrations whose source is asked for another page. A pass ends
+    /// where there is none.
+    pub(super) promising: Vec<Identifier>,
     /// The registrations whose source answered a page it had answered.
     pub(super) repeating: Vec<Identifier>,
-}
-
-/// Whether a pass asks for another offset page.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum PassContinues {
-    /// A source answered a full page, or a partial one, which may leave out
-    /// entities of a full page whose every instance lies past its cut.
-    Onward,
-    /// No source holds more.
-    Ended,
 }
 
 /// What the pages of one registration held.
@@ -63,8 +65,11 @@ struct RegistrationPages {
     met: HashMap<Identifier, usize>,
     /// The entities a read's answer ended on.
     ended_on: HashSet<Identifier>,
-    /// Whether the last page promised another and held no entity.
-    empty: bool,
+    /// Whether a page named the next one, so that the last one names none.
+    linked: bool,
+    /// How many pages in a row, the last one among them, promised another and held
+    /// no entity.
+    empty: u32,
 }
 
 /// What one page of one registration says of the next one.
@@ -79,10 +84,20 @@ enum PageStanding {
 }
 
 impl AnsweredPages {
-    /// Read the next offset page, what every source answered to `page`, each
-    /// asked for `page_size` entities. A source that repeats itself is given
-    /// the warning that reports it.
-    pub(super) fn read(&mut self, page: &mut [ForwardedTemporalEntities], page_size: u32) -> PageReading {
+    /// The pages of a pass that asks each source for `page_size` entities at a
+    /// time and is held to `limits`.
+    pub(super) fn of_size(page_size: u32, limits: ResultLimits) -> AnsweredPages {
+        AnsweredPages {
+            of_registration: HashMap::new(),
+            page_size,
+            limits,
+        }
+    }
+
+    /// Read the next page, what every source answered to `page`, each naming the
+    /// one after it where `names_next` says so. A source that repeats itself is
+    /// given the warning that reports it.
+    pub(super) fn read(&mut self, page: &mut [ForwardedTemporalEntities], names_next: impl Fn(&Identifier) -> bool) -> PageReading {
         let mut answers: HashMap<Identifier, Vec<&mut ForwardedTemporalEntities>> = HashMap::new();
         for answer in page {
             // clone: the answer keeps naming the registration it is gathered under
@@ -90,14 +105,19 @@ impl AnsweredPages {
                 answers.entry(registration).or_default().push(answer);
             }
         }
-        let mut reading = PageReading {
-            continues: PassContinues::Ended,
-            repeating: Vec::new(),
-        };
+        let mut reading = PageReading::default();
         for (registration, mut answers) in answers {
             let pages = self.of_registration.entry(registration.clone()).or_default(); // clone: the pages outlive this reading of them
-            match pages.read(&answers, page_size) {
-                PageStanding::Promising => reading.continues = PassContinues::Onward,
+            pages.linked |= names_next(&registration);
+            let promises_another = if pages.linked {
+                names_next(&registration)
+            } else {
+                answers
+                    .iter()
+                    .any(|answer| answer.entities.len() >= self.page_size as usize || !answer.partial_pages.is_empty())
+            };
+            match pages.read(&answers, promises_another, |empty| self.limits.are_spent_by(empty, self.page_size)) {
+                PageStanding::Promising => reading.promising.push(registration),
                 PageStanding::Last => {}
                 PageStanding::Repeated => {
                     if let Some(answer) = answers.first_mut() {
@@ -112,11 +132,10 @@ impl AnsweredPages {
 }
 
 impl RegistrationPages {
-    /// Read `answers`, the next page of the registration.
-    fn read(&mut self, answers: &[&mut ForwardedTemporalEntities], page_size: u32) -> PageStanding {
-        let promises_another = answers
-            .iter()
-            .any(|answer| answer.entities.len() >= page_size as usize || !answer.partial_pages.is_empty());
+    /// Read `answers`, the next page of the registration, which promises another
+    /// where `promises_another` says so. Empty pages that name a next one end the
+    /// answer once there are as many in a row as are `spent`.
+    fn read(&mut self, answers: &[&mut ForwardedTemporalEntities], promises_another: bool, spent: impl Fn(u32) -> bool) -> PageStanding {
         self.reads = self.reads.max(answers.len());
         let past_the_end = answers
             .iter()
@@ -130,13 +149,13 @@ impl RegistrationPages {
             brings_news |= *times < self.reads;
             *times += 1;
         }
-        let empty_again = empty && self.empty;
-        self.empty = empty && promises_another;
+        self.empty = if empty && promises_another { self.empty.saturating_add(1) } else { 0 };
+        let ends_here = if self.linked { spent(self.empty) } else { self.empty > 1 };
         self.ended_on.extend(answers.iter().filter_map(|answer| ids_of(answer).last().cloned())); // clone: the entities outlive the page
         match (promises_another, empty) {
             (false, _) => PageStanding::Last,
-            (true, true) if empty_again && self.met.is_empty() => PageStanding::Repeated,
-            (true, true) if empty_again => PageStanding::Last,
+            (true, true) if ends_here && (self.linked || self.met.is_empty()) => PageStanding::Repeated,
+            (true, true) if ends_here => PageStanding::Last,
             (true, true) => PageStanding::Promising,
             (true, false) if brings_news => PageStanding::Promising,
             (true, false) if past_the_end => PageStanding::Last,
@@ -152,8 +171,8 @@ fn ids_of(answer: &ForwardedTemporalEntities) -> impl DoubleEndedIterator<Item =
 
 #[cfg(test)]
 mod tests {
-    use crate::executor::answered_pages::{AnsweredPages, PageReading, PassContinues};
-    use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
+    use crate::executor::answered_pages::{AnsweredPages, PageReading};
+    use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage, result_budget::ResultLimits};
     use andromeda_http_headers::ngsild_content_range::NgsiLdContentRange;
     use andromeda_ngsi_ld_entity::document::EntityDocument;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -164,6 +183,7 @@ mod tests {
     };
     use indexmap::IndexMap;
     use pretty_assertions::assert_eq;
+    use std::num::NonZeroU32;
 
     /// The page size every source is asked for.
     const SIZE: u32 = 3;
@@ -204,30 +224,50 @@ mod tests {
         }
     }
 
-    /// What each of `pages` is read as, in turn: whether the pass goes on, and
-    /// the registrations that repeated themselves.
-    fn readings(pages: Vec<Vec<ForwardedTemporalEntities>>) -> Vec<(PassContinues, Vec<Identifier>)> {
-        let mut answered = AnsweredPages::default();
-        pages
-            .into_iter()
-            .map(|mut page| {
-                let PageReading { continues, repeating } = answered.read(&mut page, SIZE);
-                let warned: Vec<Identifier> = page
-                    .iter()
-                    .filter(|answer| !answer.warnings.is_empty())
-                    .filter_map(|answer| answer.registration_id.clone())
-                    .collect();
-                assert_eq!(warned, repeating);
-                (continues, repeating)
-            })
-            .collect()
+    /// Pages held to limits of twelve entities.
+    fn answered() -> AnsweredPages {
+        let limits = ResultLimits {
+            distinct_entities: NonZeroU32::new(12).expect("a positive limit"),
+            source_rows: NonZeroU32::MAX,
+        };
+        AnsweredPages::of_size(SIZE, limits)
+    }
+
+    /// The reading that goes on with the sources `promising` and names those
+    /// `repeating`.
+    fn reading(promising: &[&str], repeating: &[&str]) -> PageReading {
+        let named = |names: &[&str]| names.iter().copied().map(registration).collect();
+        PageReading {
+            promising: named(promising),
+            repeating: named(repeating),
+        }
+    }
+
+    /// What `page` is read as after the pages `answered` holds, the sources
+    /// `naming` each naming the one after it.
+    fn read(answered: &mut AnsweredPages, mut page: Vec<ForwardedTemporalEntities>, naming: &[&str]) -> PageReading {
+        let naming: Vec<Identifier> = naming.iter().copied().map(registration).collect();
+        let mut reading = answered.read(&mut page, |registration| naming.contains(registration));
+        let warned: Vec<Identifier> = page
+            .iter()
+            .filter(|answer| !answer.warnings.is_empty())
+            .filter_map(|answer| answer.registration_id.clone())
+            .collect();
+        assert_eq!(warned, reading.repeating);
+        reading.promising.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+        reading
+    }
+
+    /// What each of `pages`, of sources that name no next one, is read as in turn.
+    fn readings(pages: Vec<Vec<ForwardedTemporalEntities>>) -> Vec<PageReading> {
+        let mut answered = answered();
+        pages.into_iter().map(|page| read(&mut answered, page, &[])).collect()
     }
 
     /// Clause 5.5.9.1: a page may hold fewer entities than were asked for, and
     /// a partial one leaves out those it holds no instance of.
     #[test]
     fn a_full_or_partial_page_that_brings_an_entity_is_followed() {
-        let on = (PassContinues::Onward, Vec::new());
         assert_eq!(
             readings(vec![
                 vec![whole("b", &[1, 2, 3])],
@@ -235,23 +275,22 @@ mod tests {
                 vec![partial("b", &[3, 4])],
                 vec![whole("b", &[5])],
             ]),
-            vec![on.clone(), on.clone(), on, (PassContinues::Ended, Vec::new())]
+            vec![reading(&["b"], &[]), reading(&["b"], &[]), reading(&["b"], &[]), reading(&[], &[])]
         );
     }
 
     #[test]
     fn a_page_answered_again_ends_the_pages_of_its_source() {
-        let repeated = (PassContinues::Ended, vec![registration("b")]);
         for page in [&[1, 2][..], &[1, 2, 3], &[]] {
             assert_eq!(
                 readings(vec![vec![partial("b", page)], vec![partial("b", page)]]),
-                vec![(PassContinues::Onward, Vec::new()), repeated.clone()],
+                vec![reading(&["b"], &[]), reading(&[], &["b"])],
                 "{page:?}"
             );
         }
         assert_eq!(
             readings(vec![vec![whole("b", &[1, 2, 3])], vec![whole("b", &[4, 5, 6])], vec![whole("b", &[1, 2, 3])]]).pop(),
-            Some(repeated)
+            Some(reading(&[], &["b"]))
         );
     }
 
@@ -259,7 +298,7 @@ mod tests {
     /// the result set".
     #[test]
     fn the_last_entity_answered_past_the_end_is_the_end_of_the_answer() {
-        let ended = Some((PassContinues::Ended, Vec::new()));
+        let ended = Some(reading(&[], &[]));
         assert_eq!(readings(vec![vec![partial("b", &[1, 2])], vec![partial("b", &[2])]]).pop(), ended);
         assert_eq!(readings(vec![vec![partial("b", &[1])], vec![partial("b", &[1])]]).pop(), ended);
     }
@@ -270,39 +309,64 @@ mod tests {
     fn empty_partial_pages_past_an_entity_are_the_end_of_the_answer() {
         assert_eq!(
             readings(vec![vec![partial("b", &[1])], vec![partial("b", &[])], vec![partial("b", &[])]]),
-            vec![
-                (PassContinues::Onward, Vec::new()),
-                (PassContinues::Onward, Vec::new()),
-                (PassContinues::Ended, Vec::new())
-            ]
+            vec![reading(&["b"], &[]), reading(&["b"], &[]), reading(&[], &[])]
         );
     }
 
-    /// A source that answers its whole result whatever the offset promises no
-    /// other page, so the pass another source keeps going reports nothing of it.
+    /// A source is asked for no more than it holds, however many pages another one
+    /// has.
     #[test]
-    fn a_whole_answer_is_no_repeated_page() {
+    fn a_source_that_ended_is_not_asked_on_with_another() {
         assert_eq!(
             readings(vec![
-                vec![whole("b", &[1, 2]), whole("c", &[1, 2, 3])],
-                vec![whole("b", &[1, 2]), whole("c", &[4])],
+                vec![whole("b", &[1, 2]), whole("c", &[1, 2, 3]), partial("d", &[1])],
+                vec![whole("c", &[4]), partial("d", &[2])],
             ]),
-            vec![(PassContinues::Onward, Vec::new()), (PassContinues::Ended, Vec::new())]
+            vec![reading(&["c", "d"], &[]), reading(&["d"], &[])]
         );
+    }
+
+    /// Clause 5.5.9.1: the pointer says that a page follows, whatever the page it
+    /// comes with holds, and the page without one is the last, full or partial.
+    #[test]
+    fn a_source_that_names_the_next_page_is_read_to_the_one_that_names_none() {
+        let mut answered = answered();
+        for page in [partial("b", &[1]), partial("b", &[]), partial("b", &[]), partial("b", &[]), whole("b", &[2])] {
+            assert_eq!(read(&mut answered, vec![page], &["b"]), reading(&["b"], &[]));
+        }
+        assert_eq!(read(&mut answered, vec![partial("b", &[3, 4, 5])], &[]), reading(&[], &[]));
+    }
+
+    /// Four empty pages of three entities stand for the twelve the query may
+    /// gather, whether or not the source answered one before them.
+    #[test]
+    fn a_source_that_names_empty_pages_for_ever_has_failed_to_page() {
+        for first in [&[1][..], &[]] {
+            let mut answered = answered();
+            read(&mut answered, vec![partial("b", first)], &["b"]);
+            let mut empty = 0;
+            while read(&mut answered, vec![partial("b", &[])], &["b"]) == reading(&["b"], &[]) {
+                empty += 1;
+            }
+            assert_eq!(empty, if first.is_empty() { 2 } else { 3 }, "{first:?}");
+        }
+        let mut answered = answered();
+        read(&mut answered, vec![whole("b", &[1])], &["b"]);
+        assert_eq!(read(&mut answered, vec![whole("b", &[1, 2])], &["b"]), reading(&["b"], &[]));
+        assert_eq!(read(&mut answered, vec![whole("b", &[1, 2])], &["b"]), reading(&[], &["b"]));
     }
 
     /// Two information blocks of one registration are two reads, which meet an
     /// entity on pages of their own.
     #[test]
     fn an_entity_one_read_answered_may_be_new_to_the_other() {
-        let on = (PassContinues::Onward, Vec::new());
         assert_eq!(
             readings(vec![
                 vec![whole("b", &[4, 5, 6]), whole("b", &[1, 2, 3])],
                 vec![whole("b", &[4, 5, 6])],
                 vec![whole("b", &[4, 5, 6])],
             ]),
-            vec![on.clone(), on, (PassContinues::Ended, vec![registration("b")])]
+            vec![reading(&["b"], &[]), reading(&["b"], &[]), reading(&[], &["b"])]
         );
     }
 }
