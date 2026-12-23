@@ -190,7 +190,7 @@ mod tests {
         registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
     };
     use andromeda_ngsi_ld_query::{
-        dataset_selector::DatasetSelector,
+        dataset_selector::{DatasetFilter, DatasetSelector},
         projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm, projected_members::ProjectedMembers},
         source_merge::SourceMerge,
     };
@@ -269,7 +269,7 @@ mod tests {
             ),
         ] {
             let members = ProjectedMembers::of(&projection);
-            let list = AnswerList::new(&projection, &[], &members);
+            let list = AnswerList::new(&projection, &[], &members, &DatasetFilter::Unfiltered);
             for (held_here, expected) in [(true, &here_and_there), (false, &there)] {
                 let sorted = answered_names(held_here, list).map(|mut names| {
                     names.sort_unstable();
@@ -289,7 +289,7 @@ mod tests {
     #[test]
     fn an_entity_a_source_answers_without_an_attribute_is_found_beside_a_dataset() {
         let (projection, attrs) = (ExpandedProjection::default(), [iri("brand")]);
-        let list = AnswerList::new(&projection, &attrs, &ProjectedMembers::Unconditional);
+        let list = AnswerList::new(&projection, &attrs, &ProjectedMembers::Unconditional, &DatasetFilter::Unfiltered);
         let named: [DatasetSelector; 1] = ["urn:ngsi-ld:Dataset:a".parse().expect("a valid dataset selector")];
         for (list, found) in [(list.selected_at_holders(&named), true), (list, false)] {
             let phases = [answer(ForwardingMode::Inclusive, &[]), Vec::new()];

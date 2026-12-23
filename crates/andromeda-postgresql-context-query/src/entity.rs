@@ -313,6 +313,7 @@ mod tests {
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
         cursor::PageCursor,
+        dataset_selector::DatasetFilter,
         entity::compiled::CompiledEntityQuery,
         entity_constraint::EntityConstraint,
         entity_selection::{ConsideredEntities, EntitySelection},
@@ -566,6 +567,19 @@ mod tests {
         assert_statement_snapshot!("entity-a-pick-of-attributes-selects-the-entities-carrying-one-of-them-1", built.select);
         let count = built.count.expect("count requested");
         assert_statement_snapshot!("entity-a-pick-of-attributes-selects-the-entities-carrying-one-of-them-2", count);
+    }
+
+    /// Clause 5.7.2.4: an Attribute without an instance in a named dataset is
+    /// not returned with its Entity, so it doesn't keep one under a `pick`, in
+    /// the page and in the count alike.
+    #[test]
+    fn a_pick_beside_a_dataset_selects_the_entities_with_an_instance_in_it() {
+        let mut q = projected(&ExpandedProjection::builder().pick(vec![speed_term()]).build());
+        q.selection.member_datasets = DatasetFilter::NamedOnly(ids(&["urn:ngsi-ld:Dataset:a"]));
+        let built = build_counted(&q, &speed_and_scope_are_known());
+        assert_statement_snapshot!("entity-a-pick-beside-a-dataset-selects-the-entities-with-an-instance-in-it-1", built.select);
+        let count = built.count.expect("count requested");
+        assert_statement_snapshot!("entity-a-pick-beside-a-dataset-selects-the-entities-with-an-instance-in-it-2", count);
     }
 
     /// Clause 4.21: an `omit` of `id` and `type` keeps the entities carrying a

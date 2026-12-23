@@ -199,7 +199,7 @@ pub(crate) fn tested_conditions(
     // Clauses 5.7.2.5 and 6.3.13: an entity the `pick` / `omit` projection
     // would reduce to no member is not selected, so it is left out here, where
     // the count and the page are taken.
-    if let Some(members) = projected_member_condition(&query.selection.projected_members, names, rows) {
+    if let Some(members) = projected_member_condition(&query.selection, names, rows) {
         tested.push(members);
     }
 

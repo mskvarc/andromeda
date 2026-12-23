@@ -31,6 +31,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
+    dataset_selector::DatasetFilter,
     entity::compiled::CompiledEntityQuery,
     page_window::PageWindow,
     projection::projected_members::ProjectedMembers,
@@ -96,7 +97,8 @@ impl CarrierCoverage {
     ///
     /// `None` unless the projection can leave an Entity no member and is the
     /// only filter testing a walked Entity (no `attrs`, `q`, geo-query or
-    /// `scopeQ`), the selection is the type walk and every selector names
+    /// `scopeQ`) and reads the instances of every dataset, which the census
+    /// doesn't tell apart, the selection is the type walk and every selector names
     /// types, the page has no `orderBy`, and its rows carry no total: a page
     /// carrying its total counts every match, which the census cannot spare
     /// it. A type the dictionary never recorded is dropped from the covering
@@ -111,7 +113,11 @@ impl CarrierCoverage {
         relations: &EntityRelations,
     ) -> Option<CarrierCoverage> {
         let selection = &query.selection;
-        let projection_alone = selection.attrs.is_empty() && selection.q.is_none() && selection.geo.is_none() && selection.scope_q.is_none();
+        let projection_alone = selection.member_datasets == DatasetFilter::Unfiltered
+            && selection.attrs.is_empty()
+            && selection.q.is_none()
+            && selection.geo.is_none()
+            && selection.scope_q.is_none();
         let walked = match relations.source {
             RowSource::TypeMembers { .. } => true,
             RowSource::Entities => false,
@@ -208,6 +214,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
+        dataset_selector::DatasetFilter,
         entity::compiled::CompiledEntityQuery,
         entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
@@ -293,6 +300,15 @@ mod tests {
         let past_v1 = PageWindow::after(100, "urn:ngsi-ld:Vehicle:v1".parse().expect("valid URI"));
         assert!(coverage(&picked_vehicles(), &past_v1, CountPolicy::Emit).is_some());
         assert_eq!(coverage(&picked_vehicles(), &first_page(), CountPolicy::Emit), None);
+    }
+
+    /// The census counts the Entities carrying an Attribute in any dataset, so
+    /// it says nothing of those that carry it in a named one.
+    #[test]
+    fn a_page_beside_a_dataset_does_not_read_the_census() {
+        let mut query = picked_vehicles();
+        query.selection.member_datasets = DatasetFilter::DefaultOnly;
+        assert_eq!(coverage(&query, &first_page(), CountPolicy::Omit), None);
     }
 
     /// An `omit` of `id` and `type` keeps an Entity through every Attribute

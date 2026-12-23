@@ -18,8 +18,7 @@
 //! one statement of the rule, [`ProjectedMembers::admits`].
 
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
-use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
-use andromeda_ngsi_ld_query::projection::projected_members::ProjectedMembers;
+use andromeda_ngsi_ld_query::{dataset_selector::DatasetFilter, projection::projected_members::ProjectedMembers};
 use chrono::{DateTime, Utc};
 use derive_more::IsVariant;
 
@@ -38,15 +37,21 @@ pub enum ProjectionRemainder {
 /// `state` may have been narrowed by the projection already, which removes
 /// only members the projection does not keep. An attribute whose every
 /// instance expired at `now` is not one the compacted entity will carry
-/// (clause 4.22), so only the standing ones count.
+/// (clause 4.22), and one without an instance in `datasets` is not returned
+/// with it (clauses 5.7.1.4 and 5.7.2.4), so only the instances that are both
+/// standing and named count.
 #[must_use]
-pub fn remainder_under(state: &EntityState, members: &ProjectedMembers, now: DateTime<Utc>) -> ProjectionRemainder {
-    let standing = state
+pub fn remainder_under(state: &EntityState, members: &ProjectedMembers, datasets: &DatasetFilter, now: DateTime<Utc>) -> ProjectionRemainder {
+    let returned = state
         .attributes()
-        .names()
-        .filter(|name| state.attribute_stands(name.as_str(), now))
-        .map(AttributeName::as_str);
-    if members.admits(standing, state.scope_presence()) {
+        .iter()
+        .filter(|(_, instances)| {
+            instances
+                .iter()
+                .any(|(dataset_id, instance)| datasets.selects(dataset_id) && !instance.expired_at(now))
+        })
+        .map(|(name, _)| name.as_str());
+    if members.admits(returned, state.scope_presence()) {
         ProjectionRemainder::Members
     } else {
         ProjectionRemainder::Nothing

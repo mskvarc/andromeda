@@ -13,7 +13,10 @@ use andromeda_entity::{
 };
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::narrowing::list::ListInForce;
-use andromeda_ngsi_ld_query::projection::{expanded_projection::ExpandedProjection, projected_members::ProjectedMembers};
+use andromeda_ngsi_ld_query::{
+    dataset_selector::DatasetFilter,
+    projection::{expanded_projection::ExpandedProjection, projected_members::ProjectedMembers},
+};
 use andromeda_ngsi_ld_request::{entity::GetEntityParams, query::entity::admitted::AdmittedEntityQuery};
 use iri_rs::IriBuf;
 
@@ -29,6 +32,8 @@ pub(crate) struct RequestProjection {
     attrs: Vec<IriBuf>,
     /// What an entity has to carry for the projection to leave it a member.
     members: ProjectedMembers,
+    /// The datasets the instances of those members are read in.
+    member_datasets: DatasetFilter,
 }
 
 impl RequestProjection {
@@ -47,6 +52,7 @@ impl RequestProjection {
             projection: compiled.projection,
             attrs: compiled.selection.attrs,
             members: compiled.selection.projected_members,
+            member_datasets: compiled.selection.member_datasets,
         })
     }
 
@@ -66,6 +72,7 @@ impl RequestProjection {
             members: ProjectedMembers::of(&projection),
             projection,
             attrs,
+            member_datasets: DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default()),
         })
     }
 
@@ -85,6 +92,6 @@ impl RequestProjection {
     /// to carry to be answered under it (clauses 5.7.1.4, 5.7.1.5, 5.7.2.4 and
     /// 5.7.2.5).
     pub(crate) const fn answer_list(&self) -> AnswerList<'_> {
-        AnswerList::new(&self.projection, self.attrs.as_slice(), &self.members)
+        AnswerList::new(&self.projection, self.attrs.as_slice(), &self.members, &self.member_datasets)
     }
 }

@@ -102,9 +102,10 @@ impl From<DatasetSelector> for String {
 /// A `datasetId` filter reduced to the three cases a store has to tell apart.
 ///
 /// The default instance has no `datasetId`, so it cannot be selected the same way a named one is (clause 4.5.5).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum DatasetFilter {
     /// No filter: every instance qualifies.
+    #[default]
     Unfiltered,
     /// Only the default instance.
     DefaultOnly,

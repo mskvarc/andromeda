@@ -13,13 +13,18 @@
 
 use andromeda_ngsi_ld_lexicon::attribute_iri::AttributeIri;
 use andromeda_ngsi_ld_query::{
+    dataset_selector::DatasetFilter,
     entity_selection::EntitySelection,
     filter::reading::filter_reading::FilterReading,
     projection::projected_members::{ProjectedMembers, ScopeRetention},
 };
 use andromeda_postgresql_query::{
     entity_row_refs::EntityRowRefs,
-    q_predicate::{instance_scan::InstanceScan, projection::compile, projection_probe::exists_besides_on_projection},
+    q_predicate::{
+        instance_scan::InstanceScan,
+        projection::compile,
+        projection_probe::{exists_among_on_projection, exists_besides_on_projection},
+    },
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::current::EntitySearch;
@@ -66,23 +71,39 @@ pub(crate) fn attrs_carriers(selection: &EntitySelection, names: &QueryNames, ro
 /// keys are then not contained by them. A name the dictionary never recorded
 /// is carried by no entity, so it neither keeps one nor has to be set apart.
 /// The `scope` the projection keeps is read off the search row's scope paths.
-pub(crate) fn projected_member_condition(projected: &ProjectedMembers, names: &QueryNames, rows: &EntityRowRefs) -> Option<Condition> {
+///
+/// Where the query names datasets, the instance probe reads those alone: an
+/// Attribute without an instance in one of them is not returned with the
+/// Entity (clause 5.7.2.4). The search row, which records no dataset, then
+/// still names the candidates.
+pub(crate) fn projected_member_condition(selection: &EntitySelection, names: &QueryNames, rows: &EntityRowRefs) -> Option<Condition> {
+    let (projected, datasets) = (&selection.projected_members, &selection.member_datasets);
     let attribute_keys = || rows.search_column(EntitySearch::AttributeNameKeys);
+    let recorded = || -> Vec<AttributeNameKey> { projected.names().filter_map(|name| names.attributes.get_str(name)).collect() };
     let (attribute, scope) = match projected {
         ProjectedMembers::Unconditional => return None,
         ProjectedMembers::AnyOf { scope, .. } => {
-            let listed = projected
-                .names()
-                .filter_map(|name| names.attributes.get_str(name))
+            let picked = recorded();
+            let listed = picked
+                .iter()
                 .map(|key| array_contains_key(attribute_keys(), key.get()))
                 .fold(Condition::any().add(false_literal()), Condition::add);
-            (Condition::all().add(listed).add(carrying_any(projected.names(), names, rows)), *scope)
+            let carried = match datasets {
+                DatasetFilter::Unfiltered => carrying_any(projected.names(), names, rows),
+                DatasetFilter::DefaultOnly | DatasetFilter::NamedOnly(_) | DatasetFilter::DefaultOrNamed(_) => {
+                    exists_among_on_projection(&picked, datasets, rows)
+                }
+            };
+            (Condition::all().add(listed).add(carried), *scope)
         }
         ProjectedMembers::AnyBesides { scope, .. } => {
-            let set_apart: Vec<AttributeNameKey> = projected.names().filter_map(|name| names.attributes.get_str(name)).collect();
+            let set_apart = recorded();
             let keys: Vec<i32> = set_apart.iter().map(|key| key.get()).collect();
             let listed = array_contained_by_keys(attribute_keys(), &keys).not();
-            (Condition::all().add(listed).add(exists_besides_on_projection(&set_apart, rows)), *scope)
+            (
+                Condition::all().add(listed).add(exists_besides_on_projection(&set_apart, datasets, rows)),
+                *scope,
+            )
         }
     };
     Some(match scope {

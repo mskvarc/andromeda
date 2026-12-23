@@ -7,12 +7,18 @@
 //! knowing which.
 
 use crate::{
+    dataset_predicate::dataset_condition,
     entity_row_refs::EntityRowRefs,
     q_predicate::instance_test::{InstanceTest, non_empty},
     standing_instant::instant_of,
 };
+use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_postgresql_schema::current::CurrentAttributes;
-use andromeda_postgresql_seaquery::{boolean_test::boolean_test, literal::int_literal, pg_array::is_none_of};
+use andromeda_postgresql_seaquery::{
+    boolean_test::boolean_test,
+    literal::int_literal,
+    pg_array::{is_any_of, is_none_of},
+};
 use andromeda_postgresql_stored_form::expiry::unexpired;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::{Condition, Expr as SeaExpr, ExprTrait, Iden, Query, SelectStatement, SimpleExpr};
@@ -113,11 +119,31 @@ pub(crate) fn exists_any_on_projection(tests: Vec<InstanceTest>, rows: &EntityRo
 }
 
 /// The correlated probe that holds when the Entity holds a current instance of
-/// an attribute other than those with the keys `set_apart`.
+/// one of the attributes with the keys `attributes` in one of the `datasets`.
+///
+/// Both tests are on the grain the instance rows are unique by, so the probe
+/// reads the Entity's own entries of its index.
 #[must_use]
-pub fn exists_besides_on_projection(set_apart: &[AttributeNameKey], rows: &EntityRowRefs) -> Condition {
+pub fn exists_among_on_projection(attributes: &[AttributeNameKey], datasets: &DatasetFilter, rows: &EntityRowRefs) -> Condition {
+    let among = is_any_of(projection_column(CurrentAttributes::AttributeNameKey), attributes.iter().map(|key| key.get()));
+    exists_in_datasets(among, datasets, rows)
+}
+
+/// The correlated probe that holds when the Entity holds a current instance of
+/// an attribute other than those with the keys `set_apart` in one of the
+/// `datasets`.
+#[must_use]
+pub fn exists_besides_on_projection(set_apart: &[AttributeNameKey], datasets: &DatasetFilter, rows: &EntityRowRefs) -> Condition {
     let besides = is_none_of(projection_column(CurrentAttributes::AttributeNameKey), set_apart.iter().map(|key| key.get()));
-    Condition::all().add(SeaExpr::exists(projection_probe(Condition::all().add(standing(rows)).add(besides), rows)))
+    exists_in_datasets(besides, datasets, rows)
+}
+
+/// The correlated probe that holds when the Entity holds a current instance in
+/// one of the `datasets` whose attribute key passes `attribute`.
+fn exists_in_datasets(attribute: SimpleExpr, datasets: &DatasetFilter, rows: &EntityRowRefs) -> Condition {
+    let of_dataset = non_empty(dataset_condition(&projection_column(CurrentAttributes::DatasetKey), datasets));
+    let filter = Condition::all().add(standing(rows)).add(attribute).add_option(of_dataset);
+    Condition::all().add(SeaExpr::exists(projection_probe(filter, rows)))
 }
 
 /// An instance of the attribute with this dictionary key.
@@ -152,9 +178,18 @@ mod tests {
         entity_row_refs::EntityRowRefs,
         q_predicate::{
             instance_test::InstanceTest,
-            projection_probe::{ProbeShape, exists_any_on_projection, exists_on_projection, probe, projection_column},
+            projection_probe::{
+                ProbeShape,
+                exists_among_on_projection,
+                exists_any_on_projection,
+                exists_besides_on_projection,
+                exists_on_projection,
+                probe,
+                projection_column,
+            },
         },
     };
+    use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
     use andromeda_postgresql_schema::current::{CurrentAttributes, Entities};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
@@ -220,6 +255,27 @@ mod tests {
                 &EntityRowRefs::unaliased(None),
                 ProbeShape::Planned
             ))
+        );
+    }
+
+    /// Clause 4.5.5: a probe held to datasets tests the grain key of the
+    /// `datasetId` beside the attribute key, and one held to none tests the
+    /// attribute key alone.
+    #[test]
+    fn a_probe_of_named_datasets_tests_the_grain_of_the_instance() {
+        let (keys, rows) = ([AttributeNameKey::from(7), AttributeNameKey::from(8)], EntityRowRefs::unaliased(None));
+        let named = DatasetFilter::DefaultOrNamed(vec!["urn:ngsi-ld:Dataset:a".parse().expect("a valid URI")]);
+        assert_statement_snapshot!(
+            "projection-probe-a-probe-of-named-datasets-tests-the-grain-of-the-instance-1",
+            render(exists_among_on_projection(&keys, &named, &rows))
+        );
+        assert_statement_snapshot!(
+            "projection-probe-a-probe-of-named-datasets-tests-the-grain-of-the-instance-2",
+            render(exists_besides_on_projection(&keys, &named, &rows))
+        );
+        assert_statement_snapshot!(
+            "projection-probe-a-probe-of-named-datasets-tests-the-grain-of-the-instance-3",
+            render(exists_besides_on_projection(&keys, &DatasetFilter::Unfiltered, &rows))
         );
     }
 

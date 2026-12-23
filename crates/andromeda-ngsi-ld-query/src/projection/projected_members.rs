@@ -22,6 +22,10 @@
 //! itself; an `omit` term that does (`omit=rel{a}`) removes `a` inside the
 //! linked entity and not `rel`, so only a bare `omit` term takes an Attribute
 //! away.
+//!
+//! The `datasetId`s of the request have their say first: an Attribute without
+//! an instance in a named dataset "shall not be returned with the Entity"
+//! (clauses 5.7.1.4 and 5.7.2.4), so it leaves the Entity no member either.
 
 use crate::projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm};
 use andromeda_ngsi_ld_lexicon::scope::presence::ScopePresence;

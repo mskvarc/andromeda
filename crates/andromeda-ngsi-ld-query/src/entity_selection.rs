@@ -1,6 +1,7 @@
 //! Which entities a query matches.
 
 use crate::{
+    dataset_selector::DatasetFilter,
     entity_constraint::EntityConstraint,
     filter::compiled_filter::CompiledFilter,
     geo::{compiled_geo_query::CompiledGeoQuery, default_location_narrowing::DefaultLocationNarrowing},
@@ -110,6 +111,11 @@ pub struct EntitySelection {
     /// is left out where the count and the page are taken rather than after
     /// them (clauses 5.5.9.1 and 6.3.13).
     pub projected_members: ProjectedMembers,
+    /// The datasets one of whose instances an Attribute has to have to count
+    /// among `projected_members`, as the answer leaves out an Attribute
+    /// without one (clause 5.7.2.4). No other filter reads it, so a selection
+    /// whose projection leaves every entity a member names none.
+    pub member_datasets: DatasetFilter,
     /// The instant an Entity or an attribute instance is judged standing at
     /// (clause 4.22): the store's clock unless an evaluation fixed one.
     pub standing: StandingInstant,
@@ -155,6 +161,7 @@ impl EntitySelection {
             scope_q,
             considered,
             projected_members,
+            member_datasets: _,
             standing: _,
         } = self;
         let filtered = !attrs.is_empty() || q.is_some() || geo.is_some() || scope_q.is_some() || projected_members.constrains();
@@ -211,6 +218,7 @@ impl EntitySelection {
     pub fn without_attribute_requirement(&mut self) {
         self.attrs.clear();
         self.projected_members = ProjectedMembers::Unconditional;
+        self.member_datasets = DatasetFilter::Unfiltered;
     }
 }
 

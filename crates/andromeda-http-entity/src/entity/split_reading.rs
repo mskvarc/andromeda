@@ -145,7 +145,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, query::body::Query, registration::forwarding_mode::ForwardingMode};
     use andromeda_ngsi_ld_query::{
         candidate_filters::CandidateFilters,
-        dataset_selector::DatasetSelector,
+        dataset_selector::{DatasetFilter, DatasetSelector},
         filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, language_targeting::LanguageTargeting},
         projection::{expanded_projection::ExpandedProjection, instance_system_times::InstanceSystemTimes, projected_members::ProjectedMembers},
     };
@@ -254,7 +254,7 @@ mod tests {
     fn a_bare_entity_of_a_source_is_answered_under_attrs_beside_a_dataset() {
         let speed = [IriBuf::new("https://example.com/speed".to_owned()).expect("a valid IRI")];
         let projection = ExpandedProjection::default();
-        let list = AnswerList::new(&projection, &speed, &ProjectedMembers::Unconditional);
+        let list = AnswerList::new(&projection, &speed, &ProjectedMembers::Unconditional, &DatasetFilter::Unfiltered);
         let mut query = filtered();
         let reading = SplitReading::of(&mut query, CandidateFilters::Applied, Some(&forwarded(vec![vehicle()])));
         let named: [DatasetSelector; 1] = ["urn:ngsi-ld:Dataset:a".parse().expect("a valid dataset selector")];

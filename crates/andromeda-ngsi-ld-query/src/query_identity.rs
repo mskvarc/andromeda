@@ -9,6 +9,7 @@
 //! two spellings one query.
 
 use crate::{
+    dataset_selector::DatasetFilter,
     entity_constraint::EntityConstraint,
     entity_selection::EntitySelection,
     filter::{compiled_filter::CompiledFilter, reading::filter_reading::FilterReading},
@@ -80,6 +81,35 @@ pub struct QueryIdentity<'a> {
     /// member: an Entity they would empty is not selected, so they decide
     /// which Entities a query holds.
     members: MembersIdentity<'a>,
+    /// The datasets the instances of those members are read in, absent when
+    /// they are read in every one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    member_datasets: Option<DatasetsIdentity<'a>>,
+}
+
+/// The datasets a filter names, sorted and deduplicated.
+#[derive(Debug, Serialize)]
+struct DatasetsIdentity<'a> {
+    /// Whether the default instance is among them.
+    default: bool,
+    /// The named datasets.
+    named: Vec<&'a str>,
+}
+
+impl<'a> DatasetsIdentity<'a> {
+    /// The identity of `filter`, `None` when it selects every instance.
+    fn of(filter: &'a DatasetFilter) -> Option<DatasetsIdentity<'a>> {
+        let (default, named) = match filter {
+            DatasetFilter::Unfiltered => return None,
+            DatasetFilter::DefaultOnly => (true, [].as_slice()),
+            DatasetFilter::NamedOnly(named) => (false, named.as_slice()),
+            DatasetFilter::DefaultOrNamed(named) => (true, named.as_slice()),
+        };
+        let mut named: Vec<&str> = named.iter().map(Identifier::as_str).collect();
+        named.sort_unstable();
+        named.dedup();
+        Some(DatasetsIdentity { default, named })
+    }
 }
 
 /// What an Entity has to carry for a projection to leave it a member, its
@@ -256,6 +286,7 @@ impl<'a> QueryIdentity<'a> {
             scope_q: selection.scope_q.as_ref(),
             csf,
             members: MembersIdentity::of(&selection.projected_members),
+            member_datasets: DatasetsIdentity::of(&selection.member_datasets),
         }
     }
 
@@ -285,6 +316,7 @@ impl<'a> QueryIdentity<'a> {
             scope_q: None,
             csf: None,
             members: MembersIdentity::Unconditional,
+            member_datasets: None,
         }
     }
 
@@ -301,6 +333,7 @@ impl<'a> QueryIdentity<'a> {
 #[cfg(test)]
 mod tests {
     use crate::{
+        dataset_selector::{DatasetFilter, DatasetSelector},
         entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching, reading::filter_reading::FilterReading},
@@ -530,6 +563,27 @@ mod tests {
         assert_ne!(kept(&speed_and_brand), kept(&picking(vec![iri("brand")])));
         assert_ne!(excepted(&speed_and_brand), excepted(&picking(vec![iri("brand")])));
         assert_ne!(kept(&speed_and_brand), kept(&EntitySelection::builder().build()));
+    }
+
+    /// The `datasetId`s decide which Attributes keep an Entity a member, so a
+    /// walk or a map is held to them, in whichever order they are written.
+    #[test]
+    fn the_datasets_a_member_is_read_in_are_part_of_the_identity() {
+        let reading = |named: &[&str]| {
+            let selectors: Vec<DatasetSelector> = named.iter().map(|dataset| dataset.parse().expect("a valid dataset selector")).collect();
+            EntitySelection::builder()
+                .projected_members(ProjectedMembers::AnyOf {
+                    attributes: vec![iri("speed")],
+                    scope: ScopeRetention::Removed,
+                })
+                .member_datasets(DatasetFilter::from_selectors(&selectors))
+                .build()
+        };
+        let (a, b) = ("urn:ngsi-ld:Dataset:a", "urn:ngsi-ld:Dataset:b");
+        assert_eq!(kept(&reading(&[a, b])), kept(&reading(&[b, a])));
+        for other in [reading(&[a]), reading(&[a, b, "@none"]), reading(&["@none"]), reading(&[])] {
+            assert_ne!(kept(&reading(&[a, b])), kept(&other));
+        }
     }
 
     #[test]

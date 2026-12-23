@@ -34,6 +34,7 @@ use andromeda_ngsi_ld_model::{entity::Entity, notification::SysAttrsSnapshot};
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     count_policy::CountPolicy,
+    dataset_selector::DatasetFilter,
     entity::compiled::CompiledEntityQuery,
     filter::language_targeting::LanguageTargeting,
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand, read_through::ReadThrough},
@@ -269,7 +270,7 @@ async fn retrieve(narrowing: &RetrievalNarrowing<'_>) -> Result<Entity, EntityEr
 async fn retrieve_listing(attrs: &[&str]) -> Result<Entity, EntityError> {
     let attrs: Vec<IriBuf> = attrs.iter().map(|name| iri(name)).collect();
     let projection = ExpandedProjection::default();
-    let list = AnswerList::new(&projection, &attrs, &ProjectedMembers::Unconditional);
+    let list = AnswerList::new(&projection, &attrs, &ProjectedMembers::Unconditional, &DatasetFilter::Unfiltered);
     retrieve(&narrowing(list)).await
 }
 
@@ -277,7 +278,7 @@ async fn retrieve_listing(attrs: &[&str]) -> Result<Entity, EntityError> {
 async fn retrieve_picking(terms: Vec<ExpandedProjectionTerm>) -> Result<Entity, EntityError> {
     let projection = ExpandedProjection::builder().pick(terms).build();
     let members = ProjectedMembers::of(&projection);
-    retrieve(&narrowing(AnswerList::new(&projection, &[], &members))).await
+    retrieve(&narrowing(AnswerList::new(&projection, &[], &members, &DatasetFilter::Unfiltered))).await
 }
 
 /// The entity's attribute names, sorted: JSON object member order is not

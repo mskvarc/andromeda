@@ -6,6 +6,7 @@ use crate::{compiled_cache::CompiledQueryKey, error::EntityError, query::EntityQ
 use andromeda_jsonld::{context_spec::ContextSpec, engine::term_lookup::PreparedTermContext, term_expansion::ContextualExpander};
 use andromeda_ngsi_ld_geometry::geometry_census::GeometryCensusLimits;
 use andromeda_ngsi_ld_query::{
+    dataset_selector::DatasetFilter,
     entity::compiled::CompiledEntityQuery,
     entity_constraint_expansion::expand_entity_constraints,
     entity_selection::{ConsideredEntities, EntitySelection},
@@ -128,6 +129,13 @@ impl EntityQueryService {
         )
         .await?;
 
+        let projected_members = ProjectedMembers::of(&projection);
+        let member_datasets = if projected_members.constrains() {
+            DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default())
+        } else {
+            DatasetFilter::Unfiltered
+        };
+
         let order_by = compile_ordering_terms(params, &opt_ins.json_keys, &expander, language_targeting).await?;
         let ordering_geometry = compile_ordering_geometry(params, self.geo_admission.limits)?;
 
@@ -145,7 +153,8 @@ impl EntityQueryService {
                     .considered(ConsideredEntities::of_request(params.id.as_deref()))
                     // Clause 5.7.2.5: an entity the projection reduces to no
                     // member is not selected, so it is left out before the page.
-                    .projected_members(ProjectedMembers::of(&projection))
+                    .projected_members(projected_members)
+                    .member_datasets(member_datasets)
                     .build(),
             )
             .projection(projection)
@@ -260,6 +269,7 @@ mod tests {
     use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusLimits, GeometryPositionLimit};
     use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_query::{
+        dataset_selector::DatasetFilter,
         entity::compiled::CompiledEntityQuery,
         filter::language_targeting::LanguageTargeting,
         geo::geo_query_error::GeoQueryError,
@@ -295,6 +305,27 @@ mod tests {
             .compile_query_public(&admitted_query(query), &ContextSpec::core_only(), LanguageTargeting::Specification)
             .await
             .map(drop)
+    }
+
+    /// Clause 5.7.2.4: only the projection asks in which dataset an Attribute
+    /// has an instance. The `attrs` list reads every dataset, and a projection
+    /// keeping `id` leaves every Entity a member.
+    #[tokio::test]
+    async fn the_datasets_of_a_query_are_read_with_the_members_its_projection_requires() {
+        let named = DatasetFilter::NamedOnly(vec!["urn:ngsi-ld:Dataset:a".parse().expect("a valid URI")]);
+        for (list, member_datasets) in [
+            ("pick=speed", &named),
+            ("omit=id,type", &named),
+            ("pick=id,speed", &DatasetFilter::Unfiltered),
+            ("attrs=speed", &DatasetFilter::Unfiltered),
+        ] {
+            let query = admitted_query(&format!("type=Vehicle&{list}&datasetId=urn:ngsi-ld:Dataset:a"));
+            let compiled = service_resolving(limit(1))
+                .compile_query_public(&query, &ContextSpec::core_only(), LanguageTargeting::Specification)
+                .await
+                .expect("compiles");
+            pretty_assertions::assert_eq!(&compiled.selection.member_datasets, member_datasets, "{list}");
+        }
     }
 
     /// Clause 5.5.6 raises `TooComplexQuery` for a query the broker cannot

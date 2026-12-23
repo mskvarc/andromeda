@@ -21,7 +21,7 @@ use crate::query::{
 use andromeda_linked_retrieval::narrowing::{list::ListInForce, list_terms::ListTerms};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_query::{
-    dataset_selector::DatasetSelector,
+    dataset_selector::{DatasetFilter, DatasetSelector},
     entity::compiled::CompiledEntityQuery,
     projection::{expanded_projection::ExpandedProjection, projected_members::ProjectedMembers, returned_attributes::ReturnedAttributes},
 };
@@ -49,6 +49,8 @@ pub struct AnswerList<'q> {
     attrs: &'q [IriBuf],
     /// What an Entity has to carry for the projection to leave it a member.
     members: &'q ProjectedMembers,
+    /// The datasets the instances of those members are read in.
+    member_datasets: &'q DatasetFilter,
     /// Which instances the Entities hold.
     instances: HeldInstances,
 }
@@ -63,17 +65,25 @@ impl<'q> AnswerList<'q> {
         },
         attrs: &[],
         members: &ProjectedMembers::Unconditional,
+        member_datasets: &DatasetFilter::Unfiltered,
         instances: HeldInstances::EveryDataset,
     };
 
     /// The list `projection` or else `attrs` states, `members` being what the
-    /// projection requires of an Entity.
+    /// projection requires of an Entity, read over the instances of
+    /// `member_datasets`.
     #[must_use]
-    pub const fn new(projection: &'q ExpandedProjection, attrs: &'q [IriBuf], members: &'q ProjectedMembers) -> AnswerList<'q> {
+    pub const fn new(
+        projection: &'q ExpandedProjection,
+        attrs: &'q [IriBuf],
+        members: &'q ProjectedMembers,
+        member_datasets: &'q DatasetFilter,
+    ) -> AnswerList<'q> {
         AnswerList {
             projection,
             attrs,
             members,
+            member_datasets,
             instances: HeldInstances::EveryDataset,
         }
     }
@@ -81,7 +91,13 @@ impl<'q> AnswerList<'q> {
     /// The list `compiled` answers by.
     #[must_use]
     pub const fn of(compiled: &'q CompiledEntityQuery) -> AnswerList<'q> {
-        AnswerList::new(&compiled.projection, compiled.selection.attrs.as_slice(), &compiled.selection.projected_members)
+        let selection = &compiled.selection;
+        AnswerList::new(
+            &compiled.projection,
+            selection.attrs.as_slice(),
+            &selection.projected_members,
+            &selection.member_datasets,
+        )
     }
 
     /// The same list over Entities whose holders applied the `attrs` list to
@@ -118,7 +134,8 @@ impl<'q> AnswerList<'q> {
     /// An Entity is answered when it holds a standing Attribute the `attrs`
     /// list names, or, under a projection, when it keeps a member: an
     /// attribute whose every instance expired at `now` is not one the
-    /// compacted Entity carries (clause 4.22). One that comes without any
+    /// compacted Entity carries (clause 4.22), nor is one without an instance
+    /// in a named dataset. One that comes without any
     /// Attribute from holders that kept the named datasets alone was selected
     /// by an instance they left out, so it is answered as it is.
     #[must_use]
@@ -132,7 +149,7 @@ impl<'q> AnswerList<'q> {
         let state = entity.as_ref();
         let listed = matches!(list, ListInForce::Payload(ListTerms::Attributes(_)));
         let selected = !listed || emptied_at_its_holders || keeps_a_standing_attribute(state, now);
-        (selected && remainder_under(state, self.members, now).is_members()).then_some(entity)
+        (selected && remainder_under(state, self.members, self.member_datasets, now).is_members()).then_some(entity)
     }
 }
 
@@ -144,7 +161,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
     use andromeda_ngsi_ld_query::{
-        dataset_selector::DatasetSelector,
+        dataset_selector::{DatasetFilter, DatasetSelector},
         entity::compiled::CompiledEntityQuery,
         entity_selection::EntitySelection,
         projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm, projected_members::ProjectedMembers},
@@ -292,6 +309,23 @@ mod tests {
                 .answered_entity(emptied(), Utc::now())
                 .is_none()
         );
+    }
+
+    /// Clause 5.7.2.4: an attribute without an instance in the named dataset
+    /// "shall not be returned with the Entity", so one picked attribute in
+    /// another dataset leaves the entity no member, and the `id` one.
+    #[test]
+    fn a_picked_attribute_of_another_dataset_leaves_no_member() {
+        for (pick, named, answered_entities) in [
+            (vec![attribute(SPEED)], vec!["urn:ngsi-ld:Dataset:a"], 0),
+            (vec![attribute(SPEED)], vec!["urn:ngsi-ld:Dataset:a", "@none"], 1),
+            (vec![attribute(SPEED)], Vec::new(), 1),
+            (vec![ExpandedProjectionTerm::Id, attribute(SPEED)], vec!["urn:ngsi-ld:Dataset:a"], 1),
+        ] {
+            let mut compiled = projecting(ExpandedProjection::builder().pick(pick).build());
+            compiled.selection.member_datasets = DatasetFilter::from_selectors(&datasets(&named));
+            pretty_assertions::assert_eq!(answered(&compiled).len(), answered_entities, "{compiled:?}");
+        }
     }
 
     /// Clause 4.21: a `pick` keeping `id` answers the entity whatever else it
