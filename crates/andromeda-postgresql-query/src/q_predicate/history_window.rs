@@ -38,6 +38,7 @@ use crate::{
     history_source::{
         HistoryBranch,
         HistoryOf,
+        PendingEntries,
         attribute_rows::{attribute_rows, pending_attribute_rows},
         axis::{axis_present, axis_window},
         bucketed_geometries::{bucketed_geometries, probed_bucket_box},
@@ -168,6 +169,12 @@ impl HistoryWindow {
     /// keyed by the Entity's `id`.
     pub(crate) fn evolutions(&self, alias: impl IntoIden) -> TableRef {
         entity_rows(self.branch.linked(), alias)
+    }
+
+    /// Whether [`Self::evolutions`] reads queued entries beside the recorded
+    /// rows.
+    pub(crate) fn queue_beside_linked(&self) -> PendingEntries {
+        self.branch.linked().pending()
     }
 
     /// Wrap a value condition in the correlated probe over the window's

@@ -24,9 +24,9 @@
 //! ([`LinkedHop::linking_branches`]), so its cost follows the linked matches
 //! rather than the Entities being filtered.
 //!
-//! A hop over a window is asked of many instances in turn where a representation
-//! tests them one by one. What it reads of the linked entities is then read
-//! ahead, each entity once (see [`windowed_hop`]).
+//! A hop over a window reads long histories on both sides, so what it reads of a
+//! linked entity is read once however many instances name it (see
+//! [`windowed_hop`]).
 //!
 //! This lives apart from the comparison rendering next door because it changes
 //! *which row* is being asked about rather than *what is asked* of it; the two

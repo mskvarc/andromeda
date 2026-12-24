@@ -76,6 +76,7 @@ async fn a_fed_tmp_7619_a_filter_through_a_relationship_is_answered_over_long_hi
             ("timeAt", "2026-11-06T00:00:00Z"),
             ("q", filter),
             ("join", "flat"),
+            ("joinLevel", "2"),
         ];
         let listed = raw_temporal::query(&broker, &query).await?;
         expect_that!(listed.status(), eq(StatusCode::OK), "{filter}");
