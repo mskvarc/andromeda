@@ -115,6 +115,10 @@ mod relayed_join;
 /// What a relayed notification carries of its Linked Entities.
 #[cfg(test)]
 mod relayed_join_tests;
+/// What becomes of a subscription that came back to a tenant it had passed
+/// through.
+#[cfg(test)]
+mod returning_subscription_tests;
 /// What this broker takes of an entity a source notifies: the Attributes the
 /// source's registration covers.
 mod sender_coverage;
@@ -123,6 +127,12 @@ pub mod service;
 /// Which sources a subscription's context source filter places its copies at.
 #[cfg(test)]
 mod source_filter_tests;
+/// Going from one source with work due to the next, each for a bounded time.
+mod source_round;
+/// Whether a source ruled on what a step sent it.
+mod source_verdict;
+/// The work due at the context sources, found source by source.
+pub mod source_worklist;
 /// Running a step apart from the request or notification that called for it.
 pub mod step_runner;
 /// What becomes of a copy at a source that cannot be reached or changed.

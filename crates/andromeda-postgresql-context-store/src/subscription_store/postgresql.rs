@@ -32,7 +32,8 @@ use crate::{
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_http_headers::via::Via;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
 use andromeda_ngsi_ld_query::page_window::PageWindow;
 use andromeda_postgresql_branch::table_of;
@@ -181,7 +182,7 @@ macro_rules! impl_subscription_store {
                 id: &Identifier,
                 fields: &SubscriptionFields<'_>,
                 status: SubscriptionStatus,
-                encountered_sources: &[ContextSourcePseudonym],
+                incoming_via: Option<&Via>,
             ) -> Result<(), SubscriptionError> {
                 let mut transaction = $begin(&self.$writes, &TransactionStart::default())
                     .await
@@ -205,7 +206,7 @@ macro_rules! impl_subscription_store {
                 // name.
                 match $kind {
                     StoredKind::Entity => {
-                        let created = OwingChange::SubscriptionCreated(subscription_key, encountered_sources);
+                        let created = OwingChange::SubscriptionCreated(subscription_key, incoming_via);
                         owe::<SubscriptionError>(&mut transaction, target, created).await?;
                     }
                     StoredKind::Csource => {}
@@ -222,7 +223,7 @@ macro_rules! impl_subscription_store {
                 fields: &SubscriptionFields<'_>,
                 status: SubscriptionStatus,
                 restart: NotifyingRestart,
-                encountered_sources: &[ContextSourcePseudonym],
+                incoming_via: Option<&Via>,
             ) -> Result<u64, SubscriptionError> {
                 let mut transaction = $begin(&self.$writes, &TransactionStart::default())
                     .await
@@ -249,7 +250,7 @@ macro_rules! impl_subscription_store {
                 // moment leaves a copy behind that the database does not name.
                 match $kind {
                     StoredKind::Entity => {
-                        let updated = OwingChange::SubscriptionUpdated(subscription_key, encountered_sources);
+                        let updated = OwingChange::SubscriptionUpdated(subscription_key, incoming_via);
                         owe::<SubscriptionError>(&mut transaction, target, updated).await?;
                     }
                     StoredKind::Csource => {}

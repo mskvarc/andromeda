@@ -17,7 +17,7 @@
 use crate::{
     subscription_forwarding::{
         attempt_spacing::{due_again, one_more},
-        turn_taking::taking_turns,
+        terms_backlog_statements::{CopyKey, key_of, key_value},
     },
     subscription_store::surrogate_key::subscription_key_of,
 };
@@ -33,8 +33,8 @@ use sea_query::{
     DeleteStatement,
     Expr,
     ExprTrait,
-    Iden,
     InsertStatement,
+    IntoIden,
     JoinType,
     Keyword,
     LockType,
@@ -48,7 +48,7 @@ use sea_query::{
 };
 
 /// The alias a read takes the owing rows under.
-const OWING: &str = "o";
+pub(crate) const OWING: &str = "o";
 
 /// The alias a read joins `subscriptions` under for a subscription's URI.
 const SUBSCRIPTION: &str = "s";
@@ -60,8 +60,20 @@ pub(crate) enum CompanionChange<'c> {
     Written(i64),
     /// The local subscriptions of these surrogate keys expired.
     Expired(&'c [i64]),
-    /// Another receiver was adopted, which every companion notifies.
-    Receiver,
+    /// Another receiver was adopted, which every companion notifies: a page of
+    /// them.
+    Receiver(CompanionPage),
+}
+
+/// A page of the companions in the order of their local subscriptions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CompanionPage {
+    /// The key of the local subscription the page begins after.
+    pub(crate) after: i64,
+    /// The highest key of a local subscription it may hold.
+    pub(crate) last: i64,
+    /// How many companions it holds at most.
+    pub(crate) limit: u32,
 }
 
 /// The change that puts copies behind.
@@ -71,11 +83,28 @@ pub(crate) enum CopyChange<'c> {
     Subscription(i64),
     /// The registration the copies are held at was updated.
     Registration(&'c Identifier),
-    /// Another receiver was adopted, which every copy names.
-    Receiver,
-    /// Another default of `splitEntities` was adopted, which the copies of the
-    /// subscriptions that leave the member out follow alone.
-    SplitDefault,
+    /// Other terms were adopted, which concern these copies.
+    Terms(CopyPage<'c>),
+}
+
+/// The copies after one and up to another in the order of their primary key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CopyPage<'c> {
+    /// The copy the page begins after.
+    pub(crate) after: CopyKey<'c>,
+    /// The last copy of the page.
+    pub(crate) last: CopyKey<'c>,
+    /// Which of them the terms concern.
+    pub(crate) concerned: ConcernedCopies,
+}
+
+/// Which copies a change of the terms concerns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ConcernedCopies {
+    /// Every one, as another receiver does.
+    All,
+    /// The ones whose subscription leaves `splitEntities` to the default.
+    FollowingTheDefault,
 }
 
 /// The instant an update a step is about to send is due at the latest: the
@@ -123,7 +152,11 @@ pub(crate) fn owe_companions_statement(change: CompanionChange<'_>, due: SimpleE
         CompanionChange::Expired(subscriptions) => companions
             .and_where(Expr::col(key).is_in(subscriptions.iter().copied()))
             .and_where(Expr::exists(linked_companion())),
-        CompanionChange::Receiver => companions.and_where(Expr::exists(linked_companion())),
+        CompanionChange::Receiver(page) => companions
+            .and_where(Expr::col(key).gt(page.after))
+            .and_where(Expr::col(key).lte(page.last))
+            .and_where(Expr::exists(linked_companion()))
+            .limit(u64::from(page.limit)),
     };
     let mut insert = Query::insert();
     insert
@@ -165,9 +198,16 @@ pub(crate) fn owe_copies_statement(change: CopyChange<'_>, due: SimpleExpr) -> R
         CopyChange::Registration(registration) => {
             copies.and_where(Expr::col((ForwardedSubscriptions::Table, ForwardedSubscriptions::RegistrationId)).eq(registration.as_str()));
         }
-        CopyChange::Receiver => {}
-        CopyChange::SplitDefault => {
-            copies.and_where(Expr::exists(subscription_stating_no_split()));
+        CopyChange::Terms(page) => {
+            copies
+                .and_where(key_of(ForwardedSubscriptions::Table).gt(key_value(page.after)))
+                .and_where(key_of(ForwardedSubscriptions::Table).lte(key_value(page.last)));
+            match page.concerned {
+                ConcernedCopies::All => {}
+                ConcernedCopies::FollowingTheDefault => {
+                    copies.and_where(Expr::exists(subscription_stating_no_split(ForwardedSubscriptions::Table)));
+                }
+            }
         }
     }
     let mut insert = Query::insert();
@@ -194,15 +234,13 @@ pub(crate) fn owe_copies_statement(change: CopyChange<'_>, due: SimpleExpr) -> R
     Ok(insert)
 }
 
-/// The local subscription of a copy, when it states no `splitEntities`.
-fn subscription_stating_no_split() -> SelectStatement {
+/// The local subscription of the copy a statement takes under `copy`, when it
+/// states no `splitEntities`.
+pub(crate) fn subscription_stating_no_split(copy: impl IntoIden) -> SelectStatement {
     Query::select()
         .expr(int_literal(1))
         .from(Subscriptions::Table)
-        .and_where(
-            Expr::col((Subscriptions::Table, Subscriptions::SubscriptionKey))
-                .equals((ForwardedSubscriptions::Table, ForwardedSubscriptions::LocalSubscriptionKey)),
-        )
+        .and_where(Expr::col((Subscriptions::Table, Subscriptions::SubscriptionKey)).equals((copy.into_iden(), ForwardedSubscriptions::LocalSubscriptionKey)))
         .and_where(Expr::col((Subscriptions::Table, Subscriptions::SplitEntities)).is_null())
         .to_owned()
 }
@@ -226,33 +264,6 @@ pub(crate) fn overdue_companions_statement(limit: u32) -> SelectStatement {
         .order_by((owing, SubscriptionCompanionRedirects::RedirectDueAt), Order::Asc)
         .limit(u64::from(limit))
         .to_owned()
-}
-
-/// The local subscription URI and the registration of up to `limit` copies whose
-/// update is due, the registrations taking turns, read through
-/// `idx_forwarded_subscription_redirects_redirect_due_at`.
-pub(crate) fn overdue_copies_statement(limit: u32) -> SelectStatement {
-    let owing = Alias::new(OWING);
-    let subscription = Alias::new(SUBSCRIPTION);
-    let overdue = Query::select()
-        .column((subscription.clone(), Subscriptions::Id))
-        .column((owing.clone(), ForwardedSubscriptionRedirects::RegistrationId))
-        .from_as(ForwardedSubscriptionRedirects::Table, owing.clone())
-        .join_as(
-            JoinType::InnerJoin,
-            Subscriptions::Table,
-            subscription.clone(),
-            Expr::col((subscription, Subscriptions::SubscriptionKey)).equals((owing.clone(), ForwardedSubscriptionRedirects::LocalSubscriptionKey)),
-        )
-        .and_where(Expr::col((owing.clone(), ForwardedSubscriptionRedirects::RedirectDueAt)).lte(Expr::current_timestamp()))
-        .to_owned();
-    taking_turns(
-        overdue,
-        [Subscriptions::Id.to_string(), ForwardedSubscriptionRedirects::RegistrationId.to_string()],
-        (owing.clone(), ForwardedSubscriptionRedirects::RegistrationId),
-        (owing, ForwardedSubscriptionRedirects::RedirectDueAt),
-        limit,
-    )
 }
 
 /// Clear the debt `debt` of the companion of `local`. A debt a later change
@@ -324,19 +335,24 @@ pub(crate) fn suspend_copy_statement(local: &Identifier, registration: &Identifi
 
 #[cfg(test)]
 mod tests {
-    use crate::subscription_forwarding::redirect_statements::{
-        CompanionChange,
-        CopyChange,
-        after_the_step,
-        companion_updated_statement,
-        copy_updated_statement,
-        overdue_companions_statement,
-        overdue_copies_statement,
-        owe_companions_statement,
-        owe_copies_statement,
-        postpone_companion_statement,
-        postpone_copy_statement,
-        suspend_copy_statement,
+    use crate::subscription_forwarding::{
+        redirect_statements::{
+            CompanionChange,
+            CompanionPage,
+            ConcernedCopies,
+            CopyChange,
+            CopyPage,
+            after_the_step,
+            companion_updated_statement,
+            copy_updated_statement,
+            overdue_companions_statement,
+            owe_companions_statement,
+            owe_copies_statement,
+            postpone_companion_statement,
+            postpone_copy_statement,
+            suspend_copy_statement,
+        },
+        terms_backlog_statements::CopyKey,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_postgresql_seaquery::{assert_statement_snapshot, clock::now};
@@ -350,12 +366,36 @@ mod tests {
         "urn:ngsi-ld:ContextSourceRegistration:b".parse().expect("a URI")
     }
 
-    /// Every companion notifies the receiver, so another one is owed to each.
+    /// The copies between two of them that `concerned` picks.
+    fn page_concerning(concerned: ConcernedCopies) -> CopyPage<'static> {
+        CopyPage {
+            after: CopyKey {
+                subscription: 7,
+                registration: "urn:ngsi-ld:ContextSourceRegistration:b",
+            },
+            last: CopyKey {
+                subscription: 9,
+                registration: "urn:ngsi-ld:ContextSourceRegistration:a",
+            },
+            concerned,
+        }
+    }
+
+    /// Every companion notifies the receiver, so another one is owed to each, a
+    /// page at a time in the order of their subscriptions.
     #[test]
-    fn another_receiver_owes_an_update_from_now_to_every_companion() {
+    fn another_receiver_owes_an_update_from_now_to_the_companions_after_the_last_page() {
         assert_statement_snapshot!(
-            "redirect-statements-another-receiver-owes-an-update-from-now-to-every-companion",
-            owe_companions_statement(CompanionChange::Receiver, now()).expect("the statement builds")
+            "redirect-statements-another-receiver-owes-an-update-from-now-to-the-companions-after-the-last-page",
+            owe_companions_statement(
+                CompanionChange::Receiver(CompanionPage {
+                    after: 700,
+                    last: 1_000,
+                    limit: 100
+                }),
+                now()
+            )
+            .expect("the statement builds")
         );
     }
 
@@ -397,20 +437,20 @@ mod tests {
     /// A copy whose claim is open is owed it as well: its source may hold what
     /// was sent under the terms before.
     #[test]
-    fn another_receiver_owes_an_update_from_now_to_every_copy_a_claimed_one_included() {
+    fn other_terms_owe_an_update_from_now_to_the_copies_of_a_page() {
         assert_statement_snapshot!(
-            "redirect-statements-another-receiver-owes-an-update-from-now-to-every-copy-a-claimed-one-included",
-            owe_copies_statement(CopyChange::Receiver, now()).expect("the statement builds")
+            "redirect-statements-other-terms-owe-an-update-from-now-to-the-copies-of-a-page",
+            owe_copies_statement(CopyChange::Terms(page_concerning(ConcernedCopies::All)), now()).expect("the statement builds")
         );
     }
 
     /// A subscription that states `splitEntities` has its copies carry its
     /// filters or not whatever the deployment defaults the member to.
     #[test]
-    fn another_split_default_is_owed_to_the_copies_of_the_subscriptions_that_state_none() {
+    fn another_split_default_is_owed_to_the_copies_of_a_page_whose_subscription_states_none() {
         assert_statement_snapshot!(
-            "redirect-statements-another-split-default-is-owed-to-the-copies-of-the-subscriptions-that-state-none",
-            owe_copies_statement(CopyChange::SplitDefault, now()).expect("the statement builds")
+            "redirect-statements-another-split-default-is-owed-to-the-copies-of-a-page-whose-subscription-states-none",
+            owe_copies_statement(CopyChange::Terms(page_concerning(ConcernedCopies::FollowingTheDefault)), now()).expect("the statement builds")
         );
     }
 
@@ -419,14 +459,6 @@ mod tests {
         assert_statement_snapshot!(
             "redirect-statements-the-overdue-companions-are-read-with-their-subscription-uri-longest-overdue-first",
             overdue_companions_statement(100)
-        );
-    }
-
-    #[test]
-    fn the_overdue_copies_are_read_with_their_subscription_uri_the_registrations_taking_turns() {
-        assert_statement_snapshot!(
-            "redirect-statements-the-overdue-copies-are-read-with-their-subscription-uri-the-registrations-taking-turns",
-            overdue_copies_statement(100)
         );
     }
 

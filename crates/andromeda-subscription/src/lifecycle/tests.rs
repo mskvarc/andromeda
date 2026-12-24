@@ -18,6 +18,7 @@ use crate::{
 };
 use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
 use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
+use andromeda_http_headers::via::Via;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{
     context_spec::ContextSpec,
@@ -26,7 +27,7 @@ use andromeda_jsonld::{
     user_context_admission::{AdmittedContext, SubmittedContext, admit_user_context},
 };
 use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusLimits, GeometryPositionLimit};
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     key_value_pair::KeyValuePair,
     request_body::RequestBody,
@@ -117,8 +118,8 @@ struct WrittenSubscription {
     /// The instants of the subscription's [`NotifyingSince`] the write
     /// restarted.
     restart: NotifyingRestart,
-    /// The context sources the writing request had passed through.
-    encountered_sources: Vec<ContextSourcePseudonym>,
+    /// The `Via` chain the writing request came with.
+    incoming_via: Option<Via>,
 }
 
 /// The order the steps happened in, shared by the store and the hook.
@@ -226,7 +227,7 @@ impl SubscriptionRecords for HeldSubscriptions {
         id: &Identifier,
         fields: &SubscriptionFields<'_>,
         status: SubscriptionStatus,
-        encountered_sources: &[ContextSourcePseudonym],
+        incoming_via: Option<&Via>,
     ) -> Result<(), SubscriptionError> {
         if self.holds(id) {
             return Err(SubscriptionError::already_exists(id));
@@ -242,7 +243,7 @@ impl SubscriptionRecords for HeldSubscriptions {
                 jsonld_context: fields.jsonld_context.cloned(),
                 status,
                 restart,
-                encountered_sources: encountered_sources.to_vec(),
+                incoming_via: incoming_via.cloned(),
             }),
         );
         Ok(())
@@ -255,7 +256,7 @@ impl SubscriptionRecords for HeldSubscriptions {
         fields: &SubscriptionFields<'_>,
         status: SubscriptionStatus,
         restart: NotifyingRestart,
-        encountered_sources: &[ContextSourcePseudonym],
+        incoming_via: Option<&Via>,
     ) -> Result<u64, SubscriptionError> {
         if !self.holds(id) {
             return Ok(0);
@@ -266,7 +267,7 @@ impl SubscriptionRecords for HeldSubscriptions {
                 jsonld_context: fields.jsonld_context.cloned(),
                 status,
                 restart,
-                encountered_sources: encountered_sources.to_vec(),
+                incoming_via: incoming_via.cloned(),
             }),
         );
         Ok(1)
@@ -486,7 +487,7 @@ async fn update_stored(stored: Subscription, fragment: Value, context: &Admitted
     let service = entity_lifecycle(offline_engine(), HeldSubscriptions::new(vec![stored], log));
     let request = SubscriptionRequest::from_request_text(fragment.to_string().as_bytes(), ContextReading::keyword_spellings()).expect("a readable fragment");
     service
-        .update(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:stored"), request, context, &[])
+        .update(&ContextTarget::Live, &uri("urn:ngsi-ld:Subscription:stored"), request, context, None)
         .await
 }
 
@@ -895,7 +896,7 @@ async fn a_create_with_a_taken_identifier_is_refused_as_already_existing() {
         .await
         .expect("the body is valid");
     let error = service
-        .create(&ContextTarget::Live, admitted, SubscriptionContext::CoreOnly, &[])
+        .create(&ContextTarget::Live, admitted, SubscriptionContext::CoreOnly, None)
         .await
         .expect_err("the identifier is taken");
     assert!(matches!(error, SubscriptionError::AlreadyExists { .. }), "{error:?}");
@@ -904,14 +905,14 @@ async fn a_create_with_a_taken_identifier_is_refused_as_already_existing() {
 /// Table 6.3.18-2: a broker that placed its copy here names itself in the `Via`
 /// of each request it writes the copy with, and only the request says so.
 #[tokio::test]
-async fn an_update_stores_the_context_sources_its_request_came_through() {
+async fn an_update_stores_the_via_chain_its_request_came_with() {
     let log = StepLog::default();
     let service = entity_lifecycle(
         offline_engine(),
         HeldSubscriptions::new(vec![vehicle_subscription("urn:ngsi-ld:Subscription:stored")], &log),
     );
     let request = SubscriptionRequest::from_request_text(br#"{"description": "updated"}"#, ContextReading::keyword_spellings()).expect("a readable fragment");
-    let through = ["broker-a".parse::<ContextSourcePseudonym>().expect("a pseudonym")];
+    let through = Via::from_elements(&["1.1 broker-a"]).expect("a readable hop");
 
     service
         .update(
@@ -919,12 +920,12 @@ async fn an_update_stores_the_context_sources_its_request_came_through() {
             &uri("urn:ngsi-ld:Subscription:stored"),
             request,
             &AdmittedContext::core_only(),
-            &through,
+            through.as_ref(),
         )
         .await
         .expect("the update is stored");
 
-    assert_eq!(written(&log).map(|written| written.encountered_sources), Some(through.to_vec()));
+    assert_eq!(written(&log).map(|written| written.incoming_via), Some(through));
 }
 
 #[tokio::test]
@@ -941,7 +942,7 @@ async fn an_update_naming_a_scoped_jsonld_context_is_refused_and_writes_nothing(
             &uri("urn:ngsi-ld:Subscription:stored"),
             request,
             &AdmittedContext::core_only(),
-            &[],
+            None,
         )
         .await
         .expect_err("clause 5.5.7 refuses it");

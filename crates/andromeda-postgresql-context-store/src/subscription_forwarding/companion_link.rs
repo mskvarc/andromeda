@@ -1,20 +1,25 @@
 //! The companion of a local subscription as the store links it, with the
 //! context sources the subscription came through.
 //!
-//! Those sources are named by the request that creates the subscription and by
-//! every one a broker among them updates it with, and are stored in the first
-//! transaction that learns them. A companion is deleted when its
-//! subscription expires and another is linked when an update makes the
-//! subscription active again, so they are kept beside the subscription and not
-//! with the companion. A subscription that came through none, as most do, has no
-//! row for them.
+//! The `Via` chain of the request that creates the subscription names those
+//! sources in order, and so does that of every request a broker among them
+//! updates it with. A chain that names every hop of the stored one and more takes
+//! its place: the broker that placed the copy learned of a source before it. Any
+//! other leaves it as it is, since a request sent here through a proxy names the
+//! proxy alone.
+//!
+//! A companion is deleted when its subscription expires and another is linked
+//! when an update makes the subscription active again, so the chain is kept
+//! beside the subscription and not with the companion. A subscription that came
+//! through no context source, as most do, has no row for it.
 
 use crate::{
     store_fault::{persistence_error, undecodable},
     subscription_forwarding::{redirect_statements::after_the_step, stored_copy::uri},
     subscription_store::surrogate_key::subscription_key_of,
 };
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_http_headers::via::Via;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_schema::{
     subscription_forwarding::{SubscriptionCompanionRedirects, SubscriptionCompanions, SubscriptionEncounteredSources},
     subscriptions::Subscriptions,
@@ -22,7 +27,18 @@ use andromeda_postgresql_schema::{
 use andromeda_postgresql_seaquery::scalar_subquery::scalar_subquery;
 use andromeda_subscription_forwarding::{error::SubscriptionForwardingError, mapping::CompanionState, redirect_ledger::DebtKey};
 use chrono::{DateTime, Utc};
-use sea_query::{Alias, Expr, ExprTrait, InsertStatement, JoinType, OnConflict, Query, SelectStatement, error::Error as SeaQueryError};
+use sea_query::{
+    Alias,
+    Expr,
+    ExprTrait,
+    InsertStatement,
+    JoinType,
+    OnConflict,
+    Query,
+    SelectStatement,
+    error::Error as SeaQueryError,
+    extension::postgres::PgExpr,
+};
 
 /// The alias a read takes the local subscription under.
 const LOCAL: &str = "l";
@@ -41,19 +57,15 @@ const DEBT: &str = "o";
 const ENCOUNTERED: &str = "e";
 
 /// The URI of a companion, since when the sources its subscription came through
-/// are not known, those sources and the key of the debt owed, as
-/// [`companion_of_statement`] reads them.
+/// are not known, the hops of the chain that names them and the key of the debt
+/// owed, as [`companion_of_statement`] reads them.
 pub(crate) type CompanionRow = (Option<String>, Option<DateTime<Utc>>, Option<Vec<String>>, Option<i64>);
 
 /// What one row says of a companion.
 pub(crate) fn companion_state((companion, origin_unknown_since, encountered, debt): CompanionRow) -> Result<CompanionState, SubscriptionForwardingError> {
     Ok(CompanionState {
         id: companion.as_deref().map(uri).transpose()?,
-        encountered_sources: encountered
-            .unwrap_or_default()
-            .into_iter()
-            .map(|source| ContextSourcePseudonym::new(source).map_err(|error| SubscriptionForwardingError::from(undecodable(&error))))
-            .collect::<Result<_, _>>()?,
+        came_through: Via::from_elements(&encountered.unwrap_or_default()).map_err(|error| SubscriptionForwardingError::from(undecodable(&error)))?,
         origin_unknown_since,
         debt: debt.map(DebtKey::from),
     })
@@ -97,18 +109,23 @@ pub(crate) fn owe_linked_statement(local: &Identifier) -> Result<InsertStatement
 }
 
 /// Record that the local subscription of the surrogate key `subscription` came
-/// through `sources`, unless that is recorded already.
-pub(crate) fn record_encountered_statement(subscription: i64, sources: &[ContextSourcePseudonym]) -> Result<InsertStatement, SeaQueryError> {
-    let sources: Vec<String> = sources.iter().map(ToString::to_string).collect();
+/// here with the chain `via`, in place of the recorded one when it names every
+/// hop of that and more.
+pub(crate) fn record_encountered_statement(subscription: i64, via: &Via) -> Result<InsertStatement, SeaQueryError> {
+    let sources = SubscriptionEncounteredSources::EncounteredSources;
+    let recorded = Expr::col((SubscriptionEncounteredSources::Table, sources));
+    let named = Expr::col((Alias::new("excluded"), sources));
     let mut insert = Query::insert();
     insert
         .into_table(SubscriptionEncounteredSources::Table)
-        .columns([
-            SubscriptionEncounteredSources::LocalSubscriptionKey,
-            SubscriptionEncounteredSources::EncounteredSources,
-        ])
-        .values([Expr::val(subscription), Expr::val(sources)])?
-        .on_conflict(OnConflict::column(SubscriptionEncounteredSources::LocalSubscriptionKey).do_nothing().to_owned());
+        .columns([SubscriptionEncounteredSources::LocalSubscriptionKey, sources])
+        .values([Expr::val(subscription), Expr::val(via.elements().collect::<Vec<String>>())])?
+        .on_conflict(
+            OnConflict::column(SubscriptionEncounteredSources::LocalSubscriptionKey)
+                .update_column(sources)
+                .action_and_where(named.clone().contains(recorded.clone()).and(named.ne(recorded))) // clone: the two comparisons each name both chains
+                .to_owned(),
+        );
     Ok(insert)
 }
 
@@ -184,6 +201,7 @@ mod tests {
         owe_linked_statement,
         record_encountered_statement,
     };
+    use andromeda_http_headers::via::Via;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
 
@@ -195,6 +213,11 @@ mod tests {
 
     fn local() -> Identifier {
         uri("urn:ngsi-ld:Subscription:local")
+    }
+
+    /// The chain of `hops`.
+    fn through(hops: &[&str]) -> Via {
+        Via::from_elements(hops).expect("readable hops").expect("a chain")
     }
 
     #[test]
@@ -217,7 +240,7 @@ mod tests {
     fn the_encountered_sources_are_recorded_beside_the_subscription() {
         assert_statement_snapshot!(
             "companion-link-the-encountered-sources-are-recorded-beside-the-subscription",
-            record_encountered_statement(7, &["broker-a".parse().expect("a pseudonym")]).expect("the record builds")
+            record_encountered_statement(7, &through(&["1.1 broker-a", "1.1 broker-b"])).expect("the record builds")
         );
     }
 
@@ -238,10 +261,16 @@ mod tests {
     }
 
     #[test]
-    fn a_subscription_without_encountered_sources_came_through_none() {
-        for (stored, read) in [(None, 0), (Some(vec!["broker-a".to_owned()]), 1)] {
+    fn a_subscription_reads_back_the_chain_it_came_with() {
+        for (stored, came_through) in [
+            (None, None),
+            (
+                Some(vec!["1.1 broker-a".to_owned(), "1.1 broker-b".to_owned()]),
+                Some(through(&["1.1 broker-a", "1.1 broker-b"])),
+            ),
+        ] {
             let state = companion_state((Some(COMPANION.to_owned()), None, stored, None)).expect("a readable row");
-            pretty_assertions::assert_eq!(state.encountered_sources.len(), read);
+            pretty_assertions::assert_eq!(state.came_through, came_through);
         }
     }
 }

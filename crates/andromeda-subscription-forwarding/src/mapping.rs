@@ -14,7 +14,8 @@ use crate::{
     forwarded_claim::{ForwardedClaim, OpenClaim, PlacementRecord, SettledPlacement},
     redirect_ledger::{CopyStanding, DebtKey},
 };
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_http_headers::via::Via;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_tenancy::tenant_ref::TenantRef;
 use chrono::{DateTime, Utc};
@@ -27,10 +28,11 @@ use std::time::Duration;
 pub struct CompanionState {
     /// The companion, `None` when none is linked.
     pub id: Option<Identifier>,
-    /// The context sources the request that created the local subscription had
-    /// passed through (Table 6.3.18-2). None of them is given a copy, since it
-    /// would send the subscription back where it came from.
-    pub encountered_sources: Vec<ContextSourcePseudonym>,
+    /// The `Via` chain the local subscription came here with (Table 6.3.18-2),
+    /// `None` when it came through no context source. No source it names is given
+    /// a copy, since that would send the subscription back where it came from,
+    /// and every copy is sent with it.
+    pub came_through: Option<Via>,
     /// Since when it is known that the sources the subscription came through
     /// were not recorded, `None` when they were.
     pub origin_unknown_since: Option<DateTime<Utc>>,

@@ -30,6 +30,7 @@ andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dev_dependencies: [
         "andromeda-configuration",
         "andromeda-context-commit",
+        "andromeda-http-headers",
         "andromeda-json-literal",
         "andromeda-ngsi-ld-entity",
         "andromeda-ngsi-ld-geometry",

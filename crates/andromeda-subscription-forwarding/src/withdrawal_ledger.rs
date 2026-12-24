@@ -111,15 +111,6 @@ pub trait WithdrawalLedger: Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Up to `limit` copies whose deletion has fallen due, taking the
-    /// registrations in turn as
-    /// [`RedirectLedger::overdue_copies`](crate::redirect_ledger::RedirectLedger::overdue_copies)
-    /// does.
-    fn overdue_withdrawals<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<ForwardedCopy>, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait;
-
     /// Whether the source of `registration` failed to delete a copy it holds.
     fn deletions_at<'life0, 'life1, 'async_trait>(
         &'life0 self,

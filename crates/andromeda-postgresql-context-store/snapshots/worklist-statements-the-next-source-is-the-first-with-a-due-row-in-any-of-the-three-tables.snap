@@ -1,0 +1,46 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/worklist_statements.rs
+---
+SELECT
+  LEAST(
+    (
+      SELECT
+        "registration_id"
+      FROM
+        "forwarded_subscription_placements"
+      WHERE
+        "registration_id" > $1
+        AND "lease_until" <= CURRENT_TIMESTAMP
+      ORDER BY
+        "registration_id" ASC
+      LIMIT
+        1
+    ),
+    (
+      SELECT
+        "registration_id"
+      FROM
+        "forwarded_subscription_redirects"
+      WHERE
+        "registration_id" > $1
+        AND "redirect_due_at" <= CURRENT_TIMESTAMP
+      ORDER BY
+        "registration_id" ASC
+      LIMIT
+        1
+    ),
+    (
+      SELECT
+        "registration_id"
+      FROM
+        "withdrawn_subscription_copies"
+      WHERE
+        "registration_id" > $1
+        AND "withdrawal_due_at" <= CURRENT_TIMESTAMP
+      ORDER BY
+        "registration_id" ASC
+      LIMIT
+        1
+    )
+  )
+1: String 'urn:ngsi-ld:ContextSourceRegistration:b'

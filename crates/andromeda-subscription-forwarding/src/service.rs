@@ -4,6 +4,8 @@ use crate::{
     mapping::{ForwardedSubscriptionRouter, SubscriptionForwardingStore},
     receiver::ReceiverEndpoint,
     redirect_ledger::RedirectLedger,
+    source_round::WalkPosition,
+    source_worklist::SourceWorklist,
     step_runner::StepRunner,
     withdrawal_ledger::WithdrawalLedger,
 };
@@ -46,6 +48,8 @@ pub struct SubscriptionForwardingService {
     pub(crate) redirects: Arc<dyn RedirectLedger>,
     /// The copies owed their deletion at a source.
     pub(crate) withdrawals: Arc<dyn WithdrawalLedger>,
+    /// What has fallen due at each source.
+    pub(crate) worklist: Arc<dyn SourceWorklist>,
     /// The platform-wide route from minted identifiers to tenants.
     pub(crate) router: Arc<dyn ForwardedSubscriptionRouter>,
     /// The registrations copies are placed at: one read back by identifier,
@@ -67,6 +71,9 @@ pub struct SubscriptionForwardingService {
     pub(crate) placement_lease: Duration,
     /// Runs the steps a request or a notification calls for apart from it.
     pub(crate) steps: Arc<dyn StepRunner>,
+    /// Where the last pass stopped on its way over the sources.
+    #[builder(default = WalkPosition::default(), setter(skip))]
+    pub(crate) walk_position: WalkPosition,
     /// One lock per local subscription whose companion a step is bringing up to
     /// date, or withdrawing. Such a step reads the mappings and then writes the
     /// companion, the claims and the debts, so two of them at once would act on

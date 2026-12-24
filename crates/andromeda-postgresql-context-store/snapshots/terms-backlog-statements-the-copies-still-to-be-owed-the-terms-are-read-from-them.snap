@@ -1,0 +1,13 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/terms_backlog_statements.rs
+---
+SELECT
+  "copies_owed_to",
+  "copies_owed_to_registration_id",
+  "last_subscription_key",
+  "is_owed_to_every_copy"
+FROM
+  "subscription_placement_terms"
+WHERE
+  "copies_owed_to" IS NOT NULL
+FOR UPDATE

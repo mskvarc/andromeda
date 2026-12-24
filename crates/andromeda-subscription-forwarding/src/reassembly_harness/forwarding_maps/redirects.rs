@@ -4,13 +4,13 @@ use crate::{
     copy_members::CopyMember,
     error::SubscriptionForwardingError,
     placement_terms::PlacementTerms,
-    reassembly_harness::forwarding_maps::{CopyRecord, ForwardingMaps, HeldDebt, due_again, key_of, taking_turns},
-    redirect_ledger::{DebtKey, OwedCopy, RedirectLedger, RedirectTarget},
+    reassembly_harness::forwarding_maps::{ForwardingMaps, HeldDebt, PlacedUnder, due_again, key_of},
+    redirect_ledger::{DebtKey, RedirectLedger, RedirectTarget},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use async_trait::async_trait;
 use enumset::EnumSet;
-use std::time::Instant;
+use std::{mem, time::Instant};
 
 /// Put `debt` off once more.
 fn put_off(debt: &mut HeldDebt) {
@@ -26,60 +26,46 @@ impl RedirectLedger for ForwardingMaps {
         if last.as_ref() == Some(terms) {
             return Ok(());
         }
-        let now = Instant::now();
         if last.is_none_or(|last| last.receiver != terms.receiver) {
-            rows.owe_companion(now);
+            rows.companion_placed_under = PlacedUnder::EarlierTerms;
         }
-        rows.owe_copies(now, |_| true);
+        rows.copies.iter_mut().for_each(|copy| copy.placed_under = PlacedUnder::EarlierTerms);
         drop(rows);
         Ok(())
+    }
+
+    async fn owe_adopted_receiver(&self, _limit: u32) -> Result<u64, SubscriptionForwardingError> {
+        let mut rows = self.rows();
+        match mem::take(&mut rows.companion_placed_under) {
+            PlacedUnder::AdoptedTerms => Ok(0),
+            PlacedUnder::EarlierTerms => {
+                rows.owe_companion(Instant::now());
+                Ok(1)
+            }
+        }
+    }
+
+    async fn owe_adopted_terms(&self, limit: u32) -> Result<u64, SubscriptionForwardingError> {
+        let due = Instant::now();
+        let mut rows = self.rows();
+        let behind: Vec<usize> = (0..rows.copies.len())
+            .filter(|copy| rows.copies[*copy].placed_under == PlacedUnder::EarlierTerms)
+            .take(usize::try_from(limit).unwrap_or(usize::MAX))
+            .collect();
+        for copy in &behind {
+            let debt = rows.new_debt(due);
+            let copy = &mut rows.copies[*copy];
+            copy.debt = Some(debt);
+            copy.placed_under = PlacedUnder::AdoptedTerms;
+        }
+        drop(rows);
+        Ok(u64::try_from(behind.len()).unwrap_or(u64::MAX))
     }
 
     async fn overdue_companions(&self, _limit: u32) -> Result<Vec<Identifier>, SubscriptionForwardingError> {
         let now = Instant::now();
         let due = self.rows().companion_debt.as_ref().and_then(|debt| debt.due);
         Ok(due.filter(|due| *due <= now).map(|_| self.local.clone()).into_iter().collect())
-    }
-
-    async fn overdue_copies(&self, limit: u32) -> Result<Vec<OwedCopy>, SubscriptionForwardingError> {
-        let now = Instant::now();
-        let owed = |copy: &CopyRecord, due: Instant| {
-            (
-                copy.registration.clone(),
-                due,
-                OwedCopy {
-                    local: self.local.clone(),
-                    registration: copy.registration.clone(),
-                },
-            )
-        };
-        let rows = self.rows();
-        let claimed = rows
-            .copies
-            .iter()
-            .filter_map(|copy| {
-                copy.claim
-                    .as_ref()
-                    .filter(|claim| claim.lease_until <= now)
-                    .map(|claim| owed(copy, claim.lease_until))
-            })
-            .collect();
-        let owing = rows
-            .copies
-            .iter()
-            .filter(|copy| copy.claim.as_ref().is_none_or(|claim| claim.lease_until > now))
-            .filter_map(|copy| {
-                copy.debt
-                    .as_ref()
-                    .and_then(|debt| debt.due)
-                    .filter(|due| *due <= now)
-                    .map(|due| owed(copy, due))
-            })
-            .collect();
-        drop(rows);
-        let mut overdue = taking_turns(claimed, limit);
-        overdue.extend(taking_turns(owing, limit));
-        Ok(overdue)
     }
 
     async fn companion_updated(&self, _local: &Identifier, debt: DebtKey) -> Result<(), SubscriptionForwardingError> {

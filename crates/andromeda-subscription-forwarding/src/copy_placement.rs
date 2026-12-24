@@ -5,6 +5,7 @@
 use crate::{
     carried_filters::CarriedFilters,
     copy_members::given_members,
+    copy_step::CopySituation,
     error::SubscriptionForwardingError,
     forwarded_claim::{ForwardedClaim, HeldCopy, OpenClaim, PlacementRecord, SettledPlacement},
     mapping::RecordedCopy,
@@ -12,6 +13,7 @@ use crate::{
     redirect_ledger::RedirectTarget,
     reduced_copy::ReducedSubscription,
     service::SubscriptionForwardingService,
+    source_verdict::SourceVerdict,
 };
 use andromeda_federation::{
     answer_verdict::AnswerVerdict,
@@ -20,7 +22,7 @@ use andromeda_federation::{
     subscription_forward_failure::SubscriptionForwardFailure,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription};
+use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use std::time::Duration;
 use tracing::{debug, warn};
@@ -80,7 +82,7 @@ impl SubscriptionForwardingService {
     }
 
     /// Send the copy `claim` stands for, written from the subscription and the
-    /// registration as they stand.
+    /// registration as they stand in `at`.
     ///
     /// A registration that has stopped advertising the creation of subscriptions
     /// takes no copy (clause 5.8.1.4), so what an earlier send may have left at
@@ -89,18 +91,13 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// As [`SubscriptionForwardingService::send_claimed`].
-    pub(crate) async fn resend(
-        &self,
-        subscription: &Subscription,
-        registration: &ContextSourceRegistration,
-        copy: &RecordedCopy,
-        claim: &OpenClaim,
-    ) -> Result<(), SubscriptionForwardingError> {
+    pub(crate) async fn resend(&self, at: &CopySituation<'_>, copy: &RecordedCopy, claim: &OpenClaim) -> Result<SourceVerdict, SubscriptionForwardingError> {
+        let CopySituation {
+            subscription, registration, ..
+        } = at;
         match (SubscriptionForwardAdmission::of_creation(registration), claim) {
-            (SubscriptionForwardAdmission::Forwarded, OpenClaim::Recorded) => self.send_claimed(subscription, registration, copy, &copy.remote).await,
-            (SubscriptionForwardAdmission::Forwarded, OpenClaim::Replacement(replacement)) => {
-                self.send_claimed(subscription, registration, copy, replacement).await
-            }
+            (SubscriptionForwardAdmission::Forwarded, OpenClaim::Recorded) => self.send_claimed(at, copy, &copy.remote).await,
+            (SubscriptionForwardAdmission::Forwarded, OpenClaim::Replacement(replacement)) => self.send_claimed(at, copy, replacement).await,
             (SubscriptionForwardAdmission::NotAdvertised, OpenClaim::Recorded) => self.withdraw_copy(&subscription.id, registration).await,
             (SubscriptionForwardAdmission::NotAdvertised, OpenClaim::Replacement(replacement)) => {
                 self.end_claim(&subscription.id, registration, replacement).await
@@ -108,9 +105,9 @@ impl SubscriptionForwardingService {
         }
     }
 
-    /// Send the copy of `subscription` claimed as `claimed` at `registration`'s
-    /// source, `copy` being the one recorded there: the claimed one itself, or
-    /// the one it takes the place of.
+    /// Send the copy claimed as `claimed` to the source of the registration of
+    /// `at`, `copy` being the one recorded there: the claimed one itself, or the
+    /// one it takes the place of.
     ///
     /// The identifier is routed before the copy is sent, so a notification the
     /// source sends under it the moment it holds it finds its record and its
@@ -123,11 +120,16 @@ impl SubscriptionForwardingService {
     /// process the subscription's `@context` and to reduce the subscription.
     pub(crate) async fn send_claimed(
         &self,
-        subscription: &Subscription,
-        registration: &ContextSourceRegistration,
+        at: &CopySituation<'_>,
         copy: &RecordedCopy,
         claimed: &Identifier,
-    ) -> Result<(), SubscriptionForwardingError> {
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
+        let CopySituation {
+            subscription,
+            came_through,
+            registration,
+            ..
+        } = at;
         let form = self.copy_form(subscription);
         let names = self.names_of(&form.context).await?;
         let filters = CarriedFilters::at(registration, subscription, form.carriage)?;
@@ -145,6 +147,7 @@ impl SubscriptionForwardingService {
                 SubscriptionForward::Create {
                     body: &body,
                     context: &form.context,
+                    via: *came_through,
                 },
             )
             .await;
@@ -170,12 +173,14 @@ impl SubscriptionForwardingService {
             }
             ClaimFate::Release => {
                 warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy was not accepted by the source");
-                self.end_claim(&subscription.id, registration, claimed).await?;
-                self.postpone_copy(&subscription.id, registration).await
+                let verdict = self.end_claim(&subscription.id, registration, claimed).await?;
+                self.postpone_copy(&subscription.id, registration).await?;
+                Ok(verdict)
             }
             ClaimFate::Stand => {
                 warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy got no verdict from the source and stays claimed; it is sent again later");
-                self.postpone_copy(&subscription.id, registration).await
+                self.postpone_copy(&subscription.id, registration).await?;
+                Ok(SourceVerdict::Withheld)
             }
         }
     }
@@ -183,10 +188,15 @@ impl SubscriptionForwardingService {
     /// End the claim of `claimed` for `local` at `registration`, which its source
     /// refused or is not to be sent, and delete what the source may hold under
     /// it. A claim a notification of the copy settled meanwhile is left alone.
-    async fn end_claim(&self, local: &Identifier, registration: &ContextSourceRegistration, claimed: &Identifier) -> Result<(), SubscriptionForwardingError> {
+    async fn end_claim(
+        &self,
+        local: &Identifier,
+        registration: &ContextSourceRegistration,
+        claimed: &Identifier,
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
         match self.withdrawals.withdraw_claimed(local, &registration.id, claimed).await? {
             Some(copy) => self.delete_withdrawn(registration, &copy.remote_subscription).await,
-            None => Ok(()),
+            None => Ok(SourceVerdict::Ruled),
         }
     }
 
@@ -212,7 +222,7 @@ impl SubscriptionForwardingService {
         registration: &ContextSourceRegistration,
         copy: &RecordedCopy,
         settled: SettledPlacement,
-    ) -> Result<(), SubscriptionForwardingError> {
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let SettledPlacement { claimed, assigned, .. } = &settled;
         if assigned != claimed {
             self.router.register(assigned, &self.tenant).await?;
@@ -222,7 +232,7 @@ impl SubscriptionForwardingService {
             self.router.unregister(claimed).await?;
         }
         match record {
-            PlacementRecord::Settled if *claimed == copy.remote => Ok(()),
+            PlacementRecord::Settled if *claimed == copy.remote => Ok(SourceVerdict::Ruled),
             PlacementRecord::Settled => self.delete_withdrawn(registration, &copy.remote).await,
             PlacementRecord::Gone => {
                 debug!(subscription = %local, registration = %registration.id, "a reduced subscription copy was accepted after its record was removed; it is deleted again");
@@ -233,7 +243,7 @@ impl SubscriptionForwardingService {
 
     /// Delete the copy `remote`, which no mapping names, at `registration`'s
     /// source.
-    async fn withdraw_unrecorded(&self, registration: &ContextSourceRegistration, remote: &Identifier) -> Result<(), SubscriptionForwardingError> {
+    async fn withdraw_unrecorded(&self, registration: &ContextSourceRegistration, remote: &Identifier) -> Result<SourceVerdict, SubscriptionForwardingError> {
         self.withdrawals
             .owe_withdrawal(&ForwardedCopy {
                 registration: registration.id.clone(), // clone: a copy owns the registration it names

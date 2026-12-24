@@ -21,6 +21,7 @@ use crate::{
     subscription_forward_failure::SubscriptionForwardFailure,
     transport::ForwardedRequest,
 };
+use andromeda_http_headers::via::Via;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription_request::SubscriptionRequest};
@@ -39,6 +40,9 @@ pub enum SubscriptionForward<'a> {
         body: &'a SubscriptionRequest,
         /// The context the subscription's terms are expressed in.
         context: &'a ContextSpec,
+        /// The chain the subscription came here with, which the copy's extends
+        /// (clause 6.3.18), absent for one created here.
+        via: Option<&'a Via>,
     },
     /// `PATCH /subscriptions/{id}` with the reduced copy (clause 5.8.2.4).
     Update {
@@ -48,8 +52,13 @@ pub enum SubscriptionForward<'a> {
         body: &'a SubscriptionRequest,
         /// The context the fragment's terms are expressed in.
         context: &'a ContextSpec,
+        /// As for the creation, so a source that did not store the chain then
+        /// learns it.
+        via: Option<&'a Via>,
     },
-    /// `DELETE /subscriptions/{id}` (clause 5.8.5.4).
+    /// `DELETE /subscriptions/{id}` (clause 5.8.5.4). It names this broker alone:
+    /// a deletion ends where nothing is left to delete, and one may have to reach
+    /// a source the subscription came through.
     Delete {
         /// The subscription the source assigned when the copy was created.
         remote_id: &'a Identifier,
@@ -216,10 +225,11 @@ impl FederationService {
     /// Send the forward and read the source's answer.
     async fn send_subscription_forward(&self, registration: &ContextSourceRegistration, forward: SubscriptionForward<'_>) -> ForwardedWriteOutcome {
         let unreachable = |error: FederationError| ForwardedWriteOutcome::Transport(TransportFailure::unprepared(error));
-        // A subscription forward originates here rather than continuing an
-        // inbound request, so there is no `Via` chain to extend; the
-        // registration's own alias still cannot be one this broker answers for.
-        let triggering = TriggeringRequest::default();
+        let via = match &forward {
+            SubscriptionForward::Create { via, .. } | SubscriptionForward::Update { via, .. } => *via,
+            SubscriptionForward::Delete { .. } => None,
+        };
+        let triggering = TriggeringRequest { via, headers: None };
         if self.registration_loops(registration, triggering.via) {
             return ForwardedWriteOutcome::LoopDetected;
         }
@@ -227,8 +237,8 @@ impl FederationService {
             return ForwardedWriteOutcome::Transport(failure);
         }
         let (method, path, body, context) = match &forward {
-            SubscriptionForward::Create { body, context } => (reqwest::Method::POST, vec!["subscriptions"], Some(*body), *context),
-            SubscriptionForward::Update { remote_id, body, context } => {
+            SubscriptionForward::Create { body, context, .. } => (reqwest::Method::POST, vec!["subscriptions"], Some(*body), *context),
+            SubscriptionForward::Update { remote_id, body, context, .. } => {
                 (reqwest::Method::PATCH, vec!["subscriptions", remote_id.as_str()], Some(*body), *context)
             }
             SubscriptionForward::Delete { remote_id } => (reqwest::Method::DELETE, vec!["subscriptions", remote_id.as_str()], None, &CORE_CONTEXT),

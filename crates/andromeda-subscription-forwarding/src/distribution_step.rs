@@ -17,6 +17,7 @@ use crate::{
     copy_rule::{CopyDemand, CopyRule},
     error::SubscriptionForwardingError,
     forwarded_claim::ForwardedClaim,
+    mapping::CompanionState,
     participation::stays_local,
     service::SubscriptionForwardingService,
 };
@@ -45,8 +46,9 @@ pub(crate) enum Distribution {
         /// The registrations a copy is recorded at.
         recorded: Vec<Identifier>,
     },
-    /// The subscription stays out of distributed operations. It has no companion
-    /// and no copy any more, and these are to be deleted at their sources.
+    /// The subscription stays out of distributed operations, or came back to this
+    /// tenant. It has no companion and no copy any more, and these are to be
+    /// deleted at their sources.
     Withdrawn(Vec<ForwardedCopy>),
     /// The subscription does not exist.
     Gone,
@@ -96,7 +98,7 @@ impl SubscriptionForwardingService {
             return Ok(Distribution::Gone);
         };
         let subscription = stored.subscription;
-        if stays_local(&subscription, Utc::now()) {
+        if stays_local(&subscription, Utc::now()) || self.came_back(&state) {
             return Ok(Distribution::Withdrawn(self.withdraw(local, &state).await?));
         }
         let (companion, debt) = self.mirrored(&subscription, &state).await?;
@@ -114,6 +116,15 @@ impl SubscriptionForwardingService {
             rule: Box::new(rule),
             recorded: recorded.into_iter().collect(),
         })
+    }
+
+    /// Whether the subscription recorded as `state` had passed through this
+    /// tenant before it came here, as an operation on entities is found to have
+    /// (clause 6.3.18). What it asks for reached this tenant with the one it is a
+    /// copy of, and a further copy would go round between the same brokers
+    /// without end, so it is placed nowhere.
+    fn came_back(&self, state: &CompanionState) -> bool {
+        self.federation.is_loop_detected(state.came_through.as_ref())
     }
 
     /// The rule the companion of `local` gives copies by, `None` when it does not
@@ -137,7 +148,7 @@ impl SubscriptionForwardingService {
             return Ok(None);
         }
         match self.mappings.companion_of(local).await? {
-            Some(state) if state.debt.is_none() => {
+            Some(state) if state.debt.is_none() && !self.came_back(&state) => {
                 let Some(companion) = &state.id else {
                     return Ok(None);
                 };
@@ -218,7 +229,7 @@ impl SubscriptionForwardingService {
         let mut settled = stream::iter(steps).buffer_unordered(self.federation.forwarding_concurrency().get());
         let mut outcome = Ok(());
         while let Some((registration, brought)) = settled.next().await {
-            if let Err(error) = brought {
+            if let Err(error) = brought.map(drop) {
                 warn!(subscription = %local, %registration, %error, "a reduced subscription copy could not be brought up to date");
                 outcome = outcome.and(Err(error));
             }

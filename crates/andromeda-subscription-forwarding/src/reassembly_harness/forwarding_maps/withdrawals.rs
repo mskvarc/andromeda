@@ -2,7 +2,7 @@
 
 use crate::{
     error::SubscriptionForwardingError,
-    reassembly_harness::forwarding_maps::{CopyRecord, ForwardingMaps, Withdrawal, due_again, identifiers_of, taking_turns},
+    reassembly_harness::forwarding_maps::{CopyRecord, ForwardingMaps, Withdrawal, due_again, identifiers_of},
     update_retry::UPDATE_RETRY,
     withdrawal_ledger::{SourceDeletions, WithdrawalLedger},
 };
@@ -105,20 +105,6 @@ impl WithdrawalLedger for ForwardingMaps {
             .filter(|withdrawal| withdrawal.copy.remote_subscription == *remote)
             .for_each(|withdrawal| withdrawal.due = None);
         Ok(())
-    }
-
-    async fn overdue_withdrawals(&self, limit: u32) -> Result<Vec<ForwardedCopy>, SubscriptionForwardingError> {
-        let now = Instant::now();
-        let overdue = self
-            .rows()
-            .withdrawals
-            .iter()
-            .filter_map(|withdrawal| {
-                let due = withdrawal.due.filter(|due| *due <= now)?;
-                Some((withdrawal.copy.registration.clone(), due, withdrawal.copy.clone()))
-            })
-            .collect();
-        Ok(taking_turns(overdue, limit))
     }
 
     async fn deletions_at(&self, registration: &Identifier) -> Result<SourceDeletions, SubscriptionForwardingError> {

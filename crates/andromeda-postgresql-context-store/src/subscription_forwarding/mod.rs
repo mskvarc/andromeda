@@ -24,14 +24,18 @@ pub(crate) mod statements;
 pub mod store;
 /// Reading what the tables hold of a copy.
 mod stored_copy;
+/// The statements that owe the adopted terms to what was placed before them.
+mod terms_backlog_statements;
 /// The statements over the settings the companions and copies are placed under.
 pub(crate) mod terms_statements;
-/// Reading what is overdue so that the registrations take turns.
-mod turn_taking;
 /// The statements over the copies owed their deletion.
 pub(crate) mod withdrawal_statements;
 /// `WithdrawalLedger` implementation.
 pub mod withdrawal_store;
+/// The statements that find what is due at the sources.
+mod worklist_statements;
+/// `SourceWorklist` implementation.
+pub mod worklist_store;
 
 #[cfg(test)]
 mod tests {

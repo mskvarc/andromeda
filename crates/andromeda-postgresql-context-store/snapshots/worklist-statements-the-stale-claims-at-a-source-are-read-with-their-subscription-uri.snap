@@ -1,0 +1,16 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/worklist_statements.rs
+---
+SELECT
+  "s"."id"
+FROM
+  "forwarded_subscription_placements" AS "o"
+  INNER JOIN "subscriptions" AS "s" ON "s"."subscription_key" = "o"."local_subscription_key"
+WHERE
+  "o"."registration_id" = $1
+  AND "o"."lease_until" <= CURRENT_TIMESTAMP
+ORDER BY
+  "o"."lease_until" ASC
+LIMIT
+  100
+1: String 'urn:ngsi-ld:ContextSourceRegistration:b'

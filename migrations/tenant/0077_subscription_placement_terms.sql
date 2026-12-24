@@ -13,14 +13,19 @@
 --
 -- The settings the broker adopted last are the one row of
 -- `subscription_placement_terms`. Before a tenant serves a request, the
--- broker adopts the ones it runs under. Another receiver is owed to every
--- companion and every copy, and another default to the copies of the
--- Subscriptions that leave `splitEntities` out.
+-- broker adopts the ones it runs under, which writes that row alone, however
+-- many copies there are. Another receiver concerns every companion and every
+-- copy, and another default the copies of the Subscriptions that leave
+-- `splitEntities` out. The tenant's background pass goes through them in the
+-- order of their keys and owes them their update a page at a time, once it has
+-- nothing else to send. The row holds how far it has come, so whatever lies
+-- beyond is known to be behind.
 --
--- `subscription_receiver` holds the receiver alone, which does not say under
--- which default the copies were placed. It is dropped and its successor
--- starts empty, so a tenant's first adoption owes every companion and copy
--- one update, which the tenant's background pass sends a page at a time.
+-- `subscription_receiver` holds the receiver alone. It is carried over with
+-- the default unknown. A copy placed until now may have missed an update no
+-- release recorded, so each owes one whatever the terms. The companions stay
+-- as they are, since they hold the receiver and no default. Only where one is
+-- still owed the receiver is every one owed it.
 --
 -- A copy falls behind with its Subscription and its registration as well, and
 -- the source goes on deciding by what the copy holds. So the transaction that
@@ -32,7 +37,8 @@
 --
 -- The transaction that creates a Subscription owes its companion the same way,
 -- so the debt of a companion names the Subscription, which may not have one
--- yet.
+-- yet. A Subscription found without a companion, because its creation failed
+-- or no origin was advertised then, is owed one from now on.
 --
 -- An update is a Fragment, which leaves alone what it does not name. A copy's
 -- `held_members` are the members its source may hold, so an update names each
@@ -50,33 +56,83 @@
 -- for how long.
 --
 -- The placements no source has confirmed are carried over, since a copy that
--- never reached its source is sent only while one is open. The debts recorded
--- until now are not kept: the first adoption owes every copy an update.
+-- never reached its source is sent only while one is open.
+--
+-- Codes:
+--
+--   subscriptions.kind: 1 entity
+--   subscriptions.status: 3 expired
 -- ============================================================================
+create table subscription_placement_terms (
+    -- The highest key of a Subscription when the terms were adopted. The
+    -- companion and the copies of a later one are placed under them.
+    last_subscription_key bigint not null,
+    -- The key of the last local Subscription whose companion was owed the
+    -- receiver. NULL once every companion was.
+    companions_owed_to bigint,
+    -- The key of the local Subscription of the last copy that was owed the
+    -- terms, the copies being taken in the order of their primary key. NULL
+    -- once every copy was.
+    copies_owed_to bigint,
+    singleton boolean not null default true,
+    -- Whether the entities of a Subscription that leaves `splitEntities` out
+    -- may be split across context sources. NULL when the terms were adopted by
+    -- a release that did not record it.
+    is_split_by_default boolean,
+    -- Whether the terms are owed to every copy, or to those alone whose
+    -- Subscription leaves `splitEntities` out.
+    is_owed_to_every_copy boolean not null,
+    -- The receiver every companion and copy notifies, except one that still
+    -- owes the update.
+    receiver text compression lz4 collate "C" not null,
+    -- The registration of the last copy that was owed the terms. NULL before
+    -- the first one and once every copy was.
+    copies_owed_to_registration_id text compression lz4 collate "C",
+    constraint pk_subscription_placement_terms primary key (singleton),
+    constraint chk_subscription_placement_terms_singleton check (singleton),
+    constraint chk_subscription_placement_terms_copies check (copies_owed_to_registration_id is null or copies_owed_to is not null)
+);
+
+insert into subscription_placement_terms (
+    last_subscription_key,
+    companions_owed_to,
+    copies_owed_to,
+    is_owed_to_every_copy,
+    receiver)
+select
+    coalesce((
+        select
+            max(subscription_key)
+        from subscriptions), 0),
+    case when exists (
+        select
+        from
+            subscription_companion_redirects) then
+        0
+    end,
+    0,
+    true,
+    receiver
+from
+    subscription_receiver;
+
 drop table subscription_receiver;
 
 drop table forwarded_subscription_redirects;
 
 drop table subscription_companion_redirects;
 
-create table subscription_placement_terms (
-    singleton boolean not null default true,
-    -- Whether the entities of a Subscription that leaves `splitEntities` out
-    -- may be split across context sources.
-    is_split_by_default boolean not null,
-    -- The receiver every companion and copy notifies, except one that still
-    -- owes the update.
-    receiver text compression lz4 collate "C" not null,
-    constraint pk_subscription_placement_terms primary key (singleton),
-    constraint chk_subscription_placement_terms_singleton check (singleton)
-);
-
--- The context sources the request that created the Subscription had passed
--- through. None of them is given a copy, which would return the Subscription
--- to the broker that forwarded it here. The requests that broker updates it
--- with name it as well, so the row is written by the first request that names
--- one. It outlives the companion, which an expiry deletes and a later update
--- creates anew. A Subscription that came through none has no row.
+-- The context sources a Subscription passed through on its way here, as the
+-- hops of the `Via` header that names them, in order and without comments. None
+-- of them is given a copy, which would return the Subscription to the broker
+-- that forwarded it here, and one that had passed through this very tenant is
+-- placed nowhere. Every copy is sent with these hops and this broker's own.
+--
+-- The request that creates the Subscription names them, and so do those the
+-- broker that placed it updates it with. One that names every recorded hop and
+-- more takes their place. The row outlives the companion, which an expiry
+-- deletes and a later update creates anew. A Subscription that came through no
+-- source has no row.
 create table subscription_encountered_sources (
     local_subscription_key bigint not null,
     encountered_sources text[] compression lz4 collate "C" not null,
@@ -152,6 +208,25 @@ create table subscription_companion_redirects (
     constraint chk_subscription_companion_redirects_postponements check (postponements between 0 and 16)
 );
 
+insert into subscription_companion_redirects (
+    local_subscription_key,
+    redirect_due_at)
+select
+    subscription_key,
+    now()
+from
+    subscriptions
+where
+    kind = 1
+    and status <> 3
+    and local_only is not true
+    and not exists (
+        select
+        from
+            subscription_companions
+        where
+            subscription_companions.local_subscription_key = subscriptions.subscription_key);
+
 create table forwarded_subscription_redirects (
     local_subscription_key bigint not null,
     -- Names the change the debt stands for.
@@ -189,8 +264,8 @@ create table withdrawn_subscription_copies (
     constraint chk_withdrawn_subscription_copies_registration_id_length check (octet_length(registration_id) <= 1024)
 );
 
--- The obligation read and the background pass read what is due, the earliest
--- first.
+-- The obligation read reads the earliest instant of each table, and the pass
+-- the companions due, the earliest first.
 create index idx_forwarded_subscription_placements_claim on forwarded_subscription_placements (lease_until);
 
 create index idx_subscription_companion_redirects_redirect_due_at on subscription_companion_redirects (redirect_due_at);
@@ -199,6 +274,12 @@ create index idx_forwarded_subscription_redirects_redirect_due_at on forwarded_s
 
 create index idx_withdrawn_subscription_copies_withdrawal_due_at on withdrawn_subscription_copies (withdrawal_due_at);
 
--- Whether a source has yet to delete a copy, and what the removal of a
--- registration asks its source to delete.
-create index idx_withdrawn_subscription_copies_registration on withdrawn_subscription_copies (registration_id);
+-- The background pass goes from one registration with something due to the
+-- next and reads what is due there. The last index also says whether a source
+-- has yet to delete a copy, and what the removal of a registration asks its
+-- source to delete.
+create index idx_forwarded_subscription_placements_registration_claim on forwarded_subscription_placements (registration_id, lease_until);
+
+create index idx_forwarded_subscription_redirects_registration_due on forwarded_subscription_redirects (registration_id, redirect_due_at);
+
+create index idx_withdrawn_subscription_copies_registration_due on withdrawn_subscription_copies (registration_id, withdrawal_due_at);

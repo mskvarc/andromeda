@@ -4,7 +4,8 @@
 
 use crate::{error::SubscriptionError, notifying_since::NotifyingRestart, store::SubscriptionFields};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_http_headers::via::Via;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
 use andromeda_ngsi_ld_query::page_window::PageWindow;
 use chrono::{DateTime, Utc};
@@ -72,8 +73,8 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
     /// instants of its [`NotifyingSince`](crate::notifying_since::NotifyingSince)
     /// the creating transaction's timestamp.
     ///
-    /// The context sources its creating request had passed through (Table
-    /// 6.3.18-2) are stored with it, and its companion is owed its creation in
+    /// The `Via` chain of its creating request (Table 6.3.18-2) is stored with
+    /// it, and its companion is owed its creation in
     /// the same transaction (clause 5.8.1.4), unless it is `localOnly`.
     fn create_subscription<'life0, 'life1, 'life2, 'life3, 'life4, 'life5, 'async_trait>(
         &'life0 self,
@@ -81,7 +82,7 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
         id: &'life2 Identifier,
         fields: &'life3 SubscriptionFields<'life4>,
         status: SubscriptionStatus,
-        encountered_sources: &'life5 [ContextSourcePseudonym],
+        incoming_via: Option<&'life5 Via>,
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionError>>
     where
         'life0: 'async_trait,
@@ -95,9 +96,9 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
     /// timestamp each instant `restart` names. Returns rows affected.
     ///
     /// Its companion and every copy of it recorded at a context source are owed
-    /// the update in the same transaction (clause 5.8.2.4). The context sources
-    /// the updating request had passed through are stored with it when none are
-    /// yet.
+    /// the update in the same transaction (clause 5.8.2.4). The `Via` chain of
+    /// the updating request takes the place of the stored one when it names every
+    /// hop of that and more.
     fn update_subscription<'life0, 'life1, 'life2, 'life3, 'life4, 'life5, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
@@ -105,7 +106,7 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
         fields: &'life3 SubscriptionFields<'life4>,
         status: SubscriptionStatus,
         restart: NotifyingRestart,
-        encountered_sources: &'life5 [ContextSourcePseudonym],
+        incoming_via: Option<&'life5 Via>,
     ) -> BoxFuture<'async_trait, Result<u64, SubscriptionError>>
     where
         'life0: 'async_trait,

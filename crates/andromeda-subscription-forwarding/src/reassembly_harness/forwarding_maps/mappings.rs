@@ -4,7 +4,17 @@ use crate::{
     error::SubscriptionForwardingError,
     forwarded_claim::{ForwardedClaim, HeldCopy, OpenClaim, PlacementRecord, SettledPlacement},
     mapping::{CompanionState, NotifyingCopy, NotifyingRecord, RecordedCopy, SubscriptionForwardingStore},
-    reassembly_harness::forwarding_maps::{CompanionLinks, CopyRecord, ForwardingMaps, HeldClaim, LocalStanding, Withdrawal, identifiers_of, key_of},
+    reassembly_harness::forwarding_maps::{
+        CompanionLinks,
+        CopyRecord,
+        ForwardingMaps,
+        HeldClaim,
+        LocalStanding,
+        PlacedUnder,
+        Withdrawal,
+        identifiers_of,
+        key_of,
+    },
     redirect_ledger::{CopyStanding, DebtKey},
     update_retry::UPDATE_RETRY,
 };
@@ -33,7 +43,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
         let rows = self.rows();
         Ok((*local == self.local && rows.local == LocalStanding::Held).then(|| CompanionState {
             id: rows.companion.clone(),
-            encountered_sources: rows.encountered_sources.clone(),
+            came_through: rows.came_through.clone(),
             origin_unknown_since: rows.origin_unknown_since,
             debt: key_of(rows.companion_debt.as_ref()),
         }))
@@ -91,7 +101,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
         let rows = self.rows();
         let recorded = rows.copies.iter().find(|copy| copy.remote == *remote_subscription);
         Ok(recorded
-            .map(|copy| CopyStanding::owing(key_of(copy.debt.as_ref())))
+            .map(CopyRecord::standing)
             .or_else(|| (*remote_subscription == self.copy).then_some(CopyStanding::UpToDate)))
     }
 
@@ -117,6 +127,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
                 lease_until: Instant::now() + lease,
                 postponements: 0,
             }),
+            placed_under: PlacedUnder::AdoptedTerms,
         });
         drop(rows);
         self.note_claim(registration, remote);

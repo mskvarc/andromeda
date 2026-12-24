@@ -39,7 +39,9 @@ const RESUMPTION_INTERVAL: Duration = Duration::from_secs(60);
 /// lease and the earliest owed update and deletion, so the pacer rests the pass
 /// while none is due and wakes a dormant tenant when one is. The task is
 /// observed, not tenant-degrading, and what a pass could not carry out stays
-/// for a later one.
+/// for a later one. A pass takes nothing off the ledgers before a source has
+/// ruled on it, so a shutdown ends it where it stands and does not wait for a
+/// source.
 ///
 /// # Errors
 ///
@@ -58,13 +60,16 @@ pub(super) fn register_placement_resumption(
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(RESUMPTION_INTERVAL)),
         ShutdownPolicy::new(RESUMPTION_INTERVAL),
     );
-    let task = ScheduledTask::new(registration, schedule, move |_execution| {
+    let task = ScheduledTask::new(registration, schedule, move |execution| {
         let forwarding = Arc::clone(&forwarding);
         let pacer = Arc::clone(&pacer);
         async move {
             pacer
                 .run(Obligation::SubscriptionForwarding, async move {
-                    forwarding.settle_overdue().await.map_err(classify_resumption_failure)
+                    tokio::select! {
+                        () = execution.cancellation().cancelled() => Ok(()),
+                        settled = forwarding.settle_overdue() => settled.map_err(classify_resumption_failure),
+                    }
                 })
                 .await
         }

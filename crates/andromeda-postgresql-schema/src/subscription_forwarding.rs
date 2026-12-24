@@ -19,15 +19,16 @@ pub enum SubscriptionCompanions {
 }
 
 /// The tenant-scoped `subscription_encountered_sources` table: the context
-/// sources the request that created a local subscription had passed through. A
-/// subscription without a row came through none.
+/// sources a local subscription passed through on its way here. A subscription
+/// without a row came through none.
 #[derive(Iden, Clone, Copy)]
 pub enum SubscriptionEncounteredSources {
     /// Table name: `subscription_encountered_sources`
     Table,
     /// The `subscriptions(subscription_key)` of the local entity subscription.
     LocalSubscriptionKey,
-    /// The pseudonyms or aliases the context sources go by.
+    /// The hops of the `Via` chain that names them, in order, each as it is
+    /// written without its comment.
     EncounteredSources,
 }
 
@@ -91,15 +92,29 @@ pub enum ForwardedSubscriptionRedirects {
 
 /// The tenant-scoped `subscription_placement_terms` table: the one row holding
 /// the settings the companions and copies are placed under, but those owed an
-/// update to them.
+/// update to them, and how far they were owed it.
 #[derive(Iden, Clone, Copy)]
 pub enum SubscriptionPlacementTerms {
     /// Table name: `subscription_placement_terms`
     Table,
     /// The key that keeps the table to one row.
     Singleton,
-    /// What `splitEntities` defaulted to when the terms were adopted.
+    /// The highest key of a subscription when the terms were adopted.
+    LastSubscriptionKey,
+    /// The key of the last local subscription whose companion was owed the
+    /// receiver, NULL once every one was.
+    CompanionsOwedTo,
+    /// The key of the local subscription of the last copy that was owed the
+    /// terms, NULL once every one was.
+    CopiesOwedTo,
+    /// The registration of that copy, NULL before the first one.
+    CopiesOwedToRegistrationId,
+    /// What `splitEntities` defaulted to when the terms were adopted, NULL when
+    /// the release that adopted them did not record it.
     IsSplitByDefault,
+    /// Whether the terms are owed to every copy, or to those alone whose
+    /// subscription leaves `splitEntities` out.
+    IsOwedToEveryCopy,
     /// The receiver adopted last.
     Receiver,
 }
@@ -211,6 +226,14 @@ mod tests {
         assert_eq!(SubscriptionPlacementTerms::Singleton.to_string(), "singleton");
         assert_eq!(SubscriptionPlacementTerms::IsSplitByDefault.to_string(), "is_split_by_default");
         assert_eq!(SubscriptionPlacementTerms::Receiver.to_string(), "receiver");
+        assert_eq!(SubscriptionPlacementTerms::LastSubscriptionKey.to_string(), "last_subscription_key");
+        assert_eq!(SubscriptionPlacementTerms::CopiesOwedTo.to_string(), "copies_owed_to");
+        assert_eq!(
+            SubscriptionPlacementTerms::CopiesOwedToRegistrationId.to_string(),
+            "copies_owed_to_registration_id"
+        );
+        assert_eq!(SubscriptionPlacementTerms::CompanionsOwedTo.to_string(), "companions_owed_to");
+        assert_eq!(SubscriptionPlacementTerms::IsOwedToEveryCopy.to_string(), "is_owed_to_every_copy");
         assert_eq!(ForwardedSubscriptionPlacements::Table.to_string(), "forwarded_subscription_placements");
         assert_eq!(ForwardedSubscriptionPlacements::LocalSubscriptionKey.to_string(), "local_subscription_key");
         assert_eq!(ForwardedSubscriptionPlacements::LeaseUntil.to_string(), "lease_until");

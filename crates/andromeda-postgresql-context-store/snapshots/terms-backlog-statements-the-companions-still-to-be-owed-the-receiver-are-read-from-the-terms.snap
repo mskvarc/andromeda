@@ -1,0 +1,11 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/terms_backlog_statements.rs
+---
+SELECT
+  "companions_owed_to",
+  "last_subscription_key"
+FROM
+  "subscription_placement_terms"
+WHERE
+  "companions_owed_to" IS NOT NULL
+FOR UPDATE

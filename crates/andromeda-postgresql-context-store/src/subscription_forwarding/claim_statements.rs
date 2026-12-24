@@ -9,27 +9,15 @@
 
 use crate::{
     store_fault::persistence_error,
-    subscription_forwarding::{
-        attempt_spacing::{due_again, one_more},
-        turn_taking::taking_turns,
-    },
+    subscription_forwarding::attempt_spacing::{due_again, one_more},
     subscription_store::surrogate_key::subscription_key_of,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_postgresql_schema::{
-    subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptionRedirects, ForwardedSubscriptions},
-    subscriptions::Subscriptions,
-};
+use andromeda_postgresql_schema::subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptionRedirects, ForwardedSubscriptions};
 use andromeda_postgresql_seaquery::{clock::span_after_transaction_start, literal::int_literal, scalar_subquery::scalar_subquery};
 use andromeda_subscription_forwarding::{error::SubscriptionForwardingError, redirect_ledger::DebtKey};
-use sea_query::{Alias, DeleteStatement, Expr, ExprTrait, Iden, InsertStatement, JoinType, LockType, OnConflict, Query, SelectStatement, UpdateStatement};
+use sea_query::{DeleteStatement, Expr, ExprTrait, InsertStatement, LockType, OnConflict, Query, SelectStatement, UpdateStatement};
 use std::time::Duration;
-
-/// The alias the stale read takes the claims under.
-const CLAIM: &str = "c";
-
-/// The alias the stale read joins `subscriptions` under.
-const SUBSCRIPTION: &str = "s";
 
 /// Claim the copy of `local` just recorded at `registration` under a lease of
 /// `lease`.
@@ -156,33 +144,6 @@ pub(crate) fn postpone_claim_statement(local: &Identifier, registration: &Identi
         .to_owned()
 }
 
-/// The local subscription URI and the registration of up to `limit` claims whose
-/// lease has ended, the registrations taking turns, read through
-/// `idx_forwarded_subscription_placements_claim`.
-pub(crate) fn stale_claims_statement(limit: u32) -> SelectStatement {
-    let claim = Alias::new(CLAIM);
-    let subscription = Alias::new(SUBSCRIPTION);
-    let stale = Query::select()
-        .column((subscription.clone(), Subscriptions::Id))
-        .column((claim.clone(), ForwardedSubscriptionPlacements::RegistrationId))
-        .from_as(ForwardedSubscriptionPlacements::Table, claim.clone())
-        .join_as(
-            JoinType::InnerJoin,
-            Subscriptions::Table,
-            subscription.clone(),
-            Expr::col((subscription, Subscriptions::SubscriptionKey)).equals((claim.clone(), ForwardedSubscriptionPlacements::LocalSubscriptionKey)),
-        )
-        .and_where(Expr::col((claim.clone(), ForwardedSubscriptionPlacements::LeaseUntil)).lt(Expr::current_timestamp()))
-        .to_owned();
-    taking_turns(
-        stale,
-        [Subscriptions::Id.to_string(), ForwardedSubscriptionPlacements::RegistrationId.to_string()],
-        (claim.clone(), ForwardedSubscriptionPlacements::RegistrationId),
-        (claim, ForwardedSubscriptionPlacements::LeaseUntil),
-        limit,
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use crate::subscription_forwarding::claim_statements::{
@@ -191,7 +152,6 @@ mod tests {
         postpone_claim_statement,
         settle_claim_statement,
         settle_claimed_debt_statement,
-        stale_claims_statement,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
@@ -255,14 +215,6 @@ mod tests {
         assert_statement_snapshot!(
             "claim-statements-a-postponed-placement-is-sent-again-later-with-every-attempt",
             postpone_claim_statement(&local(), &registration())
-        );
-    }
-
-    #[test]
-    fn the_stale_claims_are_read_with_their_subscription_uri_the_registrations_taking_turns() {
-        assert_statement_snapshot!(
-            "claim-statements-the-stale-claims-are-read-with-their-subscription-uri-the-registrations-taking-turns",
-            stale_claims_statement(100)
         );
     }
 }

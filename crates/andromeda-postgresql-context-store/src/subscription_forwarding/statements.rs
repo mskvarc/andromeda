@@ -9,7 +9,7 @@
 
 use crate::{
     store_fault::persistence_error,
-    subscription_forwarding::claim_statements::replacement_claim_select,
+    subscription_forwarding::{claim_statements::replacement_claim_select, terms_backlog_statements::is_still_owed_the_terms},
     subscription_store::surrogate_key::subscription_key_of,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -211,15 +211,16 @@ fn notifying(named: SimpleExpr) -> SelectStatement {
 }
 
 /// The key of the debt the copy whose remote identifier is
-/// `remote_subscription` owes, NULL when it owes none.
+/// `remote_subscription` owes, NULL when it owes none, and whether it is still to
+/// be owed the adopted terms.
 pub(crate) fn standing_statement(remote_subscription: &Identifier) -> SelectStatement {
     let copy = Alias::new(MAPPING);
     let mut select = Query::select();
     select
         .from_as(ForwardedSubscriptions::Table, copy.clone())
-        .and_where(Expr::col((copy, ForwardedSubscriptions::RemoteSubscriptionId)).eq(remote_subscription.as_str()));
+        .and_where(Expr::col((copy.clone(), ForwardedSubscriptions::RemoteSubscriptionId)).eq(remote_subscription.as_str())); // clone: each reference to the copy owns its alias
     select_debt(&mut select);
-    select
+    select.expr_as(is_still_owed_the_terms(&copy), Alias::new("is_still_owed_the_terms")).to_owned()
 }
 
 #[cfg(test)]
@@ -306,9 +307,9 @@ mod tests {
     }
 
     #[test]
-    fn the_standing_of_a_copy_is_the_debt_it_owes() {
+    fn the_standing_of_a_copy_is_the_debt_it_owes_or_is_still_to_be_owed() {
         assert_statement_snapshot!(
-            "forwarding-statements-the-standing-of-a-copy-is-the-debt-it-owes",
+            "forwarding-statements-the-standing-of-a-copy-is-the-debt-it-owes-or-is-still-to-be-owed",
             standing_statement(&uri("urn:ngsi-ld:Subscription:remote"))
         );
     }

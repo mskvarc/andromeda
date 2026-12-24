@@ -13,6 +13,24 @@ SELECT
   "forwarded_subscriptions"."registration_id"
 FROM
   "forwarded_subscriptions"
+WHERE
+  (
+    "forwarded_subscriptions"."local_subscription_key",
+    "forwarded_subscriptions"."registration_id"
+  ) > ($1, $2)
+  AND (
+    "forwarded_subscriptions"."local_subscription_key",
+    "forwarded_subscriptions"."registration_id"
+  ) <= ($3, $4)
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      "subscriptions"
+    WHERE
+      "subscriptions"."subscription_key" = "forwarded_subscriptions"."local_subscription_key"
+      AND "subscriptions"."split_entities" IS NULL
+  )
 ORDER BY
   "forwarded_subscriptions"."local_subscription_key" ASC,
   "forwarded_subscriptions"."registration_id" ASC
@@ -23,3 +41,7 @@ DO UPDATE SET
   "debt_key" = "excluded"."debt_key",
   "redirect_due_at" = "excluded"."redirect_due_at",
   "postponements" = "excluded"."postponements"
+1: BigInt 7
+2: String 'urn:ngsi-ld:ContextSourceRegistration:b'
+3: BigInt 9
+4: String 'urn:ngsi-ld:ContextSourceRegistration:a'

@@ -25,8 +25,9 @@ use crate::{
     variant::SubscriptionVariant,
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_http_headers::via::Via;
 use andromeda_jsonld::user_context_admission::AdmittedContext;
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier, ngsi_ld_urn::SubscriptionId};
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::SubscriptionId};
 use andromeda_ngsi_ld_model::{subscription::SubscriptionStatus, subscription_request::SubscriptionRequest};
 use andromeda_telemetry::subscription_ops::{self, SubscriptionOperation};
 use chrono::{DateTime, Utc};
@@ -110,11 +111,11 @@ where
     /// [`SubscriptionAdmission::admit`] validated under the `@context` of
     /// `subscription_context`.
     ///
-    /// `encountered_sources` carries the pseudonyms named in the request's
-    /// `Via` chain (Table 6.3.18-2): a forwarded subscription must not spawn a
-    /// companion copy back to a context source it already passed through, so they
-    /// are stored with the subscription, and the forwarding hook excludes their
-    /// registrations. A local request supplies an empty slice.
+    /// `incoming_via` is the `Via` chain the request came with (Table 6.3.18-2),
+    /// absent for a request that passed through no context source. It is stored
+    /// with the subscription, and the forwarding hook decides by it where a copy
+    /// goes, so that none returns to a context source the subscription passed
+    /// through, this broker among them.
     ///
     /// # Errors
     ///
@@ -132,7 +133,7 @@ where
         target: &ContextTarget,
         admitted: AdmittedSubscription,
         subscription_context: SubscriptionContext<'_>,
-        encountered_sources: &[ContextSourcePseudonym],
+        incoming_via: Option<&Via>,
     ) -> Result<Identifier, SubscriptionError> {
         let AdmittedSubscription { mut request, expanded } = admitted;
         let result: Result<Identifier, SubscriptionError> = async {
@@ -156,7 +157,7 @@ where
             let values = SubscriptionWriteValues::from_create(request, expanded)?;
             let fields = values.to_fields();
 
-            self.records.create_subscription(target, &id, &fields, status, encountered_sources).await?;
+            self.records.create_subscription(target, &id, &fields, status, incoming_via).await?;
             self.emit_change(self.admission.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Created))
                 .await; // clone: the caller and change event each own the branch and identifier.
             if let Some(hook) = self.hook_of(target) {
@@ -172,10 +173,10 @@ where
     /// Update an existing subscription with the given fragment, whose terms
     /// are expanded under `context`.
     ///
-    /// `encountered_sources` carries the pseudonyms named in the request's
-    /// `Via` header, as for [`SubscriptionService::create`]. A broker that
-    /// placed its copy here names itself in every update of it, so a
-    /// subscription whose creation did not store them learns them here.
+    /// `incoming_via` is the `Via` chain the request came with, as for
+    /// [`SubscriptionService::create`]. A broker that placed its copy here names
+    /// itself in every update of it, so a subscription whose creation did not
+    /// store the chain learns it here.
     ///
     /// The stored `jsonldContext` changes only when the fragment names one
     /// (clauses 5.8.2.4 and 5.5.8): initialising it from the applicable
@@ -200,7 +201,7 @@ where
         id: &Identifier,
         request: SubscriptionRequest,
         context: &AdmittedContext,
-        encountered_sources: &[ContextSourcePseudonym],
+        incoming_via: Option<&Via>,
     ) -> Result<(), SubscriptionError> {
         let result: Result<(), SubscriptionError> = async {
             let admission = self.admission.as_ref();
@@ -234,10 +235,7 @@ where
             validate_merged_subscription(&merged)?;
             let fields = merged.to_fields();
 
-            let updated = self
-                .records
-                .update_subscription(target, id, &fields, status, restart, encountered_sources)
-                .await?;
+            let updated = self.records.update_subscription(target, id, &fields, status, restart, incoming_via).await?;
             if updated == 0 {
                 return Err(SubscriptionError::not_found(id));
             }

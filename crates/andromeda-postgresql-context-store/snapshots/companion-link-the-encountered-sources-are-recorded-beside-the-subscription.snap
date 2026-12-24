@@ -6,6 +6,11 @@ INSERT INTO
 VALUES
   ($1, $2)
 ON CONFLICT
-  ("local_subscription_key") DO NOTHING
+  ("local_subscription_key")
+DO UPDATE SET
+  "encountered_sources" = "excluded"."encountered_sources"
+WHERE
+  "excluded"."encountered_sources" @> "subscription_encountered_sources"."encountered_sources"
+  AND "excluded"."encountered_sources" <> "subscription_encountered_sources"."encountered_sources"
 1: BigInt 7
-2: Array ARRAY ['broker-a']
+2: Array ARRAY ['1.1 broker-a','1.1 broker-b']

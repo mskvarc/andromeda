@@ -18,6 +18,7 @@
 use crate::{
     carried_filters::CarriedFilters,
     copy_members::{given_members, members_after},
+    copy_step::CopySituation,
     error::SubscriptionForwardingError,
     forwarded_claim::ForwardedClaim,
     mapping::RecordedCopy,
@@ -25,6 +26,7 @@ use crate::{
     redirect_ledger::DebtKey,
     reduced_copy::ReducedSubscription,
     service::SubscriptionForwardingService,
+    source_verdict::SourceVerdict,
     withdrawal_ledger::SourceDeletions,
 };
 use andromeda_federation::{
@@ -32,7 +34,6 @@ use andromeda_federation::{
     subscription::{ForwardedSubscription, SubscriptionForward, SubscriptionForwardAdmission, reads_member_deletions},
     subscription_forward_failure::SubscriptionForwardFailure,
 };
-use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription};
 use http::StatusCode;
 use tracing::{debug, warn};
 
@@ -117,68 +118,62 @@ impl CopyUpdate {
 }
 
 impl SubscriptionForwardingService {
-    /// Bring `copy` of `subscription` at `registration`'s source, which owes
-    /// `debt`, to the subscription as it stands.
+    /// Bring `copy`, which owes `debt`, to the subscription as it stands in `at`.
     ///
     /// # Errors
     ///
     /// Propagates the failure to process the subscription's `@context`, to
     /// reduce the subscription and to read or write the ledgers, the mappings
     /// and the routes.
-    pub(crate) async fn update_copy(
-        &self,
-        subscription: &Subscription,
-        registration: &ContextSourceRegistration,
-        copy: &RecordedCopy,
-        debt: DebtKey,
-    ) -> Result<(), SubscriptionForwardingError> {
-        match self.send_update(subscription, registration, copy, debt).await? {
-            CopyUpdate::Taken => Ok(()),
+    pub(crate) async fn update_copy(&self, at: &CopySituation<'_>, copy: &RecordedCopy, debt: DebtKey) -> Result<SourceVerdict, SubscriptionForwardingError> {
+        let CopySituation {
+            subscription, registration, ..
+        } = at;
+        match self.send_update(at, copy, debt).await? {
+            CopyUpdate::Taken => Ok(SourceVerdict::Ruled),
             CopyUpdate::NotAdvertised => {
                 debug!(subscription = %subscription.id, registration = %registration.id, "registration does not advertise updateSubscription; the copy is replaced");
-                self.replace_copy(subscription, registration, copy, debt, ReplacedCopy::Held, WithoutReplacement::Suspended)
-                    .await
+                self.replace_copy(at, copy, debt, ReplacedCopy::Held, WithoutReplacement::Suspended).await
             }
             CopyUpdate::TakenWithoutDeletions => {
                 debug!(subscription = %subscription.id, registration = %registration.id, "the version of the source reads no deletion of a member and the copy cannot be replaced; the copy stays outdated");
-                self.redirects.suspend(&subscription.id, &registration.id, debt).await
+                self.redirects.suspend(&subscription.id, &registration.id, debt).await?;
+                Ok(SourceVerdict::Ruled)
             }
             CopyUpdate::Unreadable => {
                 debug!(subscription = %subscription.id, registration = %registration.id, "the version of the source reads no deletion of a member; the copy is replaced");
-                self.replace_copy(subscription, registration, copy, debt, ReplacedCopy::Held, WithoutReplacement::Suspended)
-                    .await
+                self.replace_copy(at, copy, debt, ReplacedCopy::Held, WithoutReplacement::Suspended).await
             }
             CopyUpdate::Missing => {
                 warn!(subscription = %subscription.id, registration = %registration.id, "the source holds no reduced subscription copy to update; another one is placed");
-                self.replace_copy(subscription, registration, copy, debt, ReplacedCopy::Missing, WithoutReplacement::Suspended)
-                    .await
+                self.replace_copy(at, copy, debt, ReplacedCopy::Missing, WithoutReplacement::Suspended).await
             }
             CopyUpdate::Refused(failure) => {
                 warn!(subscription = %subscription.id, registration = %registration.id, %failure, "the source refused the update of its reduced subscription copy; the copy is replaced");
-                self.replace_copy(subscription, registration, copy, debt, ReplacedCopy::Held, WithoutReplacement::Retried)
-                    .await
+                self.replace_copy(at, copy, debt, ReplacedCopy::Held, WithoutReplacement::Retried).await
             }
             CopyUpdate::Withheld(failure) => {
                 warn!(subscription = %subscription.id, registration = %registration.id, %failure, "the update of a reduced subscription copy got no verdict from the source; it is sent again later");
-                self.postpone_copy(&subscription.id, registration).await
+                self.postpone_copy(&subscription.id, registration).await?;
+                Ok(SourceVerdict::Withheld)
             }
         }
     }
 
-    /// Send `registration`'s source the update of `copy` to `subscription` as
-    /// it stands, each member the source may hold and the subscription does not
-    /// give the copy as a deletion.
+    /// Send the source the update of `copy` to the subscription as it stands in
+    /// `at`, each member the source may hold and the subscription does not give
+    /// the copy as a deletion.
     ///
     /// The update may reach the source and its answer not reach this broker, so
     /// the members it sets are recorded as held before it is sent. A copy whose
     /// source took it is relieved of `debt`.
-    async fn send_update(
-        &self,
-        subscription: &Subscription,
-        registration: &ContextSourceRegistration,
-        copy: &RecordedCopy,
-        debt: DebtKey,
-    ) -> Result<CopyUpdate, SubscriptionForwardingError> {
+    async fn send_update(&self, at: &CopySituation<'_>, copy: &RecordedCopy, debt: DebtKey) -> Result<CopyUpdate, SubscriptionForwardingError> {
+        let CopySituation {
+            subscription,
+            came_through,
+            registration,
+            ..
+        } = at;
         if SubscriptionForwardAdmission::of_update(registration) == SubscriptionForwardAdmission::NotAdvertised {
             return Ok(CopyUpdate::NotAdvertised);
         }
@@ -212,6 +207,7 @@ impl SubscriptionForwardingService {
                     remote_id: &copy.remote,
                     body: &fragment,
                     context: &form.context,
+                    via: *came_through,
                 },
             )
             .await;
@@ -235,9 +231,9 @@ impl SubscriptionForwardingService {
         }
     }
 
-    /// Place a copy of `subscription` as it stands at `registration`'s source
-    /// in place of `copy`, which owes `debt` and goes on being the recorded one
-    /// until the source has accepted the other.
+    /// Place a copy of the subscription as it stands in `at` in place of `copy`,
+    /// which owes `debt` and goes on being the recorded one until the source has
+    /// accepted the other.
     ///
     /// A source that holds the copy, as `replaced` says, is given no further one
     /// where it cannot delete it: when the registration does not advertise it,
@@ -245,27 +241,31 @@ impl SubscriptionForwardingService {
     /// stays owed the update, and `otherwise` says when the next attempt is.
     async fn replace_copy(
         &self,
-        subscription: &Subscription,
-        registration: &ContextSourceRegistration,
+        at: &CopySituation<'_>,
         copy: &RecordedCopy,
         debt: DebtKey,
         replaced: ReplacedCopy,
         otherwise: WithoutReplacement,
-    ) -> Result<(), SubscriptionForwardingError> {
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
+        let CopySituation {
+            subscription, registration, ..
+        } = at;
         let admission = match replaced {
             ReplacedCopy::Held => SubscriptionForwardingService::takes_replacements(registration),
             ReplacedCopy::Missing => SubscriptionForwardAdmission::of_creation(registration),
         };
         if admission == SubscriptionForwardAdmission::NotAdvertised {
             debug!(subscription = %subscription.id, registration = %registration.id, "registration does not advertise what replacing a copy takes; the copy stays outdated");
-            return match otherwise {
-                WithoutReplacement::Suspended => self.redirects.suspend(&subscription.id, &registration.id, debt).await,
-                WithoutReplacement::Retried => self.postpone_copy(&subscription.id, registration).await,
-            };
+            match otherwise {
+                WithoutReplacement::Suspended => self.redirects.suspend(&subscription.id, &registration.id, debt).await?,
+                WithoutReplacement::Retried => self.postpone_copy(&subscription.id, registration).await?,
+            }
+            return Ok(SourceVerdict::Ruled);
         }
         if replaced == ReplacedCopy::Held && self.withdrawals.deletions_at(&registration.id).await? == SourceDeletions::Outstanding {
             debug!(subscription = %subscription.id, registration = %registration.id, "the source has yet to delete a copy; it is given no further one");
-            return self.postpone_copy(&subscription.id, registration).await;
+            self.postpone_copy(&subscription.id, registration).await?;
+            return Ok(SourceVerdict::Ruled);
         }
         let replacement = mint_subscription_id()?;
         match self
@@ -273,8 +273,8 @@ impl SubscriptionForwardingService {
             .claim_replacement(&subscription.id, &registration.id, &replacement, debt, self.placement_lease)
             .await?
         {
-            ForwardedClaim::Claimed => self.send_claimed(subscription, registration, copy, &replacement).await,
-            ForwardedClaim::Declined => Ok(()),
+            ForwardedClaim::Claimed => self.send_claimed(at, copy, &replacement).await,
+            ForwardedClaim::Declined => Ok(SourceVerdict::Ruled),
         }
     }
 }

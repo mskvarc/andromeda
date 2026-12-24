@@ -203,12 +203,15 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
     {
         Box::pin(async move {
             let statement = &standing_statement(remote_subscription);
-            let row: Option<(Option<i64>,)> = read_idle(self.pool(), |mut connection| async move {
+            let row: Option<(Option<i64>, bool)> = read_idle(self.pool(), |mut connection| async move {
                 statement.to_query_as().fetch_optional(&mut *connection).await
             })
             .await
             .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            Ok(row.map(|(debt,)| CopyStanding::owing(debt.map(DebtKey::from))))
+            Ok(row.map(|standing| match standing {
+                (None, false) => CopyStanding::UpToDate,
+                (Some(_), _) | (None, true) => CopyStanding::Outdated,
+            }))
         })
     }
 

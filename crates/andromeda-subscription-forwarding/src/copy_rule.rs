@@ -7,10 +7,13 @@
 //! passed through on its way, would send it back to where it was made, and each
 //! change there would then reach the subscriber twice.
 //!
-//! Where a subscription came from is read from the context sources its creating
-//! request had passed through (Table 6.3.18-2) and from the endpoint it
-//! notifies: a subscription that notifies the receiver of a registered broker is
-//! a copy that broker placed here, whether or not either names an alias.
+//! Where a subscription came from is read from the `Via` chain it came here with
+//! (Table 6.3.18-2). A registration that names no alias is not found in it. A
+//! subscription that notifies the receiver of such a broker is a copy that
+//! broker placed here all the same, and the chain names the tenant that did. The
+//! other tenants of the broker are sources of their own (clause 4.3.6.4) and are
+//! given a copy like any other. Where the chain does not say which tenant it was,
+//! each keeps the copy it holds and is given none.
 //!
 //! A database of an earlier release does not say which sources a subscription
 //! came through. A source left without a copy may be one of them, so it is left
@@ -19,7 +22,8 @@
 //! the request of each update, so a change that comes from it says so.
 
 use crate::{mapping::CompanionState, receiver::ReceiverEndpoint};
-use andromeda_ngsi_ld_lexicon::context_source_pseudonym::ContextSourcePseudonym;
+use andromeda_http_headers::via::Via;
+use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, tenant::TenantName};
 use andromeda_ngsi_ld_model::{
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
     subscription::Subscription,
@@ -34,8 +38,8 @@ pub(crate) struct CopyRule {
     /// The companion as the matcher its notifications are decided by (clauses
     /// 5.11.2.4 and 5.12).
     companion: CompiledCsrSubscription,
-    /// The context sources the subscription came through.
-    encountered_sources: Vec<ContextSourcePseudonym>,
+    /// The `Via` chain the subscription came here with.
+    came_through: Option<Via>,
     /// Since when it is known that those sources were not recorded.
     origin_unknown_since: Option<DateTime<Utc>>,
     /// The endpoint the subscription notifies.
@@ -55,13 +59,45 @@ pub(crate) enum CopyDemand {
     Unwanted,
 }
 
+/// Whether a subscription came here through the source of a registration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Passage {
+    /// It passed through it, or was placed here by it.
+    Through,
+    /// It did not.
+    Elsewhere,
+    /// The broker of the registration placed it here, and nothing says for which
+    /// of its tenants.
+    Untold,
+}
+
+/// Whether the tenant `registered` of the broker that placed a subscription here
+/// is the one that did, as the end of the chain `via` says.
+///
+/// A named tenant is part of the alias its broker writes, and the default one is
+/// not (Table 5.2.40-1). A last hop without a tenant is also what a proxy in
+/// front of this broker writes, so a tenant an earlier hop names may be the one.
+fn passage_through_tenant(via: &Via, registered: Option<&TenantName>) -> Passage {
+    let hops: Vec<Option<TenantName>> = via.pseudonyms().map(ContextSourceAlias::tenant_in).collect();
+    let last = hops.last().and_then(Option::as_ref);
+    let named = hops.iter().rev().flatten().next();
+    let may_be_a_proxy = last.is_none() && named.is_some();
+    if may_be_a_proxy && registered.is_none_or(|registered| Some(registered) == named) {
+        Passage::Untold
+    } else if registered == last {
+        Passage::Through
+    } else {
+        Passage::Elsewhere
+    }
+}
+
 impl CopyRule {
     /// The rule `companion`, recorded as `state`, gives copies of `subscription`
     /// by.
     pub(crate) fn new(companion: CompiledCsrSubscription, state: CompanionState, subscription: &Subscription) -> CopyRule {
         CopyRule {
             companion,
-            encountered_sources: state.encountered_sources,
+            came_through: state.came_through,
             origin_unknown_since: state.origin_unknown_since,
             notified: subscription.notification.endpoint.uri.url().clone(), // clone: the rule outlives the read of the subscription
             written: subscription.lifecycle.modified_at,
@@ -73,39 +109,54 @@ impl CopyRule {
         subscription.lifecycle.modified_at == self.written
     }
 
+    /// The `Via` chain a copy is sent with, extended by this broker (clause
+    /// 6.3.18).
+    pub(crate) const fn came_through(&self) -> Option<&Via> {
+        self.came_through.as_ref()
+    }
+
     /// Whether the source of `registration` is to hold a copy.
     pub(crate) fn demand(&self, registration: &ContextSourceRegistration) -> CopyDemand {
-        if self.came_through(registration)
-            || registration.access.mode.unwrap_or_default() == ForwardingMode::Auxiliary
+        if registration.access.mode.unwrap_or_default() == ForwardingMode::Auxiliary
             || !csource_subscription_selects_registration(&self.companion, registration)
         {
-            CopyDemand::Unwanted
-        } else if self.stands_as_found(registration) {
-            CopyDemand::Retained
-        } else {
-            CopyDemand::Wanted
+            return CopyDemand::Unwanted;
+        }
+        match self.passage_through(registration) {
+            Passage::Through => CopyDemand::Unwanted,
+            Passage::Untold => CopyDemand::Retained,
+            Passage::Elsewhere if self.stands_as_found(registration) => CopyDemand::Retained,
+            Passage::Elsewhere => CopyDemand::Wanted,
         }
     }
 
-    /// Whether the subscription passed through the source of `registration`, or
-    /// was placed here by it.
+    /// Whether the subscription came here through the source of `registration`.
     ///
-    /// The endpoint the subscription notifies says which broker placed it and
-    /// not for which of its tenants. Where the sources it came through are
-    /// recorded and the registration names its own alias, that alias is one
-    /// tenant's (Table 5.2.9-1), so it decides alone.
-    fn came_through(&self, registration: &ContextSourceRegistration) -> bool {
-        match &registration.access.context_source_alias {
-            Some(alias) if !self.encountered_sources.is_empty() => self.encountered_sources.contains(alias),
-            Some(_) | None => ReceiverEndpoint::is_receiver_of(registration.access.endpoint.url(), &self.notified),
+    /// An alias names one tenant (Table 5.2.9-1), so where the registration has
+    /// one and the chain is recorded, the two decide alone. The endpoint the
+    /// subscription notifies says which broker placed it here and not for which
+    /// of its tenants, which only the chain does.
+    fn passage_through(&self, registration: &ContextSourceRegistration) -> Passage {
+        if let (Some(alias), Some(via)) = (&registration.access.context_source_alias, &self.came_through) {
+            return if via.contains_pseudonym(alias) {
+                Passage::Through
+            } else {
+                Passage::Elsewhere
+            };
         }
+        if !ReceiverEndpoint::is_receiver_of(registration.access.endpoint.url(), &self.notified) {
+            return Passage::Elsewhere;
+        }
+        self.came_through
+            .as_ref()
+            .map_or(Passage::Untold, |via| passage_through_tenant(via, registration.tenant.as_ref()))
     }
 
     /// Whether neither the subscription nor `registration` has changed since the
     /// sources the subscription came through turned out not to be recorded, and
     /// none was learned.
     fn stands_as_found(&self, registration: &ContextSourceRegistration) -> bool {
-        self.encountered_sources.is_empty()
+        self.came_through.is_none()
             && self
                 .origin_unknown_since
                 .is_some_and(|since| self.written <= since && registration.lifecycle.modified_at <= since)
@@ -118,6 +169,7 @@ mod tests {
         copy_rule::{CopyDemand, CopyRule},
         mapping::CompanionState,
     };
+    use andromeda_http_headers::via::Via;
     use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, subscription::Subscription};
     use andromeda_subscription::compilation::compile_csource_subscription;
     use chrono::{DateTime, Utc};
@@ -179,7 +231,7 @@ mod tests {
     fn recorded_origin() -> CompanionState {
         CompanionState {
             id: Some("urn:ngsi-ld:Subscription:companion".parse().expect("a URI")),
-            encountered_sources: Vec::new(),
+            came_through: None,
             origin_unknown_since: None,
             debt: None,
         }
@@ -232,7 +284,7 @@ mod tests {
     #[test]
     fn a_source_the_subscription_came_through_is_given_no_copy() {
         let state = CompanionState {
-            encountered_sources: vec!["broker-a".parse().expect("a pseudonym")],
+            came_through: Via::from_elements(&["1.1 broker-a"]).expect("a readable hop"),
             ..recorded_origin()
         };
         let rule = rule_of(&json!({"entities": [{"type": "https://example.org/Device"}]}), state);
@@ -242,43 +294,72 @@ mod tests {
         }
     }
 
-    /// A subscription that notifies the receiver of a registered broker is a
-    /// copy that broker placed here. Its creating request may have named no
-    /// pseudonym, and a database of an earlier release does not hold the ones it
-    /// named, so the endpoint says it whether or not the registration has an
-    /// alias.
+    /// A subscription that notifies the receiver of a registered broker is a copy
+    /// a tenant of that broker placed here. A database of an earlier release does
+    /// not say which one, and the copy at another tenant (clause 4.3.6.4) works,
+    /// so it stays and none is added, whether or not the registration names a
+    /// tenant or an alias.
     #[test]
-    fn the_broker_a_subscription_notifies_the_receiver_of_is_given_no_copy() {
+    fn a_copy_at_the_broker_a_subscription_came_from_stays_while_its_tenant_is_not_known() {
         for (endpoint, demand) in [
-            (RECEIVER_OF_B, CopyDemand::Unwanted),
-            ("http://broker-b:1056/ngsi-ld/v1/notifications", CopyDemand::Unwanted),
+            (RECEIVER_OF_B, CopyDemand::Retained),
+            ("http://broker-b:1056/ngsi-ld/v1/notifications", CopyDemand::Retained),
             ("http://broker-c:1056/ngsi-ld/andromeda/v1/notifications", CopyDemand::Wanted),
             ("http://broker-b:1056/application/notify", CopyDemand::Wanted),
         ] {
-            for alias in [json!({}), json!({"contextSourceAlias": "broker-b"})] {
-                let registration = registration_with("https://example.org/Device", "inclusive", &alias);
-                pretty_assertions::assert_eq!(demand_at(&devices_notified_at(endpoint), &registration), demand, "{endpoint} {alias}");
+            for members in [
+                json!({}),
+                json!({"contextSourceAlias": "broker-b"}),
+                json!({"tenant": "farm"}),
+                json!({"tenant": "farm", "contextSourceAlias": "broker-b~farm"}),
+            ] {
+                let registration = registration_with("https://example.org/Device", "inclusive", &members);
+                pretty_assertions::assert_eq!(demand_at(&devices_notified_at(endpoint), &registration), demand, "{endpoint} {members}");
             }
         }
+        let other_type = registration_with("https://example.org/Vehicle", "inclusive", &json!({"tenant": "farm"}));
+        pretty_assertions::assert_eq!(
+            demand_at(&devices_notified_at(RECEIVER_OF_B), &other_type),
+            CopyDemand::Unwanted,
+            "a registration that does not match keeps none"
+        );
     }
 
-    /// A broker registered once for each of its tenants takes the notifications
-    /// of all of them at one endpoint, so the alias of the registration says
-    /// which one the subscription came through.
+    /// A broker takes the notifications of all its tenants at one endpoint, so
+    /// the chain says which one placed the subscription here: the alias of the
+    /// registration is in it, or the last hop names the registered tenant (Table
+    /// 5.2.40-1). A last hop without a tenant may also be a proxy's.
     #[test]
     fn another_tenant_of_the_broker_a_subscription_came_from_is_given_a_copy() {
-        let state = CompanionState {
-            encountered_sources: vec!["broker-b-city".parse().expect("a pseudonym")],
-            ..recorded_origin()
-        };
-        let rule = rule_of(&devices_notified_at(RECEIVER_OF_B), state);
-        for (members, demand) in [
-            (json!({"contextSourceAlias": "broker-b-city"}), CopyDemand::Unwanted),
-            (json!({"contextSourceAlias": "broker-b-farm"}), CopyDemand::Wanted),
-            (json!({}), CopyDemand::Unwanted),
+        let city = json!({"tenant": "city"});
+        let farm = json!({"tenant": "farm"});
+        for (hops, members, demand) in [
+            (
+                ["1.1 broker-b~city"].as_slice(),
+                json!({"contextSourceAlias": "broker-b~city"}),
+                CopyDemand::Unwanted,
+            ),
+            (&["1.1 broker-b~city"], json!({"contextSourceAlias": "broker-b~farm"}), CopyDemand::Wanted),
+            (&["1.1 broker-b~city"], city.clone(), CopyDemand::Unwanted),
+            (&["1.1 broker-b~city"], farm.clone(), CopyDemand::Wanted),
+            (&["1.1 broker-b~city"], json!({}), CopyDemand::Wanted),
+            (&["1.1 broker-b"], json!({}), CopyDemand::Unwanted),
+            (&["1.1 broker-b"], farm.clone(), CopyDemand::Wanted),
+            (&["1.1 broker-c~farm", "1.1 broker-b~city"], farm.clone(), CopyDemand::Wanted),
+            (&["1.1 broker-b~city", "1.1 proxy"], farm, CopyDemand::Wanted),
+            (&["1.1 broker-b~city", "1.1 proxy"], city, CopyDemand::Retained),
+            (&["1.1 broker-b~city", "1.1 proxy"], json!({}), CopyDemand::Retained),
         ] {
+            let state = CompanionState {
+                came_through: Via::from_elements(hops).expect("readable hops"),
+                ..recorded_origin()
+            };
             let registration = registration_with("https://example.org/Device", "inclusive", &members);
-            pretty_assertions::assert_eq!(rule.demand(&registration), demand, "{members}");
+            pretty_assertions::assert_eq!(
+                rule_of(&devices_notified_at(RECEIVER_OF_B), state).demand(&registration),
+                demand,
+                "{hops:?} {members}"
+            );
         }
     }
 
@@ -305,7 +386,7 @@ mod tests {
             pretty_assertions::assert_eq!(found_unknown(since).demand(&registration), demand, "{since} {registered}");
         }
         let learned = CompanionState {
-            encountered_sources: vec!["broker-a".parse().expect("a pseudonym")],
+            came_through: Via::from_elements(&["1.1 broker-a"]).expect("a readable hop"),
             origin_unknown_since: Some(instant("2025-01-01T00:00:00Z")),
             ..recorded_origin()
         };

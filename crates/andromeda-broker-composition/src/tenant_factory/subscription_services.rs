@@ -27,6 +27,7 @@ use andromeda_subscription_forwarding::{
     redirect_ledger::RedirectLedger,
     reduced_copy::FilterCarriage,
     service::SubscriptionForwardingService,
+    source_worklist::SourceWorklist,
     step_runner::StepRunner,
     withdrawal_ledger::WithdrawalLedger,
 };
@@ -210,6 +211,7 @@ fn compose_subscription_forwarding(
             .mappings(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn SubscriptionForwardingStore>)
             .redirects(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn RedirectLedger>)
             .withdrawals(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn WithdrawalLedger>)
+            .worklist(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn SourceWorklist>)
             .router(Arc::clone(edge.router))
             .directory(Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationDirectory>)
             .routing(Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationRouting>)

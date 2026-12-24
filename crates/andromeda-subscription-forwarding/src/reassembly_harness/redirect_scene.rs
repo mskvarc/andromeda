@@ -23,6 +23,14 @@ impl ReassemblyScene {
         self.service.redirects.adopt_terms(&terms).await
     }
 
+    /// Owe the adopted terms to the companion and to every copy placed before
+    /// them, as a pass does before it sends them.
+    pub(crate) async fn owe_adopted_terms(&self) -> Result<(), SubscriptionForwardingError> {
+        self.service.redirects.owe_adopted_receiver(u32::MAX).await?;
+        self.service.redirects.owe_adopted_terms(u32::MAX).await?;
+        Ok(())
+    }
+
     /// The notification endpoint URIs the updates of the subscription `id`
     /// wrote to the store, in the order they came.
     pub(crate) fn endpoints_written(&self, id: &Identifier) -> Vec<String> {

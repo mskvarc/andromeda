@@ -236,6 +236,16 @@ impl SubscribingSource {
             .collect()
     }
 
+    /// The `Via` header of each request of `method` the source received, in the
+    /// order they arrived.
+    pub(crate) async fn chains(&self, method: Method) -> Vec<String> {
+        self.received(method)
+            .await
+            .iter()
+            .map(|request| request.headers["via"].to_str().expect("a readable chain").to_owned())
+            .collect()
+    }
+
     /// The requests of `method` the source received.
     async fn received(&self, method: Method) -> Vec<Request> {
         self.server

@@ -129,6 +129,15 @@ impl ContextSourceAlias {
                 .and_then(|rest| rest.strip_prefix(TENANT_SEPARATOR))
                 .is_some_and(|tenant| tenant.parse::<TenantName>().is_ok())
     }
+
+    /// The tenant `pseudonym` names within its context source, as
+    /// [`ContextSourceAlias::scoped_to_tenant`] composes it, `None` for one that
+    /// names a context source alone, which is how its default tenant is named.
+    #[must_use]
+    pub fn tenant_in(pseudonym: &ContextSourcePseudonym) -> Option<TenantName> {
+        let (_, tenant) = pseudonym.as_str().rsplit_once(TENANT_SEPARATOR)?;
+        tenant.parse().ok()
+    }
 }
 
 impl TryFrom<String> for ContextSourceAlias {
@@ -293,6 +302,17 @@ mod tests {
         let broker = alias("broker-a");
         assert!(broker.is_named_by(&pseudonym("broker-a")));
         assert!(broker.is_named_by(&ContextSourcePseudonym::from(broker.scoped_to_tenant(&tenant("alpha")))));
+    }
+
+    /// A hop another broker names by host and port, or by an alias that holds the
+    /// separator itself, names no tenant unless what follows is a tenant's name.
+    #[test]
+    fn the_tenant_of_a_scoped_alias_is_read_back() {
+        let scoped = ContextSourcePseudonym::from(alias("broker-a").scoped_to_tenant(&tenant("alpha")));
+        assert_eq!(ContextSourceAlias::tenant_in(&scoped), Some(tenant("alpha")));
+        for unscoped in ["broker-a", "example.com:8080", "broker~", "broker~1.2"] {
+            assert_eq!(ContextSourceAlias::tenant_in(&pseudonym(unscoped)), None, "{unscoped}");
+        }
     }
 
     #[test]

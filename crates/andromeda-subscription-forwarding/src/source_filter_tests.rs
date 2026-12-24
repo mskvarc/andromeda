@@ -5,6 +5,7 @@
 use crate::reassembly_harness::{
     ReassemblyScene,
     SceneSpec,
+    chain_of,
     identifier,
     subscribing_source::{SPEED, SubscribingSource},
 };
@@ -89,7 +90,7 @@ async fn a_source_the_subscription_came_through_is_never_given_a_copy() {
     })
     .await;
 
-    scene.create_through(&["broker-a".parse().expect("a pseudonym")]).await;
+    scene.create_through(chain_of(&["broker-a"]).as_ref()).await;
     let companion = scene.linked_companion().expect("a companion is linked");
     let notified = json!({
         "id": "urn:ngsi-ld:Notification:companion",

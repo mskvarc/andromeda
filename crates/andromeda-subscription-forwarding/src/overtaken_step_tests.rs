@@ -7,6 +7,7 @@ use crate::{
     reassembly_harness::{
         ReassemblyScene,
         SceneSpec,
+        chain_of,
         companion_subscription,
         default_iri,
         forwarding_maps::PlacementStanding,
@@ -174,7 +175,7 @@ async fn a_creation_ended_before_its_companion_existed_is_completed_by_the_pass(
         ..SceneSpec::default()
     })
     .await;
-    scene.maps().record_creation(&["broker-a".parse().expect("a pseudonym")]);
+    scene.maps().record_creation(chain_of(&["broker-a"]).as_ref());
 
     scene.maps().make_due();
     scene.settle_overdue().await.expect("the pass runs");

@@ -1,0 +1,7 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/terms_backlog_statements.rs
+---
+UPDATE
+  "subscription_placement_terms"
+SET
+  "companions_owed_to" = NULL

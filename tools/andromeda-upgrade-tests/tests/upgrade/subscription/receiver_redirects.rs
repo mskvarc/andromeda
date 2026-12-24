@@ -1,15 +1,17 @@
 //! The companion and the copies a v1.0.0 tenant placed notify the receiver
 //! v1.0.0 served, below its path for the notifications of context sources.
 //! After the upgrade the tenant is due at once while it has not adopted the
-//! terms this build places copies under, and adopting them owes an update to
-//! the companion and to every copy, one whose claim is open included, since its
-//! source may hold what an earlier send left. A companion or copy updated owes
-//! nothing, and adopting the same terms again owes nothing anew.
+//! terms this build places copies under and carried them to what was placed
+//! before. They are owed to the companion and to every copy, one whose claim is
+//! open included, since its source may hold what an earlier send left. A
+//! companion or copy updated owes nothing, and adopting the same terms again
+//! owes nothing anew.
 //!
-//! A tenant of v1.1.1 adopted its receiver, but not the default of
-//! `splitEntities` its copies were placed under, so it owes the same after the
-//! upgrade. From then on another default is owed to the copies of the
-//! subscriptions that leave `splitEntities` out, and to nothing else.
+//! A tenant of v1.1.1 adopted its receiver, which its companions hold already,
+//! so they stay as they are and its copies alone owe an update. From then on
+//! another default of `splitEntities` is owed to the copies of the subscriptions
+//! that leave the member out, and to nothing else. A subscription v1.1.1 gave no
+//! companion is owed one.
 //!
 //! A copy the earlier release placed is replaced, withdrawn and deleted by the
 //! records of this build like one this build placed, and one it was still
@@ -25,14 +27,20 @@ use crate::fixtures::{
 };
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_http_headers::via::Via;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::subscription::{NotificationParams, SubscriptionStatus};
 use andromeda_postgresql_context_store::{
     pending_work::context_obligations::context_obligations,
     subscription::repo::SubscriptionRepository,
     subscription_forwarding::repo::SubscriptionForwardingRepository,
 };
 use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
-use andromeda_subscription::{forwarding_hook::ForwardedCopy, store::subscription_records::SubscriptionRecords};
+use andromeda_subscription::{
+    forwarding_hook::ForwardedCopy,
+    notifying_since::{NotifyingRestart, SinceRestart},
+    store::{SubscriptionFields, subscription_records::SubscriptionRecords},
+};
 use andromeda_subscription_forwarding::{
     copy_members::CopyMember,
     forwarded_claim::{ForwardedClaim, HeldCopy, OpenClaim, PlacementRecord, SettledPlacement},
@@ -41,6 +49,7 @@ use andromeda_subscription_forwarding::{
     receiver::ReceiverEndpoint,
     redirect_ledger::{CopyStanding, DebtKey, RedirectLedger, RedirectTarget},
     reduced_copy::FilterCarriage,
+    source_worklist::{DueWork, SourceWorklist},
     withdrawal_ledger::{SourceDeletions, WithdrawalLedger},
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
@@ -168,17 +177,32 @@ async fn take_update(ledger: &SubscriptionForwardingRepository, local: &Identifi
     Ok(())
 }
 
+/// Adopt `terms` and carry them to every companion and copy placed before, one
+/// of each in a page, as the background pass does.
+async fn adopt(ledger: &SubscriptionForwardingRepository, terms: &PlacementTerms) -> Result<(), UpgradeTestError> {
+    ledger.adopt_terms(terms).await?;
+    while ledger.owe_adopted_receiver(1).await? > 0 {}
+    while ledger.owe_adopted_terms(1).await? > 0 {}
+    Ok(())
+}
+
 /// Every companion and copy whose update has fallen due.
 async fn overdue(ledger: &SubscriptionForwardingRepository) -> Result<Vec<Owed>, UpgradeTestError> {
-    let companions = ledger
+    let mut owed: Vec<Owed> = ledger
         .overdue_companions(100)
         .await?
         .into_iter()
-        .map(|local| (local, RedirectTarget::Companion));
-    let copies = ledger.overdue_copies(100).await?.into_iter();
-    Ok(companions
-        .chain(copies.map(|copy| (copy.local, RedirectTarget::CopyAt(copy.registration))))
-        .collect())
+        .map(|local| (local, RedirectTarget::Companion))
+        .collect();
+    let mut after = None;
+    while let Some(source) = ledger.next_source(after.as_ref()).await? {
+        owed.extend(ledger.due_at(&source, 100).await?.into_iter().filter_map(|work| match work {
+            DueWork::Copy(local) => Some((local, RedirectTarget::CopyAt(source.clone()))),
+            DueWork::Deletion(_) => None,
+        }));
+        after = Some(source);
+    }
+    Ok(owed)
 }
 
 #[tokio::test]
@@ -225,6 +249,13 @@ async fn a_v1_0_0_companion_and_settled_copy_owe_an_update_once_the_terms_of_thi
 
     let ledger = SubscriptionForwardingRepository::new(database.pool());
     ledger.adopt_terms(&terms).await?;
+    assert_eq!(overdue(&ledger).await?, [], "the adoption itself owes nothing");
+    assert_eq!(
+        ledger.standing_of(&uri(COPY)?).await?,
+        Some(CopyStanding::Outdated),
+        "a copy of earlier terms is behind before it is owed them"
+    );
+    adopt(&ledger, &terms).await?;
     let mut owed = overdue(&ledger).await?;
     owed.sort_by_key(|debt| format!("{debt:?}"));
     let mut every = vec![(uri(LOCAL)?, RedirectTarget::Companion), owed_copy(SOURCE)?, owed_copy(CLAIMED_SOURCE)?];
@@ -233,7 +264,7 @@ async fn a_v1_0_0_companion_and_settled_copy_owe_an_update_once_the_terms_of_thi
 
     let (local, source) = (uri(LOCAL)?, uri(SOURCE)?);
     let linked = ledger.companion_of(&local).await?.ok_or(UpgradeTestError::Missing { what: "the companion" })?;
-    assert_eq!((linked.id.as_ref(), linked.encountered_sources.len()), (Some(&uri(COMPANION)?), 0));
+    assert_eq!((linked.id.as_ref(), linked.came_through.as_ref()), (Some(&uri(COMPANION)?), None));
     assert!(linked.origin_unknown_since.is_some(), "v1.0.0 recorded no source the subscription came through");
     let debt = linked.debt.ok_or(UpgradeTestError::Missing {
         what: "the debt of the companion",
@@ -275,6 +306,16 @@ async fn a_v1_1_1_copy_owes_one_update_and_another_split_default_owes_one_to_the
     let receiver = whole.receiver.url().as_str().to_owned();
     insert(database.pool(), "subscription_receiver", vec![("receiver", Expr::val(receiver.as_str()))]).await?;
     let local = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
+    let companion = insert_subscription(database.pool(), COMPANION, 2, &receiver, Vec::new()).await?;
+    insert(
+        database.pool(),
+        "subscription_companions",
+        vec![
+            ("local_subscription_key", Expr::val(local)),
+            ("companion_subscription_key", Expr::val(companion)),
+        ],
+    )
+    .await?;
     let stated = insert_subscription(
         database.pool(),
         STATED,
@@ -308,16 +349,33 @@ async fn a_v1_1_1_copy_owes_one_update_and_another_split_default_owes_one_to_the
         Some(OpenClaim::Recorded),
         "a copy its source has not confirmed is sent again after the upgrade"
     );
-    ledger.adopt_terms(&whole).await?;
-    let owed = overdue(&ledger).await?;
-    assert_eq!(owed.len(), 3, "every copy owes one update: {owed:?}");
+    adopt(&ledger, &whole).await?;
+    let mut owed = overdue(&ledger).await?;
+    owed.sort_by_key(|debt| format!("{debt:?}"));
+    let missing = (uri(STATED)?, RedirectTarget::Companion);
+    let mut every = vec![
+        missing.clone(),
+        owed_copy(SOURCE)?,
+        owed_copy(SECOND_SOURCE)?,
+        (uri(STATED)?, RedirectTarget::CopyAt(uri(SOURCE)?)),
+    ];
+    every.sort_by_key(|debt| format!("{debt:?}"));
+    assert_eq!(owed, every, "every copy owes one update, and no companion that is linked");
+    let given = ledger
+        .companion_of(&missing.0)
+        .await?
+        .and_then(|state| state.debt)
+        .ok_or(UpgradeTestError::Missing {
+            what: "the debt of the missing companion",
+        })?;
+    ledger.companion_updated(&missing.0, given).await?;
     for (local, source) in [(LOCAL, SOURCE), (LOCAL, SECOND_SOURCE), (STATED, SOURCE)] {
         take_update(&ledger, &uri(local)?, &uri(source)?).await?;
     }
     assert_eq!(overdue(&ledger).await?, []);
 
     let split = terms(FilterCarriage::Strip)?;
-    ledger.adopt_terms(&split).await?;
+    adopt(&ledger, &split).await?;
     let mut owed = overdue(&ledger).await?;
     owed.sort_by_key(|debt| format!("{debt:?}"));
     let mut following = vec![owed_copy(SOURCE)?, owed_copy(SECOND_SOURCE)?];
@@ -327,7 +385,7 @@ async fn a_v1_1_1_copy_owes_one_update_and_another_split_default_owes_one_to_the
     // A broker that stops after the first update and starts again adopts the
     // terms it adopted before.
     take_update(&ledger, &uri(LOCAL)?, &uri(SOURCE)?).await?;
-    ledger.adopt_terms(&split).await?;
+    adopt(&ledger, &split).await?;
     assert_eq!(overdue(&ledger).await?, [owed_copy(SECOND_SOURCE)?]);
     for (copy, standing) in [(COPY, CopyStanding::UpToDate), (SECOND_COPY, CopyStanding::Outdated)] {
         let notifying = ledger.notifying_copy(&uri(copy)?).await?;
@@ -383,10 +441,10 @@ async fn a_notified_replacement_settles_the_debt_it_was_sent_for(
         assigned: later.clone(),
         held: HeldCopy::EarlierSend,
     };
-    ledger.adopt_terms(&terms(FilterCarriage::Strip)?).await?;
+    adopt(ledger, &terms(FilterCarriage::Strip)?).await?;
     let sent_for = debt_of(ledger, local, source).await?;
     ledger.claim_replacement(local, source, &later, sent_for, LEASE).await?;
-    ledger.adopt_terms(&terms(FilterCarriage::Keep)?).await?;
+    adopt(ledger, &terms(FilterCarriage::Keep)?).await?;
     let since = debt_of(ledger, local, source).await?;
     ledger.suspend(local, source, sent_for).await?;
     assert!(
@@ -411,6 +469,29 @@ async fn a_notified_replacement_settles_the_debt_it_was_sent_for(
     Ok(())
 }
 
+/// The upgrade owes a companion to `local`, which had none, and linking one leaves
+/// that debt as it is. A companion linked once it is settled owes the copies.
+async fn a_companion_owed_since_the_upgrade_is_linked(ledger: &SubscriptionForwardingRepository, local: &Identifier) -> Result<(), UpgradeTestError> {
+    let companion = uri(COMPANION)?;
+    assert_eq!(
+        ledger.link_companion(local, &companion).await?,
+        None,
+        "the companion was owed since the upgrade"
+    );
+    let linked = ledger.companion_of(local).await?.ok_or(UpgradeTestError::Missing { what: "the companion" })?;
+    assert_eq!((linked.id.as_ref(), linked.origin_unknown_since), (Some(&companion), None));
+    let owed = linked.debt.ok_or(UpgradeTestError::Missing {
+        what: "the debt of the companion",
+    })?;
+    ledger.companion_updated(local, owed).await?;
+    assert!(
+        ledger.link_companion(local, &companion).await?.is_some(),
+        "the copies a linked companion calls for are still to be placed"
+    );
+    assert_eq!(ledger.local_of_companion(&companion).await?.as_ref(), Some(local));
+    Ok(())
+}
+
 /// A copy v1.0.0 placed stays recorded, and notifies, beside the one claimed to
 /// take its place, until the source has accepted the other. It is then owed its
 /// deletion, as each copy is that a withdrawal takes from the records.
@@ -428,15 +509,9 @@ async fn a_v1_0_0_copy_is_replaced_and_withdrawn_like_one_this_build_placed() ->
     let (local, source, second) = (uri(LOCAL)?, uri(SOURCE)?, uri(SECOND_SOURCE)?);
     let (placed, replacement) = (uri(COPY)?, uri(REPLACEMENT)?);
 
-    let companion = uri(COMPANION)?;
-    let debt = ledger.link_companion(&local, &companion).await?;
-    assert!(debt.is_some(), "the copies it calls for are still to be placed");
-    let linked = ledger.companion_of(&local).await?.ok_or(UpgradeTestError::Missing { what: "the companion" })?;
-    assert_eq!((linked.id.as_ref(), linked.origin_unknown_since, linked.debt), (Some(&companion), None, debt));
-    assert_eq!(ledger.link_companion(&local, &companion).await?, None, "the debt that stands is kept");
-    assert_eq!(ledger.local_of_companion(&companion).await?.as_ref(), Some(&local));
+    a_companion_owed_since_the_upgrade_is_linked(&ledger, &local).await?;
 
-    ledger.adopt_terms(&terms(FilterCarriage::Keep)?).await?;
+    adopt(&ledger, &terms(FilterCarriage::Keep)?).await?;
     let first = debt_of(&ledger, &local, &source).await?;
     assert_eq!(
         ledger.claim_replacement(&local, &source, &replacement, first, LEASE).await?,
@@ -501,7 +576,7 @@ async fn a_v1_0_0_copy_is_replaced_and_withdrawn_like_one_this_build_placed() ->
 
     assert_eq!(ledger.withdraw_every_copy(&local).await?, [copy(SOURCE, REPLACEMENT)?]);
     assert_eq!(ledger.withdraw_copy(&local, &source).await?, []);
-    assert_eq!(ledger.overdue_withdrawals(100).await?, [], "the withdrawal itself asks first");
+    assert_eq!(ledger.due_at(&source, 100).await?, [], "the withdrawal itself asks first");
     assert_eq!(ledger.notifying_copy(&replacement).await?, None);
     assert_eq!(ledger.standing_of(&replacement).await?, None);
     ledger.owe_withdrawal(&copy(SOURCE, REPLACEMENT)?).await?;
@@ -574,6 +649,84 @@ async fn the_copies_of_a_deleted_and_of_an_expired_subscription_are_owed_their_w
         .await?
         .ok_or(UpgradeTestError::Missing { what: "the companion" })?;
     assert!(owing.debt.is_some(), "the companion of an expired subscription is owed its withdrawal");
+    database.drop_database().await?;
+    Ok(())
+}
+
+/// The fields of an active subscription that notifies by `notification` and
+/// selects nothing of its own.
+const fn fields(notification: &NotificationParams) -> SubscriptionFields<'_> {
+    SubscriptionFields {
+        subscription_name: None,
+        description: None,
+        entities: None,
+        watched_attributes: None,
+        notification_trigger: None,
+        time_interval: None,
+        q: None,
+        geo_q: None,
+        scope_q: None,
+        csf: None,
+        dataset_id: None,
+        is_active: true,
+        notification: Some(notification),
+        expires_at: None,
+        throttling: None,
+        temporal_q: None,
+        expand_values: None,
+        json_keys: None,
+        lang: None,
+        jsonld_context: None,
+        local_only: false,
+        split_entities: None,
+        ngsild_conformance: None,
+    }
+}
+
+/// The broker that placed a subscription here knows more of its way with every
+/// update it is sent itself, so the chain grows until it names every source. A
+/// client's request that came through a proxy names the proxy alone and changes
+/// nothing.
+#[tokio::test]
+async fn a_v1_1_1_subscription_learns_its_way_here_from_the_updates_that_reach_it() -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(SealedRelease::V1_1_1).await?;
+    insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
+    database.migrate_to_current().await?;
+
+    let ledger = SubscriptionForwardingRepository::new(database.pool());
+    let epoch = Arc::new(SchemaEpoch::new());
+    let attribute_names = Arc::new(NameCache::<AttributeName>::new(database.pool(), &NameCacheConfig::default(), &epoch));
+    let store = SubscriptionRepository::new(database.pool(), attribute_names);
+    let notification: NotificationParams = sonic_rs::from_value(&json!({"endpoint": {"uri": "https://subscriber.example.com/notify"}}))?;
+    let local = uri(LOCAL)?;
+    let restart = NotifyingRestart {
+        active: SinceRestart::Kept,
+        selected: SinceRestart::Kept,
+    };
+    let placer: &[&str] = &["1.1 broker-b"];
+    let whole_way: &[&str] = &["1.1 broker-a", "1.1 broker-b"];
+    for (named, recorded) in [
+        (&[][..], &[][..]),
+        (placer, placer),
+        (whole_way, whole_way),
+        (placer, whole_way),
+        (&["1.1 proxy"], whole_way),
+        (&[], whole_way),
+    ] {
+        let updated = store
+            .update_subscription(
+                &ContextTarget::Live,
+                &local,
+                &fields(&notification),
+                SubscriptionStatus::Active,
+                restart,
+                Via::from_elements(named)?.as_ref(),
+            )
+            .await?;
+        assert_eq!(updated, 1);
+        let state = ledger.companion_of(&local).await?;
+        assert_eq!(state.and_then(|state| state.came_through), Via::from_elements(recorded)?, "after {named:?}");
+    }
     database.drop_database().await?;
     Ok(())
 }

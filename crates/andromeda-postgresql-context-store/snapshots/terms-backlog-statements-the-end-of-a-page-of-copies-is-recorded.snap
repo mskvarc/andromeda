@@ -1,0 +1,10 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/terms_backlog_statements.rs
+---
+UPDATE
+  "subscription_placement_terms"
+SET
+  "copies_owed_to" = $1,
+  "copies_owed_to_registration_id" = $2
+1: BigInt 700
+2: String 'urn:ngsi-ld:ContextSourceRegistration:b'

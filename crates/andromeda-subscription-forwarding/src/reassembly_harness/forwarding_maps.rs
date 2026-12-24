@@ -7,16 +7,16 @@
 use crate::{
     copy_members::CopyMember,
     placement_terms::PlacementTerms,
-    redirect_ledger::{DebtKey, RedirectTarget},
+    redirect_ledger::{CopyStanding, DebtKey, RedirectTarget},
     update_retry::UPDATE_RETRY,
 };
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_http_headers::via::Via;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_retry::retry_number::RetryNumber;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use chrono::{DateTime, Utc};
 use enumset::EnumSet;
 use std::{
-    collections::HashMap,
     mem,
     num::NonZeroU32,
     sync::{Mutex, MutexGuard},
@@ -27,6 +27,8 @@ use std::{
 mod mappings;
 /// The mappings as the redirect ledger.
 mod redirects;
+/// The mappings as the worklist of the sources.
+mod source_work;
 /// The mappings as the withdrawal ledger.
 mod withdrawals;
 
@@ -56,6 +58,16 @@ struct HeldClaim {
     postponements: u32,
 }
 
+/// Which terms a companion or a copy was placed under, or was owed since.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum PlacedUnder {
+    /// The ones adopted last.
+    #[default]
+    AdoptedTerms,
+    /// Earlier ones, and it is still to be owed the others.
+    EarlierTerms,
+}
+
 /// The record of one copy.
 #[derive(Debug, Clone)]
 struct CopyRecord {
@@ -69,6 +81,18 @@ struct CopyRecord {
     debt: Option<HeldDebt>,
     /// Its open placement.
     claim: Option<HeldClaim>,
+    /// The terms it was placed under.
+    placed_under: PlacedUnder,
+}
+
+impl CopyRecord {
+    /// Whether the copy holds the subscription as it stands.
+    const fn standing(&self) -> CopyStanding {
+        match (&self.debt, self.placed_under) {
+            (None, PlacedUnder::AdoptedTerms) => CopyStanding::UpToDate,
+            (Some(_), _) | (None, PlacedUnder::EarlierTerms) => CopyStanding::Outdated,
+        }
+    }
 }
 
 /// A copy owed its deletion.
@@ -116,10 +140,12 @@ struct Rows {
     companion: Option<Identifier>,
     /// The update the companion is owed, or its creation.
     companion_debt: Option<HeldDebt>,
+    /// The terms whose receiver the companion notifies.
+    companion_placed_under: PlacedUnder,
     /// Since when the sources the subscription came through are not known.
     origin_unknown_since: Option<DateTime<Utc>>,
-    /// The context sources the subscription came through.
-    encountered_sources: Vec<ContextSourcePseudonym>,
+    /// The `Via` chain the subscription came here with.
+    came_through: Option<Via>,
     /// The copies.
     copies: Vec<CopyRecord>,
     /// The withdrawn copies.
@@ -219,6 +245,7 @@ impl ForwardingMaps {
                         held,
                         debt: None,
                         claim: None,
+                        placed_under: PlacedUnder::AdoptedTerms,
                     })
                     .collect(),
                 ..Rows::default()
@@ -245,12 +272,18 @@ impl ForwardingMaps {
 
     /// Write what the transaction that creates the local subscription does: the
     /// sources its request had passed through and the debt of its companion.
-    pub(crate) fn record_creation(&self, encountered_sources: &[ContextSourcePseudonym]) {
+    pub(crate) fn record_creation(&self, incoming_via: Option<&Via>) {
         let due = Instant::now() + UPDATE_RETRY.first();
         let mut rows = self.rows();
         rows.companion = None;
-        rows.encountered_sources = encountered_sources.to_vec();
+        rows.came_through = incoming_via.cloned();
         rows.owe_companion(due);
+    }
+
+    /// Record that the local subscription came here with `via`, as an update that
+    /// comes with it does.
+    pub(crate) fn learn_origin(&self, via: Option<&Via>) {
+        self.rows().came_through = via.cloned();
     }
 
     /// Mark the companion as an upgrade does that finds it without the sources
@@ -285,7 +318,11 @@ impl ForwardingMaps {
     pub(crate) fn settle_debts(&self) {
         let mut rows = self.rows();
         rows.companion_debt = None;
-        rows.copies.iter_mut().for_each(|copy| copy.debt = None);
+        rows.companion_placed_under = PlacedUnder::AdoptedTerms;
+        for copy in &mut rows.copies {
+            copy.debt = None;
+            copy.placed_under = PlacedUnder::AdoptedTerms;
+        }
     }
 
     /// Remove the local subscription as its deletion does: every copy is owed
@@ -325,9 +362,13 @@ impl ForwardingMaps {
         }
     }
 
-    /// Whether `target` is owed an update.
+    /// Whether `target` is behind: owed an update, or placed under earlier terms.
     pub(crate) fn owes(&self, target: &RedirectTarget) -> bool {
-        self.debt(target).is_some()
+        let mut rows = self.rows();
+        match target {
+            RedirectTarget::Companion => rows.companion_debt.is_some() || rows.companion_placed_under == PlacedUnder::EarlierTerms,
+            RedirectTarget::CopyAt(registration) => rows.copy_mut(registration).is_some_and(|copy| copy.standing() == CopyStanding::Outdated),
+        }
     }
 
     /// How long from now the update `target` is owed falls due, rounded to the
@@ -416,23 +457,4 @@ fn identifiers_of(copy: &CopyRecord) -> Vec<ForwardedCopy> {
 /// The key of `debt` as the ports name it.
 fn key_of(debt: Option<&HeldDebt>) -> Option<DebtKey> {
     debt.map(|debt| DebtKey::from(debt.key))
-}
-
-/// The rows of `overdue` in the order a pass takes them, the registrations
-/// taking turns: each row beside the registration it is at and the instant it
-/// fell due.
-fn taking_turns<T>(mut overdue: Vec<(Identifier, Instant, T)>, limit: u32) -> Vec<T> {
-    overdue.sort_by_key(|(_, due, _)| *due);
-    let mut taken: HashMap<Identifier, usize> = HashMap::new();
-    let mut ranked: Vec<(usize, Instant, T)> = overdue
-        .into_iter()
-        .map(|(registration, due, row)| {
-            let turn = taken.entry(registration).or_default();
-            *turn += 1;
-            (*turn, due, row)
-        })
-        .collect();
-    ranked.sort_by_key(|(turn, due, _)| (*turn, *due));
-    ranked.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
-    ranked.into_iter().map(|(_, _, row)| row).collect()
 }

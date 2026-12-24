@@ -1,0 +1,15 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/worklist_statements.rs
+---
+SELECT
+  "remote_subscription_id"
+FROM
+  "withdrawn_subscription_copies"
+WHERE
+  "registration_id" = $1
+  AND "withdrawal_due_at" <= CURRENT_TIMESTAMP
+ORDER BY
+  "withdrawal_due_at" ASC
+LIMIT
+  100
+1: String 'urn:ngsi-ld:ContextSourceRegistration:b'

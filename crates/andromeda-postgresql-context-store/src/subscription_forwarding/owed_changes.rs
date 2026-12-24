@@ -17,7 +17,8 @@ use crate::{
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_http_headers::via::Via;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_persistence_failure::persistence_failure::PersistenceFailure;
 use andromeda_postgresql_seaquery::statement::Statement;
 use sea_query::{InsertStatement, SelectStatement, UpdateStatement, error::Error as SeaQueryError};
@@ -27,13 +28,12 @@ use sqlx::PgConnection;
 /// sources that are to go. A subscription is named by its surrogate key.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum OwingChange<'c> {
-    /// A local subscription was created by a request that had passed through
-    /// these context sources. It is owed its companion.
-    SubscriptionCreated(i64, &'c [ContextSourcePseudonym]),
+    /// A local subscription was created by a request that came with this `Via`
+    /// chain. It is owed its companion.
+    SubscriptionCreated(i64, Option<&'c Via>),
     /// A local subscription was updated, which its companion mirrors and each of
-    /// its copies reduces, by a request that had passed through these context
-    /// sources.
-    SubscriptionUpdated(i64, &'c [ContextSourcePseudonym]),
+    /// its copies reduces, by a request that came with this `Via` chain.
+    SubscriptionUpdated(i64, Option<&'c Via>),
     /// Local subscriptions expired. The debt of a companion has the step that
     /// settles it withdraw everything, since the subscription stays out of
     /// distributed operations.
@@ -61,12 +61,12 @@ enum DebtStatement {
 }
 
 /// The record that the local subscription of the surrogate key `subscription`
-/// came through `encountered`, none when that is empty.
-fn origin(subscription: i64, encountered: &[ContextSourcePseudonym]) -> Result<Vec<DebtStatement>, SeaQueryError> {
-    if encountered.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(vec![DebtStatement::Owe(record_encountered_statement(subscription, encountered)?)])
+/// came with the chain `incoming_via`, none when there is no chain.
+fn origin(subscription: i64, incoming_via: Option<&Via>) -> Result<Vec<DebtStatement>, SeaQueryError> {
+    incoming_via
+        .map(|via| record_encountered_statement(subscription, via).map(DebtStatement::Owe))
+        .into_iter()
+        .collect()
 }
 
 impl OwingChange<'_> {
@@ -79,16 +79,16 @@ impl OwingChange<'_> {
             ])
         };
         match self {
-            OwingChange::SubscriptionCreated(subscription, encountered) => {
-                let mut debts = origin(subscription, encountered)?;
+            OwingChange::SubscriptionCreated(subscription, incoming_via) => {
+                let mut debts = origin(subscription, incoming_via)?;
                 debts.push(DebtStatement::Owe(owe_companions_statement(
                     CompanionChange::Written(subscription),
                     after_the_step(),
                 )?));
                 Ok(debts)
             }
-            OwingChange::SubscriptionUpdated(subscription, encountered) => {
-                let mut debts = origin(subscription, encountered)?;
+            OwingChange::SubscriptionUpdated(subscription, incoming_via) => {
+                let mut debts = origin(subscription, incoming_via)?;
                 debts.push(DebtStatement::Owe(owe_companions_statement(
                     CompanionChange::Written(subscription),
                     after_the_step(),
@@ -140,6 +140,7 @@ pub(crate) async fn owe<E: From<PersistenceFailure>>(connection: &mut PgConnecti
 #[cfg(test)]
 mod tests {
     use crate::subscription_forwarding::owed_changes::{DebtStatement, OwingChange};
+    use andromeda_http_headers::via::Via;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_postgresql_schema::csr::Csr;
     use sea_query::{PostgresQueryBuilder, Query};
@@ -180,21 +181,21 @@ mod tests {
     #[test]
     fn each_change_owes_what_it_leaves_behind() {
         let registration: Identifier = "urn:ngsi-ld:ContextSourceRegistration:b".parse().expect("a URI");
-        let through = ["broker-a".parse().expect("a pseudonym")];
+        let through = Via::from_elements(&["1.1 broker-a"]).expect("a readable hop");
         let registrations = Query::select().column(Csr::Id).from(Csr::Table).to_owned();
         let deleted = ["hold forwarded_subscriptions", "owe withdrawn_subscription_copies"];
         for (change, statements) in [
-            (OwingChange::SubscriptionCreated(7, &[]), vec!["owe subscription_companion_redirects"]),
+            (OwingChange::SubscriptionCreated(7, None), vec!["owe subscription_companion_redirects"]),
             (
-                OwingChange::SubscriptionCreated(7, &through),
+                OwingChange::SubscriptionCreated(7, through.as_ref()),
                 vec!["owe subscription_encountered_sources", "owe subscription_companion_redirects"],
             ),
             (
-                OwingChange::SubscriptionUpdated(7, &[]),
+                OwingChange::SubscriptionUpdated(7, None),
                 vec!["owe subscription_companion_redirects", "owe forwarded_subscription_redirects"],
             ),
             (
-                OwingChange::SubscriptionUpdated(7, &through),
+                OwingChange::SubscriptionUpdated(7, through.as_ref()),
                 vec![
                     "owe subscription_encountered_sources",
                     "owe subscription_companion_redirects",

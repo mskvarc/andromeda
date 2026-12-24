@@ -5,7 +5,8 @@
 use crate::reassembly_harness::held_moment::HeldMoment;
 use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier, time::rendering::instant_text};
+use andromeda_http_headers::via::Via;
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant_text};
 use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
 use andromeda_ngsi_ld_query::page_window::PageWindow;
 use andromeda_subscription::{
@@ -268,7 +269,7 @@ impl SubscriptionRecords for RecordingSubscriptions {
         id: &Identifier,
         fields: &SubscriptionFields<'_>,
         _status: SubscriptionStatus,
-        _encountered_sources: &[ContextSourcePseudonym],
+        _incoming_via: Option<&Via>,
     ) -> Result<(), SubscriptionError> {
         let mut document = json!({
             "id": id.as_str(),
@@ -300,7 +301,7 @@ impl SubscriptionRecords for RecordingSubscriptions {
         fields: &SubscriptionFields<'_>,
         _status: SubscriptionStatus,
         _restart: NotifyingRestart,
-        _encountered_sources: &[ContextSourcePseudonym],
+        _incoming_via: Option<&Via>,
     ) -> Result<u64, SubscriptionError> {
         if !self.holds(id) {
             return Ok(0);

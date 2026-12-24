@@ -5,11 +5,16 @@
 //! under the settings of the deployment ([`PlacementTerms`]), so it falls
 //! behind when any of the three changes. The debt is written with the change:
 //! the transaction that updates a subscription owes an update to its companion
-//! and to each of its copies, the one that updates a registration owes one to
-//! each copy held at its source, and the one that adopts other terms owes one
-//! to every companion and copy they concern. A copy whose placement is still
-//! claimed is owed one like any other, since what its source holds of it was
-//! written before the change.
+//! and to each of its copies, and the one that updates a registration owes one
+//! to each copy held at its source. A copy whose placement is still claimed is
+//! owed one like any other, since what its source holds of it was written before
+//! the change.
+//!
+//! The adoption of other terms concerns every companion or copy of the tenant,
+//! so it writes no debt. The background pass goes through them in one order and
+//! owes them the adopted terms a page at a time, and the ledger holds how far it
+//! has come. A copy it has not come to is behind like one that is owed an
+//! update.
 //!
 //! A debt names the change it stands for by its [`DebtKey`], and a later change
 //! puts a new key in its place. The key is read before the subscription and the
@@ -18,9 +23,9 @@
 //! an update off, and whichever change overtakes it, the debt stands until the
 //! source has taken a state at least as late as the change.
 //!
-//! The debts outlive the process, so a broker that stops in the middle of a
-//! backlog goes on with the rest, and adopting the same terms again owes nothing
-//! anew.
+//! The debts and the terms outlive the process, so a broker that stops in the
+//! middle of a backlog goes on with the rest, and adopting the same terms again
+//! owes nothing anew.
 
 use crate::{copy_members::CopyMember, error::SubscriptionForwardingError, placement_terms::PlacementTerms};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -41,35 +46,15 @@ pub enum RedirectTarget {
     CopyAt(Identifier),
 }
 
-/// A copy whose update, or whose placement, has fallen due.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OwedCopy {
-    /// The local subscription the copy reduces.
-    pub local: Identifier,
-    /// The registration whose context source holds the copy or is to.
-    pub registration: Identifier,
-}
-
 /// Whether a copy holds the subscription as it stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CopyStanding {
-    /// The copy owes nothing: nothing it is written from has changed since its
-    /// source took it, or since it was sent there.
+    /// Nothing the copy is written from has changed since its source took it, or
+    /// since it was sent there.
     UpToDate,
-    /// The copy is owed an update, so its source may still decide by an earlier
-    /// state of the subscription.
+    /// The copy is owed an update, or is still to be owed the adopted terms, so
+    /// its source may decide by an earlier state of the subscription.
     Outdated,
-}
-
-impl CopyStanding {
-    /// The standing of a copy whose debt is `debt`.
-    #[must_use]
-    pub const fn owing(debt: Option<DebtKey>) -> CopyStanding {
-        match debt {
-            Some(_) => CopyStanding::Outdated,
-            None => CopyStanding::UpToDate,
-        }
-    }
 }
 
 /// The ledger of the companions and copies owed an update.
@@ -77,10 +62,11 @@ pub trait RedirectLedger: Send + Sync + 'static {
     /// Adopt `terms` as the ones this tenant's companions and copies are placed
     /// under.
     ///
-    /// Another receiver than the one adopted last, or a first adoption, owes
-    /// every companion and every copy an update from now. Another default of
-    /// `splitEntities` alone owes it to the copies of the subscriptions that
-    /// leave the member out. Adopting the terms adopted last changes nothing.
+    /// Another receiver than the one adopted last, or a first adoption, puts
+    /// every companion and every copy behind. Another default of
+    /// `splitEntities` alone does so to the copies of the subscriptions that
+    /// leave the member out. The adoption costs the same however many there are.
+    /// Adopting the terms adopted last changes nothing.
     fn adopt_terms<'life0, 'life1, 'async_trait>(
         &'life0 self,
         terms: &'life1 PlacementTerms,
@@ -90,20 +76,25 @@ pub trait RedirectLedger: Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Up to `limit` local subscriptions whose companion's update, or creation,
-    /// has fallen due, the longest overdue first.
-    fn overdue_companions<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<Identifier>, SubscriptionForwardingError>>
+    /// Owe the adopted receiver to up to `limit` further companions placed before
+    /// its adoption, due from now, and answer how many were owed it: none once
+    /// every one was.
+    fn owe_adopted_receiver<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<u64, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         Self: 'async_trait;
 
-    /// Up to `limit` copies whose claim's lease has run out and up to `limit`
-    /// copies whose update has fallen due, each copy named once.
-    ///
-    /// Each kind takes the registrations in turn: the longest overdue copy of
-    /// every registration comes before the second of any, so the backlog of one
-    /// source leaves room for the others.
-    fn overdue_copies<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<OwedCopy>, SubscriptionForwardingError>>
+    /// Go through up to `limit` further copies placed before the adoption of the
+    /// terms, owing an update due from now to each the terms concern, and answer
+    /// how many were gone through: none once every one was.
+    fn owe_adopted_terms<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<u64, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        Self: 'async_trait;
+
+    /// Up to `limit` local subscriptions whose companion's update, or creation,
+    /// has fallen due, the longest overdue first.
+    fn overdue_companions<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<Identifier>, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         Self: 'async_trait;

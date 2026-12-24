@@ -178,6 +178,30 @@ impl Via {
         self
     }
 
+    /// Each hop as the element it is written as, without its comment, for a
+    /// chain that outlives its request. RFC 9110 section 7.6.3 lets a recipient
+    /// remove a comment, and nothing here reads one.
+    pub fn elements(&self) -> impl Iterator<Item = String> {
+        self.0.iter().map(|entry| match &entry.protocol {
+            Some(protocol) => format!("{protocol} {}", entry.pseudonym),
+            None => entry.pseudonym.to_string(),
+        })
+    }
+
+    /// The chain whose hops [`Via::elements`] wrote as `elements`, or `None` when
+    /// there is no hop.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ViaParseError`] for an element that names no intermediary.
+    pub fn from_elements<E: AsRef<str>>(elements: &[E]) -> Result<Option<Via>, ViaParseError> {
+        let hops = elements
+            .iter()
+            .map(|element| ViaEntry::parse(element.as_ref().as_bytes()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((!hops.is_empty()).then_some(Via(hops)))
+    }
+
     /// Check if the Via chain contains the given pseudonym (exact match).
     ///
     /// Used for loop detection per clause 6.3.18: compares against each
@@ -474,5 +498,20 @@ mod tests {
     fn via_loop_detected_multi_hop() {
         let via = decode_from("1.1 urn:ngsi-ld:ContextSourceIdentity:broker2, 1.1 urn:ngsi-ld:ContextSourceIdentity:broker1").expect("should decode");
         assert!(via.contains_pseudonym(&pseudonym("urn:ngsi-ld:ContextSourceIdentity:broker1")));
+    }
+
+    /// A subscription keeps the chain its creating request came with, and every
+    /// copy of it is sent with that chain extended, so what is read back names
+    /// the same hops in the same order.
+    #[test]
+    fn a_chain_reads_back_from_its_elements_without_its_comments() {
+        let via = decode_from("1.1 broker-a (edge, one), HTTP/2.0 broker-b~city, broker-c").expect("should decode");
+        let elements: Vec<String> = via.elements().collect();
+        pretty_assertions::assert_eq!(elements, ["1.1 broker-a", "HTTP/2.0 broker-b~city", "broker-c"]);
+
+        let read = Via::from_elements(&elements).expect("the elements read").expect("a chain");
+        pretty_assertions::assert_eq!(read.elements().collect::<Vec<_>>(), elements);
+        pretty_assertions::assert_eq!(Via::from_elements::<&str>(&[]), Ok(None));
+        assert!(Via::from_elements(&["1.1 broker-a", " "]).is_err());
     }
 }

@@ -10,7 +10,6 @@ use crate::{
         withdrawal_statements::{
             forget_withdrawal_statement,
             outstanding_deletion_statement,
-            overdue_withdrawals_statement,
             owe_claimed_statement,
             owe_withdrawal_statement,
             owe_withdrawals_statement,
@@ -156,21 +155,6 @@ impl WithdrawalLedger for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move { self.run(&suspend_withdrawal_statement(remote)).await })
-    }
-
-    fn overdue_withdrawals<'life0, 'async_trait>(&'life0 self, limit: u32) -> BoxFuture<'async_trait, Result<Vec<ForwardedCopy>, SubscriptionForwardingError>>
-    where
-        'life0: 'async_trait,
-        Self: 'async_trait,
-    {
-        Box::pin(async move {
-            let rows: Vec<(String, String)> = overdue_withdrawals_statement(limit)
-                .to_query_as()
-                .fetch_all(self.pool())
-                .await
-                .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            rows.iter().map(forwarded_copy).collect()
-        })
     }
 
     fn deletions_at<'life0, 'life1, 'async_trait>(

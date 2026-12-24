@@ -22,10 +22,8 @@ use andromeda_http_extraction::{
     typed_path::TypedPath,
     via::IncomingVia,
 };
-use andromeda_http_headers::via::Via;
 use andromeda_http_response::{problem_response::ProblemResponse, rendered_response::RenderedResponse, single::NgsiLdResponse};
 use andromeda_jsonld::user_context_admission::admit_user_context;
-use andromeda_ngsi_ld_lexicon::context_source_pseudonym::ContextSourcePseudonym;
 use andromeda_ngsi_ld_model::subscription_request::SubscriptionRequest;
 use andromeda_ngsi_ld_render::subscription::SubscriptionView;
 use andromeda_ngsi_ld_request::{empty::EmptyParams, subscription_listing::SubscriptionListParams, sys_attrs_parameters::SysAttrsParams};
@@ -54,9 +52,6 @@ pub(crate) async fn create(
         .await?;
     let AdmittedCreate { context, admitted } = admitted_create(&state.admission.subscriptions, body, context, &uri).await?;
     let service = &state.subscriptions;
-    // Table 6.3.18-2: the created subscription must not forward a companion copy
-    // back to any context source its request already passed through.
-    let encountered_sources = pseudonyms_of(incoming_via.as_ref());
 
     let id = service
         .create(
@@ -66,7 +61,7 @@ pub(crate) async fn create(
                 context: &context,
                 host: &state.context_hosting.for_request(&api_root),
             },
-            &encountered_sources,
+            incoming_via.as_ref(),
         )
         .await
         .with_subscription_instance(&uri)?;
@@ -140,12 +135,6 @@ pub(crate) async fn query(
     listing.respond(rendered, total, boundary, reach, &uri, accept.media_type())
 }
 
-/// The context sources a request passed through on its way here, as its `Via`
-/// chain names them (clause 6.3.18).
-fn pseudonyms_of(incoming_via: Option<&Via>) -> Vec<ContextSourcePseudonym> {
-    incoming_via.into_iter().flat_map(Via::pseudonyms).cloned().collect()
-}
-
 /// PATCH /ngsi-ld/v1/subscriptions/{subscription_id}: update a subscription.
 pub(crate) async fn update(
     // Clause 6.3.20: the operation defines no parameter, so any is an `InvalidRequest`.
@@ -161,7 +150,7 @@ pub(crate) async fn update(
     let service = &state.subscriptions;
 
     service
-        .update(&target, &subscription_id, request, &context, &pseudonyms_of(incoming_via.as_ref()))
+        .update(&target, &subscription_id, request, &context, incoming_via.as_ref())
         .await
         .with_subscription_instance(&uri)?;
 

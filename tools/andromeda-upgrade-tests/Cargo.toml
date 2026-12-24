@@ -28,6 +28,7 @@ uuid = { version = "1.29.3", features = ["v4"] }
 andromeda-architecture-checks.workspace = true
 andromeda-configuration.workspace = true
 andromeda-context-commit.workspace = true
+andromeda-http-headers.workspace = true
 andromeda-json-literal.workspace = true
 andromeda-ngsi-ld-entity.workspace = true
 andromeda-ngsi-ld-geometry.workspace = true

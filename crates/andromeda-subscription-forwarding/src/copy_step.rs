@@ -27,8 +27,10 @@ use crate::{
     participation::stays_local,
     redirect_ledger::DebtKey,
     service::SubscriptionForwardingService,
+    source_verdict::SourceVerdict,
 };
 use andromeda_federation::subscription::SubscriptionForwardAdmission;
+use andromeda_http_headers::via::Via;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{notification::CsrTriggerReason, registration::ContextSourceRegistration, subscription::Subscription};
 use chrono::Utc;
@@ -71,18 +73,21 @@ const fn step_for(demand: CopyDemand, copy: Option<&RecordedCopy>) -> CopyStep<'
 
 /// The copy of a local subscription at one registration, read in the order a
 /// step relies on.
-struct CopySituation {
+pub(crate) struct CopySituation<'r> {
     /// The record of the copy, `None` when the source is recorded to hold none.
     copy: Option<RecordedCopy>,
     /// The local subscription.
-    subscription: Subscription,
+    pub(crate) subscription: Subscription,
+    /// The `Via` chain the subscription came here with, which the copy is sent
+    /// with.
+    pub(crate) came_through: Option<&'r Via>,
     /// The registration.
-    registration: ContextSourceRegistration,
+    pub(crate) registration: ContextSourceRegistration,
     /// Whether its source is to hold a copy.
     demand: CopyDemand,
 }
 
-impl CopySituation {
+impl CopySituation<'_> {
     /// What the situation calls for.
     const fn step(&self) -> CopyStep<'_> {
         step_for(self.demand, self.copy.as_ref())
@@ -118,7 +123,12 @@ impl SubscriptionForwardingService {
     /// The copy of `local` at `registration`, `None` when either does not exist,
     /// `local` stays out of distributed operations, or `rule` belongs to another
     /// state of `local`.
-    async fn situation(&self, local: &Identifier, registration: &Identifier, rule: &CopyRule) -> Result<Option<CopySituation>, SubscriptionForwardingError> {
+    async fn situation<'r>(
+        &self,
+        local: &Identifier,
+        registration: &Identifier,
+        rule: &'r CopyRule,
+    ) -> Result<Option<CopySituation<'r>>, SubscriptionForwardingError> {
         let copy = self.mappings.copy_at(local, registration).await?;
         let Some(stored) = self.lookup.get(&self.live_target, local).await? else {
             debug!(subscription = %local, "a copy names a subscription that no longer exists");
@@ -140,6 +150,7 @@ impl SubscriptionForwardingService {
             copy,
             demand: rule.demand(&registration),
             subscription: stored.subscription,
+            came_through: rule.came_through(),
             registration,
         }))
     }
@@ -208,19 +219,21 @@ impl SubscriptionForwardingService {
     /// Propagates the failure to read the copy and what it is written from, to
     /// write the copy, and to read or write the mappings, the ledgers and the
     /// routes. What the source answered is no error: it is recorded.
-    pub(crate) async fn bring_copy(&self, local: &Identifier, registration: &Identifier, rule: &CopyRule) -> Result<(), SubscriptionForwardingError> {
+    pub(crate) async fn bring_copy(
+        &self,
+        local: &Identifier,
+        registration: &Identifier,
+        rule: &CopyRule,
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let _step = self.copy_steps.async_lock((local.clone(), registration.clone())).await;
         let Some(situation) = self.situation(local, registration, rule).await? else {
-            return Ok(());
+            return Ok(SourceVerdict::Ruled);
         };
-        let CopySituation {
-            subscription, registration, ..
-        } = &situation;
         match situation.step() {
-            CopyStep::Place | CopyStep::Leave => Ok(()),
-            CopyStep::Resend(copy, claim) => self.resend(subscription, registration, copy, claim).await,
-            CopyStep::Update(copy, debt) => self.update_copy(subscription, registration, copy, debt).await,
-            CopyStep::Withdraw => self.withdraw_copy(local, registration).await,
+            CopyStep::Place | CopyStep::Leave => Ok(SourceVerdict::Ruled),
+            CopyStep::Resend(copy, claim) => self.resend(&situation, copy, claim).await,
+            CopyStep::Update(copy, debt) => self.update_copy(&situation, copy, debt).await,
+            CopyStep::Withdraw => self.withdraw_copy(local, &situation.registration).await,
         }
     }
 }

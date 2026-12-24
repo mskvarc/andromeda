@@ -6,7 +6,6 @@ use crate::{
         attempt_spacing::{due_again, one_more},
         copy_identifiers::{CopySelection, identifiers_statement},
         redirect_statements::after_the_step,
-        turn_taking::taking_turns,
     },
     subscription_store::surrogate_key::subscription_key_of,
 };
@@ -19,7 +18,6 @@ use sea_query::{
     DeleteStatement,
     Expr,
     ExprTrait,
-    Iden,
     InsertStatement,
     JoinType,
     Keyword,
@@ -187,27 +185,6 @@ pub(crate) fn withdrawn_at_statement(registrations: &SelectStatement) -> SelectS
         .to_owned()
 }
 
-/// The registration and the remote identifier of up to `limit` copies whose
-/// deletion is due, the registrations taking turns, read through
-/// `idx_withdrawn_subscription_copies_withdrawal_due_at`.
-pub(crate) fn overdue_withdrawals_statement(limit: u32) -> SelectStatement {
-    let overdue = Query::select()
-        .columns([WithdrawnSubscriptionCopies::RegistrationId, WithdrawnSubscriptionCopies::RemoteSubscriptionId])
-        .from(WithdrawnSubscriptionCopies::Table)
-        .and_where(Expr::col(WithdrawnSubscriptionCopies::WithdrawalDueAt).lte(Expr::current_timestamp()))
-        .to_owned();
-    taking_turns(
-        overdue,
-        [
-            WithdrawnSubscriptionCopies::RegistrationId.to_string(),
-            WithdrawnSubscriptionCopies::RemoteSubscriptionId.to_string(),
-        ],
-        WithdrawnSubscriptionCopies::RegistrationId,
-        WithdrawnSubscriptionCopies::WithdrawalDueAt,
-        limit,
-    )
-}
-
 /// Whether the source of `registration` failed to delete a copy it was asked
 /// to, or takes no deletion.
 pub(crate) fn outstanding_deletion_statement(registration: &Identifier) -> SelectStatement {
@@ -231,7 +208,6 @@ mod tests {
         withdrawal_statements::{
             forget_withdrawal_statement,
             outstanding_deletion_statement,
-            overdue_withdrawals_statement,
             owe_claimed_statement,
             owe_replaced_statement,
             owe_withdrawal_statement,
@@ -346,14 +322,6 @@ mod tests {
         assert_statement_snapshot!(
             "withdrawal-statements-every-copy-owed-its-deletion-is-read-when-its-registration-goes",
             withdrawn_at_statement(&removed)
-        );
-    }
-
-    #[test]
-    fn the_overdue_deletions_are_read_the_registrations_taking_turns() {
-        assert_statement_snapshot!(
-            "withdrawal-statements-the-overdue-deletions-are-read-the-registrations-taking-turns",
-            overdue_withdrawals_statement(100)
         );
     }
 

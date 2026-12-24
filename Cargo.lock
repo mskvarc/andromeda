@@ -2735,6 +2735,7 @@ dependencies = [
  "andromeda-configuration",
  "andromeda-context-commit",
  "andromeda-context-space",
+ "andromeda-http-headers",
  "andromeda-json-literal",
  "andromeda-ngsi-ld-entity",
  "andromeda-ngsi-ld-geometry",

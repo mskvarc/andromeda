@@ -55,9 +55,10 @@ use andromeda_entity::{
     spatial_acceleration::SpatialAcceleration,
 };
 use andromeda_federation::{FederationService, local_source::LocalSource};
+use andromeda_http_headers::via::Via;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
-use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, context_source_pseudonym::ContextSourcePseudonym, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_number::json_value::json_text::json_text;
 use andromeda_ngsi_ld_query::{
@@ -95,6 +96,15 @@ const PLACEMENT_LEASE: Duration = Duration::from_secs(60);
 /// member name can borrow it past the statement that builds it.
 pub(crate) fn default_iri(name: &str) -> &'static str {
     format!("{DEFAULT_CONTEXT}{name}").leak()
+}
+
+/// The `contextSourceAlias` the broker of a scene answers to.
+pub(crate) const OWN_ALIAS: &str = "andromeda-test";
+
+/// The `Via` chain of `hops`, each a pseudonym.
+pub(crate) fn chain_of(hops: &[&str]) -> Option<Via> {
+    let elements: Vec<String> = hops.iter().map(|hop| format!("1.1 {hop}")).collect();
+    Via::from_elements(&elements).expect("readable hops")
 }
 
 /// The patience of a scene whose requests are to see their steps end.
@@ -202,7 +212,7 @@ fn federation_over(store: &Arc<ScriptedRegistrations>, split_default: SplitEntit
         Arc::new(NoLocalTypes),
         offline_engine(),
         LocalSource::new(
-            ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
+            ContextSourceAliases::new(ContextSourceAlias::new(OWN_ALIAS).expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
         &FederationConfig {
@@ -294,6 +304,7 @@ impl ReassemblyScene {
             .mappings(maps.clone())
             .redirects(maps.clone())
             .withdrawals(maps.clone())
+            .worklist(maps.clone())
             .router(router.clone())
             .directory(store.clone())
             .routing(store.clone())
@@ -413,7 +424,7 @@ impl ReassemblyScene {
         let local = local_subscription();
         let rule = self.service.standing_rule(&local).await?.expect("the companion mirrors the subscription");
         self.service.claim_placement(&local, registration, self.service.placement_lease).await?;
-        self.service.bring_copy(&local, &registration.id, &rule).await
+        self.service.bring_copy(&local, &registration.id, &rule).await.map(drop)
     }
 
     /// Run `change` once the next read of a subscription has returned, as a
@@ -428,7 +439,7 @@ impl ReassemblyScene {
         let local = local_subscription();
         let rule = self.service.standing_rule(&local).await?.expect("the companion mirrors the subscription");
         change();
-        self.service.bring_copy(&local, registration, &rule).await
+        self.service.bring_copy(&local, registration, &rule).await.map(drop)
     }
 
     /// Delete `registration` as its deletion does: the records of the copies at
@@ -448,14 +459,14 @@ impl ReassemblyScene {
     /// Create the local subscription as the store holds it, by a request that
     /// passed through no context source.
     pub(crate) async fn create(&self) {
-        self.create_through(&[]).await;
+        self.create_through(None).await;
     }
 
     /// Create the local subscription as the store holds it, by a request that
-    /// had passed through `encountered_sources`: what the transaction of the
-    /// creation owes is owed, and the service is told of it.
-    pub(crate) async fn create_through(&self, encountered_sources: &[ContextSourcePseudonym]) {
-        self.maps.record_creation(encountered_sources);
+    /// came with `incoming_via`: what the transaction of the creation owes is
+    /// owed, and the service is told of it.
+    pub(crate) async fn create_through(&self, incoming_via: Option<&Via>) {
+        self.maps.record_creation(incoming_via);
         self.follow_write().await;
     }
 

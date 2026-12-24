@@ -99,7 +99,7 @@ impl SubscriptionForwardingService {
         // context source, so it carries no `Via` chain of its own.
         let id = self
             .csource_subscriptions
-            .create(&self.live_target, admitted, SubscriptionContext::CoreOnly, &[])
+            .create(&self.live_target, admitted, SubscriptionContext::CoreOnly, None)
             .await?;
         match self.mappings.link_companion(&subscription.id, &id).await {
             Ok(debt) => {
@@ -135,7 +135,7 @@ impl SubscriptionForwardingService {
             let request = companion_request(subscription, &self.receiver)?;
             match self
                 .csource_subscriptions
-                .update(&self.live_target, companion, request, &AdmittedContext::core_only(), &[])
+                .update(&self.live_target, companion, request, &AdmittedContext::core_only(), None)
                 .await
             {
                 Ok(()) => return Ok((companion.clone(), state.debt)), // clone: the state stays with the caller, which reads the rest of it

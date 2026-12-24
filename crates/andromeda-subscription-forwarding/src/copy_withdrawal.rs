@@ -8,7 +8,7 @@
 //! stops matching is so asked again, and nothing it still notifies under the
 //! copy reaches the subscriber.
 
-use crate::{error::SubscriptionForwardingError, mapping::CompanionState, service::SubscriptionForwardingService};
+use crate::{error::SubscriptionForwardingError, mapping::CompanionState, service::SubscriptionForwardingService, source_verdict::SourceVerdict};
 use andromeda_federation::{
     subscription::{SubscriptionForward, SubscriptionForwardAdmission},
     subscription_forward_failure::SubscriptionForwardFailure,
@@ -61,11 +61,16 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// Propagates the ledger and router failures.
-    pub(crate) async fn withdraw_copy(&self, local: &Identifier, registration: &ContextSourceRegistration) -> Result<(), SubscriptionForwardingError> {
+    pub(crate) async fn withdraw_copy(
+        &self,
+        local: &Identifier,
+        registration: &ContextSourceRegistration,
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
+        let mut verdict = SourceVerdict::Ruled;
         for copy in self.withdrawals.withdraw_copy(local, &registration.id).await? {
-            self.delete_withdrawn(registration, &copy.remote_subscription).await?;
+            verdict = verdict.and(self.delete_withdrawn(registration, &copy.remote_subscription).await?);
         }
-        Ok(())
+        Ok(verdict)
     }
 
     /// Take every copy of `local`, whose row still exists, from the mappings and
@@ -126,10 +131,11 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// Propagates the registration-store, ledger and router failures.
-    pub(crate) async fn delete_owed(&self, copy: &ForwardedCopy) -> Result<(), SubscriptionForwardingError> {
+    pub(crate) async fn delete_owed(&self, copy: &ForwardedCopy) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let Some(registration) = self.stored_registration(&copy.registration).await? else {
             debug!(registration = %copy.registration, "registration of a withdrawn copy is gone");
-            return self.forget_withdrawn(&copy.remote_subscription).await;
+            self.forget_withdrawn(&copy.remote_subscription).await?;
+            return Ok(SourceVerdict::Ruled);
         };
         self.delete_withdrawn(&registration, &copy.remote_subscription).await
     }
@@ -140,27 +146,35 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// Propagates the ledger and router failures.
-    pub(crate) async fn delete_withdrawn(&self, registration: &ContextSourceRegistration, remote: &Identifier) -> Result<(), SubscriptionForwardingError> {
+    pub(crate) async fn delete_withdrawn(
+        &self,
+        registration: &ContextSourceRegistration,
+        remote: &Identifier,
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let forwarded = self
             .federation
             .forward_subscription(registration, SubscriptionForward::Delete { remote_id: remote })
             .await;
         let Some(failure) = forwarded.failure() else {
-            return self.forget_withdrawn(remote).await;
+            self.forget_withdrawn(remote).await?;
+            return Ok(SourceVerdict::Ruled);
         };
         match withdrawal_fate(&failure) {
             WithdrawalFate::Ended => {
                 debug!(registration = %registration.id, %remote, %failure, "the source holds no reduced subscription copy to delete");
-                self.forget_withdrawn(remote).await
+                self.forget_withdrawn(remote).await?;
+                Ok(SourceVerdict::Ruled)
             }
             WithdrawalFate::Refused => {
                 warn!(registration = %registration.id, %remote, %failure, "the source deletes no subscription; it keeps the reduced copy until its registration changes");
                 self.router.unregister(remote).await?;
-                self.withdrawals.suspend_withdrawal(remote).await
+                self.withdrawals.suspend_withdrawal(remote).await?;
+                Ok(SourceVerdict::Ruled)
             }
             WithdrawalFate::Open => {
                 warn!(registration = %registration.id, %remote, %failure, "reduced subscription copy could not be deleted at the source; it is deleted later");
-                self.withdrawals.postpone_withdrawal(remote).await
+                self.withdrawals.postpone_withdrawal(remote).await?;
+                Ok(SourceVerdict::Withheld)
             }
         }
     }

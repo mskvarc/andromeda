@@ -2,6 +2,7 @@
 
 use andromeda_configuration::schema::db_name_prefix::DbNamePrefixError;
 use andromeda_context_space::snapshot_key::SnapshotKeyError;
+use andromeda_http_headers::via::ViaParseError;
 use andromeda_json_literal::admission::JsonLiteralError;
 use andromeda_ngsi_ld_entity::refusal::EntityRefusal;
 use andromeda_ngsi_ld_geometry::geojson::GeometryError;
@@ -50,6 +51,9 @@ pub(crate) enum UpgradeTestError {
     /// A context source pseudonym the test names is not one.
     #[error("a context source pseudonym could not be read")]
     Pseudonym(#[from] ContextSourcePseudonymError),
+    /// A hop of a `Via` chain the test names is not one.
+    #[error("a hop of a `Via` chain could not be read")]
+    Via(#[from] ViaParseError),
     /// The broker's Snapshot store refused a step.
     #[error("the snapshot store failed")]
     Snapshot(#[from] SnapshotError),

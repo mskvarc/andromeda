@@ -1,0 +1,40 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/statements.rs
+---
+SELECT
+  "o"."debt_key",
+  EXISTS (
+    SELECT
+      1
+    FROM
+      "subscription_placement_terms"
+    WHERE
+      (
+        "m"."local_subscription_key",
+        "m"."registration_id"
+      ) > (
+        "copies_owed_to",
+        COALESCE("copies_owed_to_registration_id", $1)
+      )
+      AND "m"."local_subscription_key" <= "last_subscription_key"
+      AND (
+        "is_owed_to_every_copy"
+        OR EXISTS (
+          SELECT
+            1
+          FROM
+            "subscriptions"
+          WHERE
+            "subscriptions"."subscription_key" = "m"."local_subscription_key"
+            AND "subscriptions"."split_entities" IS NULL
+        )
+      )
+  ) AS "is_still_owed_the_terms"
+FROM
+  "forwarded_subscriptions" AS "m"
+  LEFT JOIN "forwarded_subscription_redirects" AS "o" ON "o"."local_subscription_key" = "m"."local_subscription_key"
+  AND "o"."registration_id" = "m"."registration_id"
+WHERE
+  "m"."remote_subscription_id" = $2
+1: String ''
+2: String 'urn:ngsi-ld:Subscription:remote'

@@ -195,8 +195,8 @@ async fn a_copy_at_a_registration_that_takes_no_update_is_placed_again() {
 /// A send that got no answer in time may have left the copy at the source, and
 /// the source answers the copy sent again with `AlreadyExists`. What it holds is
 /// what the earlier send left. A change of the terms since then is owed to the
-/// claimed copy like to any other, so the settled copy still owes it and the
-/// pass updates it. Without a change the earlier send is what a later one would
+/// claimed copy like to any other, so the pass that settles the copy updates it
+/// too. Without a change the earlier send is what a later one would
 /// be, and the copy owes nothing.
 #[tokio::test]
 async fn a_copy_its_source_already_held_when_its_claim_settled_owes_what_changed_since() {
@@ -223,7 +223,6 @@ async fn a_copy_its_source_already_held_when_its_claim_settled_owes_what_changed
         scene.maps().make_due();
         scene.settle_overdue().await.expect("the pass runs");
         pretty_assertions::assert_eq!(scene.maps().placement_at(&identifier(SOURCE)), PlacementStanding::Settled);
-        pretty_assertions::assert_eq!(scene.maps().owes(&placed_copy()), changed);
 
         scene.maps().make_due();
         scene.settle_overdue().await.expect("the pass runs");
@@ -248,6 +247,7 @@ async fn an_update_of_the_subscription_settles_what_the_companion_and_the_copy_o
     let scene = scene_holding_the_copy(&source.stored(), json!({})).await;
 
     scene.adopt_terms_in_force().await.expect("the receiver is adopted");
+    scene.owe_adopted_terms().await.expect("the terms are owed");
     scene.update().await;
 
     assert!(!scene.maps().owes(&RedirectTarget::Companion));
@@ -260,13 +260,17 @@ async fn an_update_of_the_subscription_settles_what_the_companion_and_the_copy_o
 /// An expired subscription takes part in no distributed operation (clause
 /// 5.8.1.4). Its expiry withdraws its copies, and one that was cut off before it
 /// did leaves them owed, so the pass withdraws them and the companion instead of
-/// putting the update off, and nothing stays owed.
+/// putting the update off. A later one deletes them at their sources, and nothing
+/// stays owed.
 #[tokio::test]
 async fn the_copies_an_expired_subscription_still_owes_are_withdrawn() {
     let source = SubscribingSource::start(&identifier(SOURCE)).await.advertising_updates();
     let scene = scene_holding_the_copy(&source.stored(), json!({"status": "expired"})).await;
 
     scene.adopt_terms_in_force().await.expect("the receiver is adopted");
+    scene.settle_overdue().await.expect("the pass runs");
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), vec![identifier(PLACED)]);
+    scene.maps().make_due();
     scene.settle_overdue().await.expect("the pass runs");
 
     pretty_assertions::assert_eq!(source.updated().await, Vec::<(String, Value)>::new());
@@ -342,13 +346,15 @@ async fn a_copy_placed_under_another_split_default_is_updated_to_the_one_in_forc
     }
 }
 
-/// A change of the terms owes every copy at once, and a pass sends a page of
-/// them, so the sources are reached at the pace of the passes. A broker that
-/// starts again in between adopts the same terms and goes on with the rest.
+/// A change of the terms puts every copy behind at once. A pass goes through them
+/// page after page while the sources answer, and sends each one update.
 #[tokio::test]
-async fn a_pass_updates_one_page_of_the_owed_copies_and_the_next_one_goes_on() {
+async fn a_pass_goes_on_until_every_copy_holds_the_adopted_terms() {
+    /// More copies than a pass owes their update at once.
+    const COPIES: usize = 401;
+
     let source = SubscribingSource::start(&identifier(SOURCE)).await.advertising_updates();
-    let registrations: Vec<_> = (0..101)
+    let registrations: Vec<_> = (0..COPIES)
         .map(|number| source.stored_under(&identifier(&format!("urn:ngsi-ld:ContextSourceRegistration:numbered-{number}"))))
         .collect();
     let copies = registrations
@@ -366,15 +372,56 @@ async fn a_pass_updates_one_page_of_the_owed_copies_and_the_next_one_goes_on() {
     })
     .await;
 
-    scene.adopt_terms_in_force().await.expect("the terms are adopted");
-    scene.settle_overdue().await.expect("the pass runs");
-    pretty_assertions::assert_eq!(source.updated().await.len(), 100);
+    for _ in 0..2 {
+        scene.adopt_terms_in_force().await.expect("the terms are adopted");
+        scene.settle_overdue().await.expect("the pass runs");
+        let mut updated: Vec<String> = source.updated().await.into_iter().map(|(path, _)| path).collect();
+        pretty_assertions::assert_eq!(updated.len(), COPIES);
+        updated.sort_unstable();
+        updated.dedup();
+        pretty_assertions::assert_eq!(updated.len(), COPIES, "each copy is updated once");
+    }
+}
 
-    scene.adopt_terms_in_force().await.expect("the terms are adopted again");
+/// What a client changed is sent before the copies a change of the terms put
+/// behind, and a source that gives no verdict on one of those is sent no other in
+/// the same pass, however many it holds.
+#[tokio::test]
+async fn an_owed_update_goes_before_the_copies_of_earlier_terms() {
+    let refusing = SubscribingSource::start_updating(&identifier(SOURCE), ResponseTemplate::new(503))
+        .await
+        .advertising_updates();
+    let answering = SubscribingSource::start(&identifier(SOURCE)).await.advertising_updates();
+    let numbered = |number: usize| identifier(&format!("urn:ngsi-ld:ContextSourceRegistration:numbered-{number}"));
+    let registrations = vec![
+        refusing.stored_under(&numbered(0)),
+        answering.stored_under(&numbered(1)),
+        answering.stored_under(&numbered(2)),
+    ];
+    let copies = (0..3)
+        .map(|number| ForwardedCopy {
+            registration: numbered(number),
+            remote_subscription: identifier(&format!("urn:ngsi-ld:Subscription:numbered-{number}")),
+        })
+        .collect();
+    let scene = ReassemblyScene::start(SceneSpec {
+        registrations,
+        copies,
+        ..SceneSpec::default()
+    })
+    .await;
+
+    scene.adopt_terms_in_force().await.expect("the terms are adopted");
+    scene.maps().owe_registration_update(&numbered(2));
+    scene.maps().make_due();
     scene.settle_overdue().await.expect("the pass runs");
-    let mut updated: Vec<String> = source.updated().await.into_iter().map(|(path, _)| path).collect();
-    pretty_assertions::assert_eq!(updated.len(), 101);
-    updated.sort_unstable();
-    updated.dedup();
-    pretty_assertions::assert_eq!(updated.len(), 101, "each copy is updated once");
+
+    let paths: Vec<String> = answering.updated().await.into_iter().map(|(path, _)| path).collect();
+    pretty_assertions::assert_eq!(
+        paths.first(),
+        Some(&copy_path("urn:ngsi-ld:Subscription:numbered-2")),
+        "the changed registration first: {paths:?}"
+    );
+    pretty_assertions::assert_eq!(refusing.updated().await.len(), 1);
+    assert!(scene.maps().owes(&RedirectTarget::CopyAt(numbered(0))), "what it did not rule on stays owed");
 }

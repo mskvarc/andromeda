@@ -20,12 +20,9 @@ use andromeda_http_extraction::{
     response_context_request::ResponseContextRequest,
     tenant_state::ExistingTenantState,
     typed_path::TypedPath,
-    via::IncomingVia,
 };
-use andromeda_http_headers::via::Via;
 use andromeda_http_response::{problem_response::ProblemResponse, rendered_response::RenderedResponse, single::NgsiLdResponse};
 use andromeda_jsonld::user_context_admission::admit_user_context;
-use andromeda_ngsi_ld_lexicon::context_source_pseudonym::ContextSourcePseudonym;
 use andromeda_ngsi_ld_model::subscription_request::SubscriptionRequest;
 use andromeda_ngsi_ld_render::subscription::SubscriptionView;
 use andromeda_ngsi_ld_request::{empty::EmptyParams, subscription_listing::SubscriptionListParams, sys_attrs_parameters::SysAttrsParams};
@@ -46,7 +43,6 @@ pub(crate) async fn create(
     tenant: CsourceSubscriptionTenantStateOrCreate,
     OriginalUri(uri): OriginalUri,
     api_root: ApiRoot,
-    IncomingVia(incoming_via): IncomingVia,
     locator: ResourceLocator,
     JsonLd { body, context }: JsonLd<SubscriptionRequest>,
 ) -> Result<Response, ProblemResponse> {
@@ -59,9 +55,6 @@ pub(crate) async fn create(
         .await?;
     let AdmittedCreate { context, admitted } = admitted_create(&state.admission.csource_subscriptions, body, context, &uri).await?;
     let service = &state.csource_subscriptions;
-    // Table 6.3.18-2: the created subscription must not forward a companion copy
-    // back to any context source its request already passed through.
-    let encountered_sources: Vec<ContextSourcePseudonym> = incoming_via.iter().flat_map(Via::pseudonyms).cloned().collect();
 
     let id = service
         .create(
@@ -71,7 +64,9 @@ pub(crate) async fn create(
                 context: &context,
                 host: &state.context_hosting.for_request(&api_root),
             },
-            &encountered_sources,
+            // A subscription to registrations is placed at no context source, so
+            // the chain its request came with (clause 6.3.18) decides nothing.
+            None,
         )
         .await
         .with_subscription_instance(&uri)?;
@@ -157,7 +152,7 @@ pub(crate) async fn update(
     let service = &state.csource_subscriptions;
 
     service
-        .update(&state.live_target, &subscription_id, request, &context, &[])
+        .update(&state.live_target, &subscription_id, request, &context, None)
         .await
         .with_subscription_instance(&uri)?;
 

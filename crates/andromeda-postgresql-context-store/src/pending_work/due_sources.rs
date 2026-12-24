@@ -15,7 +15,7 @@
 
 use crate::{
     snapshot::{reap::orphan_branch_keys_statement, status_code::stored_status as stored_snapshot_status},
-    subscription_forwarding::terms_statements::is_split_by_default,
+    subscription_forwarding::terms_statements::{is_split_by_default, owed_terms_select},
     subscription_store::status_code::status_is_not,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -189,7 +189,7 @@ pub(crate) fn obligations_select(forwarding: Option<&PlacementTerms>) -> SelectS
 /// copies under `terms`: a copy placement no answer settled is sent again once
 /// its claim's lease ends, a companion or copy owed an update is sent it and a
 /// withdrawn copy is deleted when either falls due, and terms other than the
-/// ones adopted last are adopted at once. A copy whose update or deletion has no
+/// ones adopted last are adopted at once and carried to what was placed before. A copy whose update or deletion has no
 /// instant it is due at is no obligation.
 fn forwarding_due(terms: &PlacementTerms) -> [SimpleExpr; 5] {
     [
@@ -201,11 +201,10 @@ fn forwarding_due(terms: &PlacementTerms) -> [SimpleExpr; 5] {
     ]
 }
 
-/// A scalar subquery that is now while `terms` are not the ones adopted last.
+/// A scalar subquery that is now while `terms` are not the ones adopted last, or
+/// a companion or copy placed under earlier ones may still have to be owed them.
 fn terms_change_due(terms: &PlacementTerms) -> SimpleExpr {
-    let adopted = Query::select()
-        .expr(Expr::val(1))
-        .from(SubscriptionPlacementTerms::Table)
+    let adopted = owed_terms_select()
         .and_where(Expr::col(SubscriptionPlacementTerms::IsSplitByDefault).eq(is_split_by_default(terms)))
         .and_where(Expr::col(SubscriptionPlacementTerms::Receiver).eq(terms.receiver.url().as_str()))
         .to_owned();
@@ -549,14 +548,15 @@ mod tests {
 
     /// Terms other than the ones adopted last owe companions or copies an
     /// update, so the tenant is due at once to adopt them, a dormant one
-    /// included.
+    /// included. It stays due until each of those is owed it.
     #[test]
     fn the_probe_is_due_now_while_the_placement_terms_are_not_the_ones_adopted_last() {
         let sql = obligations_sql();
         assert!(
             sql.contains(concat!(
                 r#"(SELECT NOW() WHERE NOT EXISTS(SELECT 1 FROM "subscription_placement_terms" "#,
-                r#"WHERE "is_split_by_default" = FALSE AND "receiver" = 'http://broker-a:1056/ngsi-ld/andromeda/v1/notifications'))"#
+                r#"WHERE "companions_owed_to" IS NULL AND "copies_owed_to" IS NULL "#,
+                r#"AND "is_split_by_default" = FALSE AND "receiver" = 'http://broker-a:1056/ngsi-ld/andromeda/v1/notifications'))"#
             )),
             "{sql}"
         );
