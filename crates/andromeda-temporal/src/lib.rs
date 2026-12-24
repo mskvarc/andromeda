@@ -15,7 +15,7 @@ mod answered_fixture;
 mod answered_history;
 /// The Scope events the Context Sources answered of one Entity, placed on an axis.
 pub mod answered_scope;
-/// How the inputs of one aggregation group disagree in meaning.
+/// What the temporal machinery takes from its configuration.
 pub mod configured_policy;
 
 /// Typed, durable consequences for queued temporal append.
@@ -53,6 +53,8 @@ mod grouping_depth;
 pub mod held_part;
 /// The clause 4.21 projection of the Temporal Evolutions a read gathered.
 mod history_projection;
+/// Narrowing the part one source holds as the source would have.
+mod holder_narrowing;
 /// The entities a split query's hops reach, read over its window.
 mod hop_targets;
 /// The Scope a split query's scope filter reads in force when its window

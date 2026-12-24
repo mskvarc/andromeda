@@ -48,6 +48,18 @@ pub(crate) struct ReceivedTemporalAnswer<E> {
     /// The entities the source first answered over the rest of the window, past an
     /// answer that had left them out.
     pub(crate) late: Vec<Identifier>,
+    /// Where the filters of the query leave out instances of what is answered.
+    pub(crate) filtering: InstanceFiltering,
+}
+
+/// Where the filters of a temporal query leave out instances of a source's part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InstanceFiltering {
+    /// At the source, which was asked with the filters.
+    AtTheSource,
+    /// At the reader: the source was asked for the history of the entities the
+    /// filters select, without them.
+    LeftToTheReader,
 }
 
 impl<E> LinkedAnswer for ReceivedTemporalAnswer<E> {
@@ -136,6 +148,7 @@ impl FederationService {
                 linked_map,
                 partial_pages: partial_page.into_iter().collect(),
                 late: Vec::new(),
+                filtering: InstanceFiltering::AtTheSource,
             })
         };
         match outcome {

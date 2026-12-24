@@ -185,7 +185,7 @@ impl KeyedRendering<'_> {
         interval.map_or(Cow::Borrowed(self.params), |interval| {
             // clone: the response is still ranged over the window the client asked for
             let mut params = self.params.clone();
-            params.set_interval(interval);
+            params.read_on_over(interval);
             Cow::Owned(params)
         })
     }

@@ -50,6 +50,7 @@ pub(crate) async fn forward_in_effect_probes(
         filters,
         reach: _,
         round: _,
+        narrowing: _,
     } = sources;
     // The probes forward the client's `q` as written, which each source reads
     // as its own configuration does; the negotiated level decides this

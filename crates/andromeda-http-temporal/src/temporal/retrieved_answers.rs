@@ -319,6 +319,7 @@ mod tests {
                 failing: named(failing),
                 asked: Vec::new(),
                 linked: LinkedPages::default(),
+                unfiltered: Vec::new(),
             },
         }
     }

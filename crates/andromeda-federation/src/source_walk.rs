@@ -1537,6 +1537,17 @@ mod tests {
         asked: TemporalAnswer,
         scope: ScopeStanding,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
+        walk_split(service, parameters, instances, asked, (scope, SplitEntities::Split)).await
+    }
+
+    /// [`walk_with_scope`] of a query whose entities `split` says the parts of.
+    async fn walk_split(
+        service: &FederationService,
+        parameters: &str,
+        instances: u32,
+        asked: TemporalAnswer,
+        (scope, split): (ScopeStanding, SplitEntities),
+    ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
         let query: TemporalQueryParameters =
             serde_urlencoded::from_str(&format!("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z{parameters}")).expect("a valid temporal query");
         let entities = ResultBudget::new(limits(100, u32::MAX));
@@ -1556,7 +1567,7 @@ mod tests {
                 &ContextTarget::Live,
                 ForwardTemporalQueryRequest {
                     client_query: &query,
-                    split: SplitEntities::Split,
+                    split,
                     context: &context,
                     operation: ForwardingOperation::QueryTemporalEntity,
                     triggering: TriggeringRequest::default(),
@@ -1661,6 +1672,119 @@ mod tests {
                     "{label}"
                 );
             }
+        }
+    }
+
+    /// The answers of a source that holds the vehicles 1 and 2 with a speed on each of
+    /// `speeds` and stops at the 9th, to a query with a filter, and to the requests for
+    /// the history of what it selects.
+    fn filtered_answers(selection: ResponseTemplate) -> [ResponseTemplate; 4] {
+        let page = |status, entities: &[sonic_rs::Value]| {
+            ResponseTemplate::new(status).set_body_raw(sonic_rs::to_vec(entities).expect("the page serializes"), "application/json")
+        };
+        let cut = |entities: &[sonic_rs::Value]| {
+            page(StatusCode::PARTIAL_CONTENT, entities).insert_header("content-range", "DateTime 2020-01-01T00:00:00Z-2020-01-09T00:00:00Z/*")
+        };
+        [
+            cut(&[scoped_vehicle(1, &[], &[8])]),
+            selection,
+            cut(&[scoped_vehicle(1, &[], &[7, 8, 9])]),
+            page(StatusCode::OK, &[scoped_vehicle(1, &[], &[9, 10]), scoped_vehicle(2, &[], &[20])]),
+        ]
+    }
+
+    /// Clause 5.7.4.4 selects an entity by its instances in the interval of the query.
+    /// A source that stops short is asked which entities it selects, one it left out
+    /// of its answer among them, and for their whole history without the filter.
+    #[tokio::test]
+    async fn a_filter_selects_over_the_window_of_the_query_alone() {
+        let source = source().await;
+        let selection = ResponseTemplate::new(200).set_body_raw(
+            r#"[{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle"},{"id":"urn:ngsi-ld:Vehicle:2","type":"Vehicle"}]"#,
+            "application/json",
+        );
+        answer_in_turn(&source, "GET", TEMPORAL_PATH, filtered_answers(selection)).await;
+        let service = service(registration(&source, &["queryTemporal"]));
+        let asked = (ScopeStanding::LeftOut, SplitEntities::Complete);
+        let outcome = walk_split(&service, "&q=speed%3E7", 5, TemporalAnswer::Instances, asked)
+            .await
+            .expect("each of the five instances the history holds is charged once");
+        let speeds: Vec<usize> = outcome.results[0].entities.iter().map(TemporalHistory::instance_count).collect();
+        pretty_assertions::assert_eq!(speeds, [4, 1]);
+        pretty_assertions::assert_eq!(outcome.sources.unfiltered, [0]);
+        assert!(outcome.results[0].warnings.is_empty() && outcome.results[0].partial_pages.is_empty());
+        let received = received(&source).await;
+        let queries: Vec<Option<&str>> = received.iter().map(|request| request.url.query()).collect();
+        let (window, rest) = ("timerel=after&timeAt=2019-01-01T00%3A00%3A00Z", "timerel=after&timeAt=2020-01-09T00%3A00%3A00Z");
+        let selected = "id=urn%3Angsi-ld%3AVehicle%3A1%2Curn%3Angsi-ld%3AVehicle%3A2";
+        pretty_assertions::assert_eq!(
+            queries,
+            [
+                format!("type=Vehicle&limit=1000&q=speed%3E7&{window}&options=sysAttrs"),
+                format!("type=Vehicle&limit=1000&q=speed%3E7&{window}&options=sysAttrs&pick=id%2Ctype&lastN=1"),
+                format!("type=Vehicle&limit=1000&{window}&options=sysAttrs&{selected}"),
+                format!("type=Vehicle&limit=1000&options=sysAttrs&{selected}&{rest}"),
+            ]
+            .iter()
+            .map(|query| Some(query.as_str()))
+            .collect::<Vec<_>>()
+        );
+    }
+
+    /// Clause 4.12: what a request holds is bounded, so an instance asked for again counts
+    /// once. The filtered answer of a source counts no more once its history takes its
+    /// place, and a history given up for that answer counts no more either.
+    #[tokio::test]
+    async fn an_instance_asked_for_again_is_charged_once() {
+        // Identifiers of `width` digits: more than one URL has room for where they are long.
+        let named = |count: u32, width: usize| {
+            let entities: Vec<sonic_rs::Value> = (1..=count)
+                .map(|number| json!({"id": format!("urn:ngsi-ld:Vehicle:{number:0width$}"), "type": "Vehicle"}))
+                .collect();
+            ResponseTemplate::new(StatusCode::OK).set_body_raw(sonic_rs::to_vec(&entities).expect("JSON"), "application/json")
+        };
+        let whole =
+            ResponseTemplate::new(StatusCode::OK).set_body_raw(sonic_rs::to_vec(&[scoped_vehicle(1, &[], &[7, 8, 9])]).expect("JSON"), "application/json");
+        let [first, _, cut, rest] = filtered_answers(named(2, 1));
+        let given_up = [first.clone(), named(90, 100), whole, failure(StatusCode::INTERNAL_SERVER_ERROR)];
+        for (answers, maximum, gathered) in [
+            ([first.clone(), named(2, 1), cut.clone(), rest.clone()], 5, Some(5)),
+            ([first, named(2, 1), cut, rest], 4, None),
+            (given_up, 3, Some(1)),
+        ] {
+            let source = source().await;
+            answer_in_turn(&source, "GET", TEMPORAL_PATH, answers).await;
+            let service = service(registration(&source, &["queryTemporal"]));
+            let asked = (ScopeStanding::LeftOut, SplitEntities::Complete);
+            let walked = walk_split(&service, "&q=speed%3E7", maximum, TemporalAnswer::Instances, asked).await;
+            let held = walked.map(|outcome| outcome.results[0].entities.iter().map(TemporalHistory::instance_count).sum::<usize>());
+            pretty_assertions::assert_eq!(held.ok(), gathered, "with room for {maximum}");
+        }
+    }
+
+    /// A source that fails to say which entities it selects, or stops short of naming
+    /// them all, leaves its first answer, which is complete up to where it stopped
+    /// (clause 6.3.10).
+    #[tokio::test]
+    async fn a_source_that_names_no_selection_leaves_its_first_answer() {
+        let some = ResponseTemplate::new(StatusCode::PARTIAL_CONTENT)
+            .set_body_raw(sonic_rs::to_vec(&[scoped_vehicle(1, &[], &[20])]).expect("JSON"), "application/json")
+            .insert_header("Content-Range", "DateTime 2020-01-20T00:00:00Z-2020-01-20T00:00:00Z/1");
+        for (selection, warnings) in [(failure(StatusCode::INTERNAL_SERVER_ERROR), 2), (some, 1)] {
+            let source = source().await;
+            answer_in_turn(&source, "GET", TEMPORAL_PATH, filtered_answers(selection)).await;
+            let service = service(registration(&source, &["queryTemporal"]));
+            let asked = (ScopeStanding::LeftOut, SplitEntities::Complete);
+            let outcome = walk_split(&service, "&scopeQ=/a", 7, TemporalAnswer::Instances, asked)
+                .await
+                .expect("the walk is within its budget");
+            let [answer] = outcome.results.as_slice() else {
+                panic!("one source answers");
+            };
+            pretty_assertions::assert_eq!(answer.entities.iter().map(TemporalHistory::instance_count).collect::<Vec<_>>(), [1]);
+            pretty_assertions::assert_eq!((answer.warnings.len(), answer.partial_pages.len()), (warnings, 1));
+            pretty_assertions::assert_eq!(outcome.sources.unfiltered, Vec::<usize>::new());
+            pretty_assertions::assert_eq!(received(&source).await.len(), 2);
         }
     }
 

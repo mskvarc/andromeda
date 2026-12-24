@@ -7,9 +7,10 @@ use crate::temporal::{
     ForwardTemporalQueryRequest,
     ForwardingOperation,
     ProblemResponse,
+    ResultInstanceExt,
     TemporalQueryParameters,
     aggregate_gap::AggregateGap,
-    query::{admission::AdmittedQuery, part_evidence::PartEvidence, source_periods::LatestAnswers},
+    query::{admission::AdmittedQuery, holder_narrowing::HolderNarrowing, part_evidence::PartEvidence, source_periods::LatestAnswers},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity_map::reuse::EntityMapUse;
@@ -114,6 +115,9 @@ pub(crate) struct TemporalForwarding<'a> {
     pub(crate) reach: HistoryReach,
     /// Which request of the read is forwarded.
     pub(crate) round: ForwardingRound<'a>,
+    /// The client's query, whose filters leave out instances of a source's part here
+    /// where the source was read past its first answer without them.
+    pub(crate) narrowing: &'a HolderNarrowing<'a>,
 }
 
 /// Which of the requests one temporal query sends its sources is forwarded.
@@ -140,6 +144,7 @@ impl<'a> TemporalForwarding<'a> {
         headers: &'a HeaderMap,
         split: SplitEntities,
         reach: HistoryReach,
+        narrowing: &'a HolderNarrowing<'a>,
     ) -> TemporalForwarding<'a> {
         TemporalForwarding {
             forwarding,
@@ -152,6 +157,7 @@ impl<'a> TemporalForwarding<'a> {
             filters: &admitted.registration_filters,
             reach,
             round: ForwardingRound::First,
+            narrowing,
         }
     }
 }
@@ -230,7 +236,7 @@ pub(crate) fn too_many_results(exceeded: ResultBudgetExceeded, instance: &Uri) -
 /// # Errors
 ///
 /// The clause 4.12 `TooManyResults` refusal when the sources' answers exceed
-/// the budget,
+/// the budget, the classified failure of narrowing an answer as its source would have,
 /// and the Table 6.4.3.2-3 `NotImplemented` answer when the one source holding
 /// all the data declined the requested representation and is not asked for its
 /// instances instead.
@@ -250,6 +256,7 @@ pub(crate) async fn forward_temporal_history(
         filters,
         reach,
         round,
+        narrowing,
     } = sources;
     if scope == QueryScope::Local {
         return Ok(None);
@@ -297,7 +304,12 @@ pub(crate) async fn forward_temporal_history(
             },
         )
         .await;
-    let outcome = forwarding_outcome(forwarded, instance)?;
+    let mut outcome = forwarding_outcome(forwarded, instance)?;
+    // Boxed: every read of the query that asks the sources would carry it inline.
+    Box::pin(narrowing.narrow(params, &outcome.sources.unfiltered, &mut outcome.results))
+        .await
+        .with_instance(instance)?;
+    let outcome = outcome;
     match (outcome.sources.single_source_status, refused) {
         (Some(status), RefusedAggregate::Reported) => Err(single_source_declined(status, instance)),
         (declined, RefusedAggregate::Reported | RefusedAggregate::AskedAgain) => Ok(Some(ForwardedHistory {

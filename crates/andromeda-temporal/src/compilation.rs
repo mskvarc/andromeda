@@ -118,6 +118,7 @@ impl TemporalService {
                     .build(),
             )
             .window(params.window()?)
+            .continued(params.continued())
             .instances(
                 InstanceSelection::builder()
                     .attr_filter(attr_filter)
@@ -351,10 +352,33 @@ mod tests {
             grouping::{compiled_grouping::CompiledGrouping, grouping_error::GroupingError},
             instance_page::InstancePage,
             period_budget::PeriodBudget,
+            window::TimeInterval,
         },
     };
     use andromeda_ngsi_ld_request::{error::ParameterError, query::temporal::TemporalQueryParameters};
     use std::num::{NonZeroU32, NonZeroU64};
+
+    /// Clause 5.7.4.4: a page over the rest of the window reads its instances alone,
+    /// and its filters the interval the query was asked with.
+    #[tokio::test]
+    async fn a_page_over_the_rest_of_the_window_is_filtered_over_all_of_it() {
+        let after = |instant: &str| TimeInterval::After(instant.parse().expect("a valid instant"));
+        let written = "type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00Z&q=speed%3E5";
+        let mut params = admitted(serde_urlencoded::from_str::<TemporalQueryParameters>(written).expect("a valid temporal query"));
+        params.read_on_over(after("2024-02-01T00:00:00Z"));
+        let context = ContextSpec::none();
+        let reading = QueryReading {
+            context: &context,
+            language_targeting: LanguageTargeting::Specification,
+        };
+        let service = service(StubBroker::new([]));
+        let compiled = service
+            .compile_temporal_query(&params, reading, AttrsAdmission::ReifiedScopeAdmitted)
+            .await
+            .expect("the query compiles");
+        assert_eq!(compiled.window.interval, after("2024-02-01T00:00:00Z"));
+        assert_eq!(compiled.filtered_interval(), after("2024-01-01T00:00:00Z"));
+    }
 
     /// `aggrGroupBy=<raw>` compiled under the core context, with `jsonKeys`
     /// naming `declared`.

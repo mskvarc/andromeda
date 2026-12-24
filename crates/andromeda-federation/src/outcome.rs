@@ -5,7 +5,7 @@ use crate::{
     asked_source::AskedSource,
     error::FederationError,
     linked_pages::LinkedPages,
-    partial_page::{PartialPage, nearest_range_end},
+    partial_page::{PartialPage, nearest_range_end, says_where_it_stops},
     remote_effect::RemoteEffect,
     source_continuation::SourceContinuation,
     source_read_warning::SourceReadWarning,
@@ -270,6 +270,10 @@ pub struct MatchedSources {
     pub asked: Vec<AskedSource>,
     /// The next pages the sources of a temporal read of one explicit page named.
     pub linked: LinkedPages,
+    /// The places among the results of the answers that hold the history of the
+    /// entities the query selects without its filters, which leave out instances of
+    /// the Attributes they name: the reader narrows each of them as its source would.
+    pub unfiltered: Vec<usize>,
 }
 
 /// The result of forwarding a read: what each registration answered, and what
@@ -289,14 +293,7 @@ impl<T> ForwardReadOutcome<T> {
     pub fn empty() -> ForwardReadOutcome<T> {
         ForwardReadOutcome {
             results: Vec::new(),
-            sources: MatchedSources {
-                registrations: 0,
-                single_source_status: None,
-                refusing: Vec::new(),
-                failing: Vec::new(),
-                asked: Vec::new(),
-                linked: LinkedPages::default(),
-            },
+            sources: MatchedSources::default(),
         }
     }
 }

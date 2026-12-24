@@ -224,6 +224,7 @@ pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>, m
             failing,
             asked: Vec::new(),
             linked: LinkedPages::default(),
+            unfiltered: Vec::new(),
         },
     }
 }

@@ -46,6 +46,11 @@ impl InstanceBudget {
         }
     }
 
+    /// Give back `instances` charged before, which the query no longer holds.
+    pub fn release(&self, instances: usize) {
+        self.gathered.fetch_sub(u64::try_from(instances).unwrap_or(u64::MAX), Ordering::Relaxed);
+    }
+
     /// Charge `instances` newly gathered instances against the budget.
     ///
     /// # Errors

@@ -17,10 +17,10 @@ use url::{Url, form_urlencoded};
 pub(crate) const FORWARDED_URL_BUDGET: usize = 8_192;
 
 /// The bytes a comma takes in a form-encoded value.
-const ENCODED_COMMA_LEN: usize = 3;
+pub(crate) const ENCODED_COMMA_LEN: usize = 3;
 
 /// The bytes `value` takes once form-encoded.
-fn encoded_len(value: &str) -> usize {
+pub(crate) fn encoded_len(value: &str) -> usize {
     form_urlencoded::byte_serialize(value.as_bytes()).map(str::len).sum()
 }
 

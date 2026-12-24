@@ -184,7 +184,7 @@ mod tests {
         history_source::{EvolutionColumns, HistoryBranch, HistoryOf},
         query_names::QueryNames,
     };
-    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::statement_snapshot};
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use pretty_assertions::assert_eq;
     use sea_query::{Alias, Expr, PostgresQueryBuilder, Query, SelectStatement, Value};
@@ -385,6 +385,19 @@ mod tests {
             "represented-filters-a-contributed-entity-read-by-its-key-is-named-by-the-narrowed-identifier",
             statement
         );
+    }
+
+    /// Clause 5.7.4.4 has the filters read the instances in the interval of the query,
+    /// which a page over the rest of it reads the rows of alone.
+    #[test]
+    fn a_page_read_on_over_the_rest_is_filtered_over_the_whole_interval() {
+        let mut rest = with_q("speed>50|brand==\"x\"");
+        rest.continued = Some(rest.window.interval);
+        rest.window.interval = TimeInterval::After("2020-08-01T18:00:00Z".parse().expect("an instant"));
+        let whole = with_q("speed>50|brand==\"x\"");
+        let statement = |compiled: &CompiledTemporalQuery| rendered(compiled).map(|statement| statement_snapshot(&statement));
+        assert_eq!(statement(&rest), statement(&whole));
+        assert_eq!(rest.filtered_interval(), whole.window.interval);
     }
 
     /// An Entity a Context Source contributed to a split query is judged over

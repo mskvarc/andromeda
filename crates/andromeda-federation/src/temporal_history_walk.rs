@@ -10,6 +10,11 @@
 //! again with the window resumed at the instant the answer stopped at, until
 //! no answer is partial or the source leads no further ([`SourceProgress`]).
 //!
+//! A filter selects an entity over the window of the query, and is not asked again
+//! with a part of it: a source that stops short of the end of a filtered answer is
+//! asked which entities it selects, and for their history without the filter from
+//! the start of the window on ([`FilteredQuery`]).
+//!
 //! An entity the source left out of its first answer comes with the Scopes in
 //! force in the rest of the window, so the answer says which those are.
 //!
@@ -20,17 +25,20 @@
 use crate::{
     FederationService,
     alike_reads::AskedRead,
+    fresh_instances::fresh_instances,
     incomplete_answer::history_cut_short,
     partial_page::{PartialPage, nearest_range_end},
     query_forwarding_error::QueryForwardingError,
     read_fan_out::{ForwardedGetConditions, ForwardedRead, SourceAnswer},
-    received_temporal_answer::ReceivedTemporalAnswer,
+    received_temporal_answer::{InstanceFiltering, ReceivedTemporalAnswer},
     result_budget::ResultBudget,
+    selected_history::FilteredQuery,
     source_paging::{HistoryBudget, TemporalAnswer},
     source_progress::{ResumedPass, SourceProgress, WindowReading},
     temporal_answer_reading::ReadTemporalEntity,
 };
 use andromeda_fan_out::bounded::fan_out_unordered;
+use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::{
     identifier::Identifier,
     time::{date_time::NgsiLdDateTime, rendering::instant_text},
@@ -103,12 +111,121 @@ impl FederationService {
         let Some(gathered) = answer.entry.as_mut() else {
             return Ok(answer);
         };
+        let stops_short = nearest_range_end(&gathered.partial_pages, PageDirection::Forward).is_some();
+        let filtered = match asked {
+            TemporalAnswer::Instances if stops_short => first_url.as_ref().and_then(FilteredQuery::of),
+            TemporalAnswer::Instances | TemporalAnswer::AsRequested | TemporalAnswer::Scope => None,
+        };
+        if let Some(filtered) = filtered {
+            self.read_selected(registration, &filtered, gathered, conditions, budget).await?;
+            return Ok(answer);
+        }
         budget.instances.charge(gathered.instance_count())?;
         match asked {
-            TemporalAnswer::Instances => {}
-            TemporalAnswer::AsRequested | TemporalAnswer::Scope => return Ok(answer),
+            TemporalAnswer::Instances => {
+                self.read_on(registration, first_url.as_ref(), gathered, conditions, budget).await?;
+            }
+            TemporalAnswer::AsRequested | TemporalAnswer::Scope => {}
         }
+        Ok(answer)
+    }
+
+    /// Put in the place of `gathered`, which the source stopped short of the end of,
+    /// the history of every entity `filtered` selects over the window, read to its
+    /// end without the filter. Where the source fails one of the requests or stops
+    /// short of naming every entity, or the filter follows a Relationship, `gathered`
+    /// stays, complete up to where it stopped.
+    ///
+    /// # Errors
+    ///
+    /// As [`FederationService::fan_out_history_walk`].
+    async fn read_selected(
+        &self,
+        registration: &ContextSourceRegistration,
+        filtered: &FilteredQuery<'_>,
+        gathered: &mut ReceivedTemporalAnswer<ReadTemporalEntity>,
+        conditions: ForwardedGetConditions<'_>,
+        budget: HistoryBudget<'_>,
+    ) -> Result<(), QueryForwardingError> {
+        if filtered.follows_a_relationship() {
+            return cut_short(registration, gathered, Vec::new(), budget);
+        }
+        let mut selected: IndexSet<Identifier> = gathered.entities.iter().filter_map(|read| read.id.clone()).collect(); // clone: the entities are named in requests of their own
+        match self.read_whole(registration, filtered.selection(), conditions, budget).await? {
+            // An entity the selection does not name may lie past the stop of `gathered`.
+            Ok(Some(selection)) if !selection.partial_pages.is_empty() => return cut_short(registration, gathered, selection.warnings, budget),
+            Ok(selection) => selected.extend(selection.into_iter().flat_map(|answer| answer.entities).filter_map(|read| read.id)),
+            Err(failed) => return cut_short(registration, gathered, failed, budget),
+        }
+        let mut whole: Vec<ReceivedTemporalAnswer<ReadTemporalEntity>> = Vec::new();
+        let mut charged = 0;
+        for history in filtered.histories(&selected.into_iter().collect::<Vec<_>>()) {
+            match self.read_whole(registration, history.clone(), conditions, budget).await? {
+                // clone: every resumed request rewrites the window of the first
+                Ok(Some(mut read)) => {
+                    charged += read.instance_count();
+                    budget.instances.charge(read.instance_count())?;
+                    charged += self.read_on(registration, Some(&history), &mut read, conditions, budget).await?;
+                    whole.push(read);
+                }
+                Ok(None) => {}
+                Err(failed) => {
+                    budget.instances.release(charged);
+                    return cut_short(registration, gathered, failed, budget);
+                }
+            }
+        }
+        gathered.entities.clear();
+        gathered.partial_pages.clear();
+        gathered.filtering = InstanceFiltering::LeftToTheReader;
+        for read in whole {
+            gathered.entities.extend(read.entities);
+            gathered.warnings.extend(read.warnings);
+            gathered.dropped.absorb(read.dropped);
+            gathered.partial_pages.extend(read.partial_pages);
+            gathered.late.extend(read.late);
+        }
+        Ok(())
+    }
+
+    /// Every page of entities the source answers `request` with, `None` for a 404,
+    /// or the warnings of its failure.
+    ///
+    /// The entities are ones the first walk counted, so the request is bounded on its
+    /// own rather than charged to the entity budget a second time.
+    async fn read_whole(
+        &self,
+        registration: &ContextSourceRegistration,
+        request: Url,
+        conditions: ForwardedGetConditions<'_>,
+        budget: HistoryBudget<'_>,
+    ) -> Result<Result<Option<ReceivedTemporalAnswer<ReadTemporalEntity>>, Vec<NgsiLdWarning>>, QueryForwardingError> {
+        let entities = ResultBudget::new(budget.entities.limits());
+        let walked = self
+            .walk_source::<ReceivedTemporalAnswer<ContextualEntity>>(registration, ForwardedRead::Get(Ok(request)), conditions, &entities)
+            .await?;
+        if walked.standing.is_failure() || walked.standing.is_refusal() {
+            return Ok(Err(walked.entry.map_or_default(|answer| answer.warnings)));
+        }
+        Ok(Ok(match walked.entry {
+            Some(answer) => Some(self.read_temporal_answer(answer, EvolutionShape::Instances).await),
+            None => None,
+        }))
+    }
+
+    /// Resume `gathered`, what the source answered `first_url` with, past every
+    /// partial answer until the window is exhausted. Returns how many instances it
+    /// charged.
+    async fn read_on(
+        &self,
+        registration: &ContextSourceRegistration,
+        first_url: Option<&Url>,
+        gathered: &mut ReceivedTemporalAnswer<ReadTemporalEntity>,
+        conditions: ForwardedGetConditions<'_>,
+        budget: HistoryBudget<'_>,
+    ) -> Result<usize, QueryForwardingError> {
         let answered_first = gathered.entities.len();
+        let mut charged = 0;
         let mut progress = SourceProgress::default();
         let mut resumed: Option<ResumedPass> = None;
         let mut window = WindowReading::Honoured;
@@ -139,9 +256,10 @@ impl FederationService {
             };
             let page = self.read_temporal_answer(page, EvolutionShape::Instances).await;
             // The pages of one entity are put together once they are read into
-            // the model, each instance once; what is charged is what the page
-            // carried, the instances at the instant two pages meet included.
-            budget.instances.charge(page.instance_count())?;
+            // the model, each instance once, and so each is charged.
+            let fresh = fresh_instances(&page.entities, &gathered.entities, timeproperty);
+            budget.instances.charge(fresh)?;
+            charged += fresh;
             let pass = ResumedPass {
                 at: stopped_at,
                 direction: PageDirection::Forward,
@@ -155,7 +273,7 @@ impl FederationService {
             gathered.partial_pages.extend(page.partial_pages);
         }
         gathered.late = late_among(&gathered.entities, answered_first);
-        Ok(answer)
+        Ok(charged)
     }
 }
 

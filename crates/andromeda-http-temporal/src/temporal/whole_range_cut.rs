@@ -26,7 +26,7 @@ pub(crate) struct WholeRangeCut {
     stop: PageStop,
     /// The part of the window up to there.
     interval: TimeInterval,
-    /// The client's request over that part.
+    /// The client's request over that part, its filters read over the whole window.
     params: AdmittedTemporalRequest,
 }
 
@@ -39,7 +39,7 @@ impl WholeRangeCut {
         let interval = stop.part_of(params.window().ok()?.interval)?;
         // clone: the response is still ranged over the window the client asked for
         let mut params = params.clone();
-        params.set_interval(interval);
+        params.read_on_over(interval);
         Some(WholeRangeCut { stop, interval, params })
     }
 
@@ -162,8 +162,12 @@ mod tests {
             ("&timerel=between&timeAt=2026-11-06T00:00:00Z&endTimeAt=2026-11-06T10:00:00Z", None),
             ("&timerel=after&timeAt=2026-11-06T00:00:00Z&aggrPeriodDuration=PT1H", None),
         ] {
-            let cut = WholeRangeCut::of(&query(&format!("{COUNTING}{window}")), &answers);
+            let asked = query(&format!("{COUNTING}{window}"));
+            let cut = WholeRangeCut::of(&asked, &answers);
             assert_eq!(cut.as_ref().map(WholeRangeCut::interval), part, "{window}");
+            let filtered = cut.as_ref().and_then(|cut| cut.params().continued());
+            let whole = part.map(|_| asked.window().expect("a readable window").interval);
+            assert_eq!(filtered, whole, "the filters of {window} read all of it");
             let read = cut.map(|cut| cut.params().window().expect("a readable window").interval);
             assert_eq!(read, part, "{window}");
         }

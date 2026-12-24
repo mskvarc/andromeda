@@ -16,7 +16,7 @@ use crate::{
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
     query_forwarding_error::QueryForwardingError,
     read_fan_out::{ForwardedGetConditions, ForwardedRead, expand_registration_targets},
-    received_temporal_answer::ReceivedTemporalAnswer,
+    received_temporal_answer::{InstanceFiltering, ReceivedTemporalAnswer},
     refused_aggregate::RefusedAggregate,
     registration_narrowing::{Narrowing, get_reads},
     registration_selection::{RegistrationSelection, RegistrationServing},
@@ -199,6 +199,9 @@ impl FederationService {
         let late = LateEntities::of(&answers);
         let mut outcome = asked_of.outcome(answers);
         outcome.sources.linked = linked;
+        let left_to_the_reader =
+            |(place, answer): (usize, &ReceivedTemporalAnswer<_>)| (answer.filtering == InstanceFiltering::LeftToTheReader).then_some(place);
+        outcome.sources.unfiltered = outcome.results.iter().enumerate().filter_map(left_to_the_reader).collect();
         Ok((self.answered_temporal(outcome, context, client_query.timeproperty_or_default()).await, late))
     }
 

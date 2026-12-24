@@ -94,6 +94,8 @@ mod forwarding_client;
 mod forwarding_context;
 /// Forwarded URL construction.
 pub mod forwarding_url;
+/// How many instances of a page a walk has not gathered yet.
+mod fresh_instances;
 /// Why a single forwarded request failed as a bad gateway.
 pub mod gateway_failure;
 /// Sending a built request through the pre-send guard.
@@ -207,6 +209,8 @@ mod retrieval_answer;
 pub mod retrieval_holders;
 /// The history of a retrieved entity, read under a bound on its instances.
 pub mod retrieved_history;
+/// Reading a filtered history past the first answer of its source.
+mod selected_history;
 /// One answer read by every registration whose request a context source can't tell apart.
 mod shared_answers;
 /// A source several registrations lead to is asked a read once.

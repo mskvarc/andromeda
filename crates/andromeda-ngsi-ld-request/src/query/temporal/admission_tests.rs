@@ -206,6 +206,37 @@ fn a_derived_query_is_admitted_unfiltered_only_without_a_q() {
     assert!(matches!(AdmittedTemporalRequest::unfiltered(filtered), Err(FilterNotAdmitted)));
 }
 
+/// A page over the rest of the window is of the entities the query selects over the
+/// window it was asked with, however many pages came before (clause 5.7.4.4). A
+/// request made of the query keeps its admission, and one with another `q` is none.
+#[test]
+fn a_query_read_on_over_the_rest_selects_over_the_window_it_was_asked_with() {
+    let asked = |q: &str| {
+        let query = format!("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00Z&q={q}");
+        admitted(
+            TemporalQueryOperation::Query,
+            TemporalJoin::Spec,
+            &query,
+            broker(LanguageTargeting::Specification),
+        )
+        .expect("admitted")
+    };
+    let after = |instant: &str| TimeInterval::After(instant.parse().expect("a valid instant"));
+    let mut query = asked("speed%3E5");
+    pretty_assertions::assert_eq!(query.continued(), None);
+    for rest in ["2024-02-01T00:00:00Z", "2024-03-01T00:00:00Z"] {
+        query.read_on_over(after(rest));
+        pretty_assertions::assert_eq!(query.window().expect("a window").interval, after(rest));
+        pretty_assertions::assert_eq!(query.continued(), Some(after("2024-01-01T00:00:00Z")));
+    }
+    let mut unlisted = query.without_attribute_list();
+    let followed = query.followed_by(&unlisted).expect("the same q");
+    assert!(followed.filter().is_some() && followed.continued() == query.continued());
+    unlisted.q = None;
+    assert!(query.followed_by(&unlisted).expect("no q").filter().is_none());
+    assert!(matches!(query.followed_by(&asked("speed%3E6")), Err(FilterNotAdmitted)));
+}
+
 /// Reading an admitted query over another window, or of the entities it
 /// matched, keeps its `q` and the admission of it.
 #[test]

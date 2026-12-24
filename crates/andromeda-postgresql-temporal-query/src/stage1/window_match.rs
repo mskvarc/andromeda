@@ -14,7 +14,8 @@
 //! fifths of a page's buffer hits where nearly every Evolution matches, over
 //! uncompressed and compressed history alike. An Entity a Context Source
 //! contributed to a split query passes the filters whatever it holds, so the
-//! match stays wherever one did.
+//! match stays wherever one did. It stays on a page over the rest of the
+//! interval of the query too, all of which the geoquery reads.
 
 use crate::{
     alias::{Ah, S},
@@ -55,7 +56,7 @@ impl WindowMatchTest {
             return WindowMatchTest::Tested;
         };
         let attrs = &compiled.instances.attr_filter;
-        if !compiled.contributed.is_empty() || !(attrs.is_empty() || attrs.contains(geo.geoproperty.as_iri())) {
+        if compiled.continued.is_some() || !compiled.contributed.is_empty() || !(attrs.is_empty() || attrs.contains(geo.geoproperty.as_iri())) {
             return WindowMatchTest::Tested;
         }
         WindowMatchTest::ImpliedByGeoquery
@@ -198,6 +199,16 @@ mod tests {
     fn a_split_query_contributing_an_entity_keeps_the_window_match() {
         let mut compiled = within_the_hour();
         compiled.contributed = ContributedEntities::new(ids(&["urn:ngsi-ld:Sensor:1"]), ContributedRendering::Local);
+        assert!(page_match(&compiled).is_some());
+    }
+
+    /// A geoquery is met by an instance anywhere in the interval of the query, which
+    /// says nothing of the rest of it a page is read over.
+    #[test]
+    fn a_geoquery_read_on_over_the_rest_of_the_interval_keeps_the_window_match() {
+        let mut compiled = within_the_hour();
+        compiled.continued = Some(compiled.window.interval);
+        compiled.window.interval = TimeInterval::After(instant("2026-10-18T03:30:00Z"));
         assert!(page_match(&compiled).is_some());
     }
 

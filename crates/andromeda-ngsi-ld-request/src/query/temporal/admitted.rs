@@ -26,12 +26,18 @@ pub struct AdmittedTemporalRequest {
     params: TemporalQueryParameters,
     /// The admission of `params.q`, `None` exactly when `params.q` is.
     filter: Option<AdmittedFilter>,
+    /// The interval the query was asked with, where `params` read the rest of it.
+    continued: Option<TimeInterval>,
 }
 
 impl AdmittedTemporalRequest {
     /// The parameters `filter` admitted the `q` of.
     pub(crate) const fn admitted(params: TemporalQueryParameters, filter: Option<AdmittedFilter>) -> AdmittedTemporalRequest {
-        AdmittedTemporalRequest { params, filter }
+        AdmittedTemporalRequest {
+            params,
+            filter,
+            continued: None,
+        }
     }
 
     /// The query of `params`, which name no `q` for an admission to cover.
@@ -42,8 +48,27 @@ impl AdmittedTemporalRequest {
     pub fn unfiltered(params: TemporalQueryParameters) -> Result<AdmittedTemporalRequest, FilterNotAdmitted> {
         match params.q {
             Some(_) => Err(FilterNotAdmitted),
-            None => Ok(AdmittedTemporalRequest { params, filter: None }),
+            None => Ok(AdmittedTemporalRequest::admitted(params, None)),
         }
+    }
+
+    /// The request `asked`, which was made of this one, under the admission of its
+    /// `q`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FilterNotAdmitted`] when `asked` carries another `q` than this
+    /// query.
+    pub fn followed_by(&self, asked: &TemporalQueryParameters) -> Result<AdmittedTemporalRequest, FilterNotAdmitted> {
+        if asked.q.is_some() && asked.q != self.params.q {
+            return Err(FilterNotAdmitted);
+        }
+        Ok(AdmittedTemporalRequest {
+            // clone: the request is judged under the admission of the query it follows
+            params: asked.clone(),
+            filter: self.filter.clone().filter(|_| asked.q.is_some()),
+            continued: self.continued,
+        })
     }
 
     /// The admission of the query's `q`, `None` when it carries none.
@@ -72,6 +97,7 @@ impl AdmittedTemporalRequest {
         AdmittedTemporalRequest {
             params: self.params.counting_every_instance(),
             filter: self.filter.clone(), // clone: the client's query is still answered under its filter
+            continued: self.continued,
         }
     }
 

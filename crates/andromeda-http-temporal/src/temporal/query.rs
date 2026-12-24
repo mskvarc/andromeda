@@ -21,6 +21,7 @@ use crate::{
             assembled_page::answer_assembled_page,
             first_answers::first_answers,
             forwarding::{QueryScope, TemporalForwarding},
+            holder_narrowing::HolderNarrowing,
             in_effect_gathering::{GatheringRequest, gather_in_effect},
             merged_read::MergedRead,
             page::LocalRead,
@@ -43,6 +44,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_ngsi_ld_render::response::ResponseRenderer;
 use andromeda_temporal::{
     error::TemporalError,
+    query_reading::QueryReading,
     service::{TemporalQueryWarning, TemporalRange},
     streamed_page::TemporalQueryPage,
     temporal_invariant::TemporalInvariant,
@@ -63,6 +65,8 @@ mod first_answers;
 pub(crate) mod followed_query;
 /// Asking the registered context sources for their part of the history.
 pub(crate) mod forwarding;
+/// Narrowing what a source answered without the filters of the query.
+mod holder_narrowing;
 /// The entities of a distributed query aggregated at this broker, taking their place in the merge.
 mod hub_aggregates;
 /// Aggregating here the entities a distributed aggregated query meets in more than one part.
@@ -161,7 +165,16 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
         ContributionShape::GatheredWhole(_) => service.gathered_scope(&params, &context).await.with_instance(&uri)?,
         ContributionShape::AsAnswered | ContributionShape::HubAggregated(_) => ScopeStanding::LeftOut,
     };
-    let sources = TemporalForwarding::new(&state.forwarding, &admitted, &headers, split, shape.reach(read_scope));
+    let narrowing = HolderNarrowing {
+        service,
+        target: &target,
+        query: &params,
+        reading: QueryReading {
+            context: &context,
+            language_targeting: admitted.language.targeting,
+        },
+    };
+    let sources = TemporalForwarding::new(&state.forwarding, &admitted, &headers, split, shape.reach(read_scope), &narrowing);
     let gathering = GatheringRequest::new(&target, &params, &context, admitted.language.targeting, &uri);
     let mut forwarded = Box::pin(first_answers(service, sources, shape, scope, gathering)).await?;
     refuse_unrecorded(service, sources, gathering, forwarded.as_mut()).await?;

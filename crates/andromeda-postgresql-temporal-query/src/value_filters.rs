@@ -111,18 +111,18 @@ pub(crate) fn exempting_contributed(filters: Condition, contributed: &Contribute
 /// interval of the Evolution `of` names overlapping the query's window on its
 /// Temporal Property (clause 4.18), among the events `reach` names.
 pub(crate) fn scope_history_target(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, of: &HistoryOf, reach: WindowReach) -> ScopeTarget {
-    ScopeTarget::history(of.clone(), compiled.window.timeproperty, compiled.window.interval, branch.clone(), reach)
+    ScopeTarget::history(of.clone(), compiled.window.timeproperty, compiled.filtered_interval(), branch.clone(), reach)
 }
 
 /// The Attribute instances a temporal `q` is checked against (clause 5.7.4.4
-/// step S2): the history rows of the Evolution `of` names inside the
-/// window on the requested Temporal Property, of every `datasetId`.
+/// step S2): the history rows of the Evolution `of` names inside the interval
+/// of the query on the requested Temporal Property, of every `datasetId`.
 pub(crate) fn windowed_instances(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, of: &HistoryOf) -> HistoryWindow {
     HistoryWindow::builder()
         .branch(branch.clone())
         .of(of.clone())
         .timeproperty(compiled.window.timeproperty)
-        .interval(compiled.window.interval)
+        .interval(compiled.filtered_interval())
         .build()
 }
 

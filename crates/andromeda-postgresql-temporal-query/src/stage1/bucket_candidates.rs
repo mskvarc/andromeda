@@ -102,7 +102,7 @@ impl<'q> BucketRead<'q> {
     /// that admits no box.
     pub(super) fn of(compiled: &'q CompiledTemporalQuery, names: &'q QueryNames) -> Option<BucketRead<'q>> {
         let geo = compiled.entities.geo.as_ref()?;
-        let window = BucketWindow::of(compiled.window.timeproperty, compiled.window.interval)?;
+        let window = BucketWindow::of(compiled.window.timeproperty, compiled.filtered_interval())?;
         let geoproperty = names.attributes.get_str(geo.geoproperty.as_str())?;
         GeometryOverlap::of(geo, &GeometryBox::stream_bucket(Expr::col((Rb, TemporalStreamBuckets::ValueExtent)))).map(|overlap| BucketRead {
             geoproperty,

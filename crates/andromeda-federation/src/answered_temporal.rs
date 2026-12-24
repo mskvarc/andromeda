@@ -55,6 +55,7 @@ impl FederationService {
             linked_map,
             partial_pages,
             late: _,
+            filtering: _,
         } = answer;
         let source = registration_id.as_ref().map_or_default(ToString::to_string);
         let mut gathered: IndexMap<Identifier, TemporalHistory> = IndexMap::with_capacity(entities.len());

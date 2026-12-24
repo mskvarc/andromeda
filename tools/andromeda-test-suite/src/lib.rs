@@ -95,6 +95,7 @@ pub mod far_circle_fleet;
 pub mod feature_reads;
 pub mod federation_ops_source;
 mod filter_parity;
+pub mod filtered_history;
 pub mod flat_geo_json;
 pub mod followed_link;
 pub mod followed_location;

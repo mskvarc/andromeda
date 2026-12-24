@@ -8,7 +8,7 @@ use crate::{
         instance_selection::InstanceSelection,
         ordering::TemporalEntityOrdering,
         representation::Representation,
-        window::TemporalWindow,
+        window::{TemporalWindow, TimeInterval},
     },
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
@@ -35,6 +35,11 @@ pub struct CompiledTemporalQuery {
     pub entities: EntitySelection,
     /// Which slice of the time axis is read.
     pub window: TemporalWindow,
+    /// The interval of the query, where `window` is the rest of it that a page is read
+    /// on over; `None` where it is all of it. The filters select an entity, and leave
+    /// out its instances, by what it holds in the whole interval (clause 5.7.4.4).
+    #[builder(default = None)]
+    pub continued: Option<TimeInterval>,
     /// Which attribute instances are returned for each qualifying entity.
     pub instances: InstanceSelection,
     /// How those instances are rendered.
@@ -60,6 +65,12 @@ pub struct CompiledTemporalQuery {
 }
 
 impl CompiledTemporalQuery {
+    /// The interval the filters read the instances and the Scope of an entity over.
+    #[must_use]
+    pub fn filtered_interval(&self) -> TimeInterval {
+        self.continued.unwrap_or(self.window.interval)
+    }
+
     /// Whether an entity is left out for the data it doesn't hold: clause 5.7.3.4
     /// removes one whose time series "for all the concerned Attributes" does not
     /// include data in the temporal query interval. A read that names neither an
