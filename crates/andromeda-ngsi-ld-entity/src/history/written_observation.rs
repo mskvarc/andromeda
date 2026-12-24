@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use std::sync::Arc;
 
 /// The observation a write leaves for the Temporal Evolution, or `None` when
-/// it modified no attribute instance and no Scope.
+/// it modified no attribute instance and no Scope and gave the entity no type.
 ///
 /// `previous` is the entity before the write (`None` when the write created
 /// it) and `current` the entity it stored. The observation carries the
@@ -38,6 +38,11 @@ use std::sync::Arc;
 /// of `previous`. Clause 4.18 makes a Scope valid "from the time it has been
 /// set", and a write restating the Scope in force sets nothing. An attribute
 /// whose instances are all observed is shared with `current`, not copied.
+///
+/// A write that only gives the entity a type it did not have is observed with
+/// neither: clause 4.5.6 makes the evolution the Entity of clause 4.5.1, whose
+/// types a temporal query selects it by (clause 5.7.4.4). A type the write took
+/// away is no observation, because an evolution keeps every type it has had.
 #[must_use]
 pub fn written_observation(previous: Option<&EntityState>, current: &EntityState) -> Option<EntityState> {
     let held = previous.map(EntityState::attributes);
@@ -48,7 +53,8 @@ pub fn written_observation(previous: Option<&EntityState>, current: &EntityState
         }
     }
     let scope = current.scope().filter(|scope| previous.and_then(EntityState::scope) != Some(*scope)).cloned();
-    if observed.is_empty() && scope.is_none() {
+    let gains_a_type = previous.is_some_and(|previous| current.types().iter().any(|entity_type| !previous.types().contains(entity_type)));
+    if observed.is_empty() && scope.is_none() && !gains_a_type {
         return None;
     }
     Some(EntityState::from_parts(current.id().clone(), current.types().clone(), scope, None, observed))
@@ -367,6 +373,28 @@ mod tests {
     #[test]
     fn an_empty_entity_observes_nothing() {
         pretty_assertions::assert_eq!(written_observation(None, &building(Vec::new())), None);
+    }
+
+    /// Clause 5.7.4.4 selects an evolution by its types, so a write giving the
+    /// entity one more is observed although it modified no attribute. One that
+    /// takes a type away or restates them observes nothing.
+    #[test]
+    fn a_type_the_entity_did_not_have_is_observed_alone() {
+        let held = building(vec![(TEMPERATURE, vec![(None, measured(20, "2026-01-01T00:00:00Z"))])]);
+        let typed = |types: &[&str]| {
+            let types = types.iter().map(|name| name.parse().expect("a valid type"));
+            let types = EntityTypes::try_from_names(types).expect("a type");
+            EntityState::from_parts(held.id().clone(), types, None, None, held.attributes().clone())
+        };
+        let (one, both) = (
+            typed(&["https://example.org/Building"]),
+            typed(&["https://example.org/Building", "https://example.org/Museum"]),
+        );
+        let observed = written_observation(Some(&one), &both).expect("an observation");
+        pretty_assertions::assert_eq!(observed.types(), both.types());
+        assert!(observed.attributes().is_empty() && observed.scope().is_none());
+        pretty_assertions::assert_eq!(written_observation(Some(&both), &one), None);
+        pretty_assertions::assert_eq!(written_observation(Some(&both), &both), None);
     }
 
     /// The entity's `expiresAt` is no attribute and changing it alone observes
