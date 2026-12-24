@@ -39,7 +39,7 @@ use andromeda_ngsi_ld_entity::document::{
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, instance_identity::InstanceIdentity, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{
     TemporalHistoryRow,
-    temporal_document::{TemporalDocument, settled_instances::SettledInstances},
+    temporal_document::{TemporalDocument, held_versions::EntityVersions, settled_instances::SettledInstances},
 };
 use andromeda_ngsi_ld_query::{projection::returned_attributes::ReturnedAttributes, temporal::window::TemporalWindow};
 use chrono::{DateTime, Utc};
@@ -154,7 +154,7 @@ impl AnsweredInstances {
     /// meets `restriction`, and is stamped `recorded_at`.
     #[must_use]
     pub fn settle(self, held: Vec<HeldInstance>, restriction: Option<EntityRestriction<'_>>, recorded_at: DateTime<Utc>) -> MergedInstances {
-        let AnsweredInstances { mut aggregated, mut keys } = self;
+        let AnsweredInstances { aggregated, mut keys } = self;
         let mut parts = HeldParts::default();
         for (position, instance) in held.into_iter().enumerate() {
             parts.take(position, instance);
@@ -164,12 +164,9 @@ impl AnsweredInstances {
             of_another_dataset,
             keys: mut held_keys,
         } = parts;
-        for part in &mut aggregated {
-            of_another_dataset.settle(part);
-        }
         let keyed = !keys.is_empty() || !held_keys.is_empty();
         let mut shown = if keyed { ShownInstances::of(&held) } else { ShownInstances::default() };
-        let mut merged = settled(held, aggregated);
+        let mut merged = settled(held, aggregated, &of_another_dataset);
         let mut displaced = Vec::new();
         if keyed {
             shown.extend(&merged.standing);
@@ -186,7 +183,7 @@ impl AnsweredInstances {
                 part.retain_instances(|attribute_name, instance| !shown.contains(attribute_name, instance));
             }
         }
-        let mut settled_keys = settled(held_keys, keys);
+        let mut settled_keys = settled(held_keys, keys, &EntityVersions::default());
         if let Some(restriction) = restriction {
             merged.leave_out(|attribute_name, instance| !restriction.keeps(attribute_name, instance), &mut settled_keys);
         }
@@ -214,20 +211,6 @@ impl AnsweredInstances {
 
     /// Every event of the Scope history the sources answered.
     pub(crate) fn scope_events(&self) -> impl Iterator<Item = &InstanceDocument> {
-        self.answers()
-            .flat_map(TemporalDocument::instances)
-            .filter(|(name, _)| name.is_scope())
-            .map(|(_, event)| event)
-    }
-
-    /// Every answer, those that key the groups alone last.
-    fn answers(&self) -> impl Iterator<Item = &TemporalDocument> {
-        self.aggregated.iter().chain(&self.keys)
-    }
-
-    /// Every instance of an Attribute the sources answered. The Scope has no
-    /// `instanceId` (clause 4.5.6) and is none an aggregate reads.
-    fn instances(&self) -> impl Iterator<Item = &InstanceDocument> {
         self.answers()
             .flat_map(TemporalDocument::instances)
             .filter(|(name, _)| name.is_scope())
@@ -307,8 +290,9 @@ impl SettledPart {
     }
 }
 
-/// Settle `answers`, in their order, with `held`.
-fn settled(mut held: HashMap<AttributeName, HeldOfAttribute>, answers: Vec<TemporalDocument>) -> SettledPart {
+/// Settle `answers` with `held`, and with `versions`, those the store holds of the
+/// answered instances beside `held`.
+fn settled(mut held: HashMap<AttributeName, HeldOfAttribute>, answers: Vec<TemporalDocument>, versions: &EntityVersions) -> SettledPart {
     let mut answered: IndexMap<AttributeName, Vec<Vec<InstanceDocument>>> = IndexMap::new();
     for answer in answers {
         let (entity, _times, _emptied) = answer.into_parts();
@@ -323,7 +307,9 @@ fn settled(mut held: HashMap<AttributeName, HeldOfAttribute>, answers: Vec<Tempo
     let mut part = SettledPart::default();
     for (attribute_name, answers) in answered {
         let HeldOfAttribute { positions, documents } = held.remove(&attribute_name).unwrap_or_default();
-        let SettledInstances { displaced, answered, .. } = SettledInstances::of(documents, answers);
+        let SettledInstances { displaced, answered, .. } = SettledInstances::of(documents, answers, |instance_id, record| {
+            versions.stand_over(&attribute_name, instance_id, record)
+        });
         part.displaced
             .extend(displaced.into_iter().filter_map(|position| positions.get(position).copied()));
         part.standing.insert(attribute_name, answered);

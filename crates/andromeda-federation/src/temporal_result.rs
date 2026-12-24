@@ -56,14 +56,6 @@ const fn merge_mode(mode: ForwardingMode) -> MergeMode {
     }
 }
 
-/// Order `received` so every auxiliary answer follows the others: an
-/// auxiliary instance joins only where no other holder has one (clauses 5.7.3.4
-/// and 5.7.4.4), which is known only once every other holder has been merged.
-/// The sort is stable, so each group keeps its answer order.
-fn supplements_last(received: &mut [ForwardedTemporalEntities]) {
-    received.sort_by_key(|answer| matches!(merge_mode(answer.mode), MergeMode::Auxiliary));
-}
-
 /// What an entity stands for that a source asked for `params` under `split`
 /// answers and gives no data of.
 ///
@@ -166,16 +158,9 @@ impl SourceNarrowing<'_> {
 /// without a temporal query it always does, under one while it holds data in
 /// the window, or came without any and `emptied` answers it. The Scope in force
 /// when the window opens was set before it, and is no data in it.
-///
-/// A part whose instances all give way to versions held here joins with the types
-/// it names: its source has data of the entity in the window.
 fn in_window(entity: &mut TemporalHistory, narrowing: SourceNarrowing<'_>) -> bool {
     let joins = joins(entity, narrowing);
     entity.retain_window(narrowing.window, narrowing.duration);
-    match (entity, narrowing.held) {
-        (TemporalHistory::Instances(document), Some(held)) => held.settle(document),
-        (TemporalHistory::Instances(_), None) | (TemporalHistory::Aggregates(_), _) => {}
-    }
     joins
 }
 
@@ -208,11 +193,45 @@ fn joins(entity: &TemporalHistory, narrowing: SourceNarrowing<'_>) -> bool {
     !window.interval.is_bounded() || holds_data || kept_without_data
 }
 
-/// Put `part`, another holder's part of the entity `held` is of, beside it as
-/// `mode` says, both narrowed to `window`.
-fn join(held: &mut TemporalHistory, part: TemporalHistory, mode: MergeMode, window: TemporalWindow) {
-    held.merge(part, mode, window.timeproperty);
-    held.retain_valid_scope(window);
+/// What the holders of an entity have of it, before their parts are put together.
+#[derive(Debug, Default)]
+struct EntityParts {
+    /// The part this broker holds.
+    held: Option<TemporalHistory>,
+    /// The parts the sources answered that join, each as its mode says.
+    answered: Vec<(TemporalHistory, MergeMode)>,
+}
+
+impl EntityParts {
+    /// The entity the parts make together, the Scope events valid at some instant
+    /// of the window of `narrowing`; `None` without a part. A part whose instances
+    /// all give way to versions held here joins with the types it names: its source
+    /// has data of the entity in the window.
+    fn united(self, narrowing: SourceNarrowing<'_>) -> Option<TemporalHistory> {
+        let SourceNarrowing { window, held: versions, .. } = narrowing;
+        let is_answered = !self.answered.is_empty();
+        let mut united = TemporalHistory::united(self.held, self.answered, versions.unwrap_or(&HeldVersions::default()), window.timeproperty)?;
+        if is_answered {
+            united.retain_valid_scope(window);
+        }
+        Some(united)
+    }
+}
+
+/// The parts of `answers` that join, each narrowed as `narrowing` says, with how it
+/// joins.
+fn joining_parts(answers: Vec<ForwardedTemporalEntities>, narrowing: SourceNarrowing<'_>) -> impl Iterator<Item = (TemporalHistory, MergeMode)> {
+    answers.into_iter().flat_map(move |answer| {
+        let mode = merge_mode(answer.mode);
+        let narrowing = SourceNarrowing {
+            emptied: emptied_in(&answer, narrowing.emptied),
+            ..narrowing
+        };
+        answer
+            .entities
+            .into_iter()
+            .filter_map(move |mut entity| in_window(&mut entity, narrowing).then_some((entity, mode)))
+    })
 }
 
 /// Merge local and forwarded temporal query entities by entity identifier,
@@ -221,45 +240,26 @@ fn join(held: &mut TemporalHistory, part: TemporalHistory, mode: MergeMode, wind
 #[must_use]
 pub fn merge_temporal_query_results(
     local_entities: Vec<TemporalHistory>,
-    mut remote_results: Vec<ForwardedTemporalEntities>,
+    remote_results: Vec<ForwardedTemporalEntities>,
     narrowing: SourceNarrowing<'_>,
 ) -> Vec<TemporalHistory> {
     if remote_results.is_empty() {
         return local_entities;
     }
-    supplements_last(&mut remote_results);
-
-    let mut entity_map: IndexMap<Identifier, TemporalHistory> = IndexMap::new();
+    let mut entities: IndexMap<Identifier, EntityParts> = IndexMap::new();
     for entity in local_entities {
+        // clone: the map is keyed by the identifier the history names
         if let Some(id) = entity.id().cloned() {
-            // clone: the map is keyed by the identifier the history names
-            entity_map.insert(id, entity);
+            entities.entry(id).or_default().held = Some(entity);
         }
     }
-
-    for forwarded in remote_results {
-        let mode = merge_mode(forwarded.mode);
-        let narrowing = SourceNarrowing {
-            emptied: emptied_in(&forwarded, narrowing.emptied),
-            ..narrowing
-        };
-        for mut remote_entity in forwarded.entities {
-            if !in_window(&mut remote_entity, narrowing) {
-                continue;
-            }
-            let Some(remote_id) = remote_entity.id().cloned() else {
-                continue;
-            };
-            match entity_map.get_mut(&remote_id) {
-                Some(local_entity) => join(local_entity, remote_entity, mode, narrowing.window),
-                None => {
-                    entity_map.insert(remote_id, remote_entity);
-                }
-            }
+    for (part, mode) in joining_parts(remote_results, narrowing) {
+        // clone: as the local one's, the part keeps the identifier it is found by
+        if let Some(id) = part.id().cloned() {
+            entities.entry(id).or_default().answered.push((part, mode));
         }
     }
-
-    entity_map.into_values().collect()
+    entities.into_values().filter_map(|parts| parts.united(narrowing)).collect()
 }
 
 /// Merge remote temporal entity results for a single entity retrieval, each
@@ -269,30 +269,14 @@ pub fn merge_temporal_query_results(
 #[must_use]
 pub fn merge_temporal_retrieve_results(
     local_entity: Option<TemporalHistory>,
-    mut remote_results: Vec<ForwardedTemporalEntities>,
+    remote_results: Vec<ForwardedTemporalEntities>,
     narrowing: SourceNarrowing<'_>,
 ) -> Option<TemporalHistory> {
-    let mut result = local_entity;
-    supplements_last(&mut remote_results);
-
-    for forwarded in remote_results {
-        let mode = merge_mode(forwarded.mode);
-        let narrowing = SourceNarrowing {
-            emptied: emptied_in(&forwarded, narrowing.emptied),
-            ..narrowing
-        };
-        for mut remote_entity in forwarded.entities {
-            if !in_window(&mut remote_entity, narrowing) {
-                continue;
-            }
-            match &mut result {
-                Some(existing) => join(existing, remote_entity, mode, narrowing.window),
-                None => result = Some(remote_entity),
-            }
-        }
-    }
-
-    result
+    let parts = EntityParts {
+        held: local_entity,
+        answered: joining_parts(remote_results, narrowing).collect(),
+    };
+    parts.united(narrowing)
 }
 
 #[cfg(test)]

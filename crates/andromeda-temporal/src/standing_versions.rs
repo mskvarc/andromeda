@@ -29,7 +29,7 @@ pub(crate) fn standing_parts<'a>(answered: &[&'a TemporalDocument], timeproperty
         .into_values()
         .flat_map(|parts| {
             if share_an_instance(&parts) {
-                together(&parts, timeproperty).map(Cow::Owned).into_iter().collect()
+                together(&parts, timeproperty, held).map(Cow::Owned).into_iter().collect()
             } else {
                 parts.into_iter().map(Cow::Borrowed).collect::<Vec<_>>()
             }
@@ -54,12 +54,10 @@ fn share_an_instance(parts: &[&TemporalDocument]) -> bool {
             .any(|instance_id| !named.insert(instance_id))
 }
 
-/// The entity `parts` make together; `None` without one.
-fn together(parts: &[&TemporalDocument], timeproperty: TimeProp) -> Option<TemporalDocument> {
-    let (first, others) = parts.split_first()?;
-    let mut merged = TemporalDocument::clone(first); // clone: the answers are merged once the filters selected their entities
-    for part in others {
-        merged.merge(TemporalDocument::clone(part), MergeMode::Inclusive, timeproperty); // clone: as the first part's, the merge takes it
-    }
-    Some(merged)
+/// The entity `parts` make together, without the instances a version of `held`
+/// stands in place of; `None` without a part.
+fn together(parts: &[&TemporalDocument], timeproperty: TimeProp, held: &HeldVersions) -> Option<TemporalDocument> {
+    // clone: the answers are merged once the filters selected their entities
+    let parts = parts.iter().map(|part| (TemporalDocument::clone(part), MergeMode::Inclusive)).collect();
+    TemporalDocument::united(parts, held, timeproperty)
 }

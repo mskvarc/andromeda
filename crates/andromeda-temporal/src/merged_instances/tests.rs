@@ -178,17 +178,18 @@ fn listed(local: &TemporalDocument, answers: &[TemporalDocument], window: Tempor
         versions.add(&entity_id, attribute_name, instance);
     }
     merged.narrow_instances(|_, instance| named.selects(instance.dataset_id()));
-    for answer in answers {
+    let answers = answers.iter().map(|answer| {
         let mut answer = answer.clone();
         answer.retain_within(window);
-        versions.settle(&mut answer);
-        merged.merge(answer, MergeMode::Inclusive, window.timeproperty);
-    }
+        (answer, MergeMode::Inclusive)
+    });
+    merged.merge_all(answers, &versions, window.timeproperty);
     summaries(rows_of(&merged).into_iter())
 }
 
-/// Whatever this broker and two sources hold of one instance and its likes, and
-/// whichever datasets a request names, the aggregate is of what the listing has.
+/// Whatever this broker and two sources hold of one instance and its likes,
+/// whichever datasets a request names and whichever source answers first, the
+/// aggregate is of what the listing has.
 #[tokio::test]
 async fn an_aggregate_is_of_the_instances_a_listing_has() {
     let versions = [
@@ -231,10 +232,17 @@ async fn an_aggregate_is_of_the_instances_a_listing_has() {
                 for answer in &mut answers {
                     answer.narrow_instances(|_, instance| named.selects(instance.dataset_id()));
                 }
+                let counted = aggregated(&local, &answers, window, named);
                 assert_eq!(
-                    aggregated(&local, &answers, window, named),
+                    counted,
                     listed(&local, &answers, window, named),
                     "{local:?} beside {answers:?} on {window:?} of {named:?}"
+                );
+                answers.reverse();
+                assert_eq!(
+                    counted,
+                    aggregated(&local, &answers, window, named),
+                    "{local:?} beside {answers:?} in the other order"
                 );
             }
         }

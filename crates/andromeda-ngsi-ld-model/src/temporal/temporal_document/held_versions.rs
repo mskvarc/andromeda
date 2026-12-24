@@ -6,7 +6,7 @@
 //! reads it, so a version of a dataset the request does not name is not in the
 //! part, and another holder's older version of the same instance would stand. The
 //! version held is therefore looked up, and the answered one that it stands in
-//! place of leaves the answer before the two are merged.
+//! place of joins nothing.
 
 use crate::temporal::temporal_document::TemporalDocument;
 use andromeda_ngsi_ld_entity::{document::instance_document::InstanceDocument, history::instance_recency::InstanceRecency};
@@ -46,6 +46,11 @@ impl HeldVersions {
         versions.is_some_and(|versions| part.instances().any(|(name, instance)| versions.stand_in_place_of(name, instance)))
     }
 
+    /// The versions held of the instances of the entity `entity_id`.
+    pub(super) fn of_entity(&self, entity_id: Option<&Identifier>) -> Option<&EntityVersions> {
+        self.0.get(entity_id?)
+    }
+
     /// Whether `instance`, another holder's of the Attribute `attribute_name` of
     /// the entity `entity_id`, stands in place of the version held of it.
     #[must_use]
@@ -80,14 +85,29 @@ impl EntityVersions {
     /// Whether a held version stands in place of `instance`, another holder's of
     /// the Attribute `attribute_name`.
     fn stand_in_place_of(&self, attribute_name: &AttributeName, instance: &InstanceDocument) -> bool {
-        self.of(attribute_name, instance)
-            .is_some_and(|held| !held.gives_way_to(&InstanceRecency::of_document(instance)))
+        instance
+            .instance_id()
+            .is_some_and(|instance_id| self.stand_over(attribute_name, instance_id, instance))
+    }
+
+    /// Whether the version held of the instance `instance_id` names stands in place
+    /// of `record`, another holder's record of it, which may carry no name.
+    #[must_use]
+    pub fn stand_over(&self, attribute_name: &AttributeName, instance_id: &Identifier, record: &InstanceDocument) -> bool {
+        self.named(attribute_name, instance_id)
+            .is_some_and(|held| !held.gives_way_to(&InstanceRecency::of_document(record)))
     }
 
     /// The instants the version held of `instance`, of `attribute_name`, is
     /// ordered by.
     fn of(&self, attribute_name: &AttributeName, instance: &InstanceDocument) -> Option<&InstanceRecency> {
-        self.0.get(attribute_name)?.get(instance.instance_id()?)
+        self.named(attribute_name, instance.instance_id()?)
+    }
+
+    /// The instants the version held of the instance `instance_id` names, of
+    /// `attribute_name`, is ordered by.
+    fn named(&self, attribute_name: &AttributeName, instance_id: &Identifier) -> Option<&InstanceRecency> {
+        self.0.get(attribute_name)?.get(instance_id)
     }
 }
 

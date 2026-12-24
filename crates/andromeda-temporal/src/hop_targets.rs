@@ -42,7 +42,7 @@ use andromeda_ngsi_ld_lexicon::{
     time_prop::TimeProp,
 };
 use andromeda_ngsi_ld_model::temporal::{
-    temporal_document::{MergeMode, TemporalDocument},
+    temporal_document::{TemporalDocument, window_standing::WindowStanding},
     temporal_history::TemporalHistory,
 };
 use andromeda_ngsi_ld_query::{
@@ -230,14 +230,7 @@ impl TemporalService {
 /// The instances of the parts of one or more entities, the parts of an entity
 /// merged into one document.
 fn union_of(parts: Vec<TemporalHistory>, timeproperty: TimeProp) -> impl Iterator<Item = TemporalDocument> {
-    let mut gathered: Vec<TemporalHistory> = Vec::new();
-    for part in parts {
-        match gathered.iter_mut().find(|held| held.id() == part.id()) {
-            Some(held) => held.merge(part, MergeMode::Inclusive, timeproperty),
-            None => gathered.push(part),
-        }
-    }
-    gathered.into_iter().filter_map(TemporalHistory::into_instances)
+    TemporalHistory::united_by_entity(parts, timeproperty).filter_map(TemporalHistory::into_instances)
 }
 
 /// Every entity the instances of `relationships` in `parts` name, without
@@ -275,7 +268,7 @@ mod tests {
         hop_targets::{HopReading, HopTargets, objects_of, union_of},
     };
     use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, identifier::Identifier, time::date_time::NgsiLdDateTime, time_prop::TimeProp};
-    use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+    use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
     use andromeda_ngsi_ld_query::{
         entity_selection::EntitySelection,
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
@@ -382,6 +375,34 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/default-context/Garage".to_owned()
             ]]
         );
+    }
+
+    /// Clause 4.5.5.3: a version replaces an earlier one of its instance, and an
+    /// instance answered without its `instanceId` is the one of another holder it
+    /// equals. So a target three sources hold has one instance, the later version,
+    /// whichever source answers first.
+    #[tokio::test]
+    async fn a_target_of_three_sources_is_the_same_whichever_answers_first() {
+        let spots = |free: u32, modified: &str, instance: Option<&str>| {
+            let mut parking = parking(free, "2020-08-01T12:20:00Z");
+            parking["https://example.com/free"][0]["modifiedAt"] = json!(modified);
+            if let Some(instance) = instance {
+                parking["https://example.com/free"][0]["instanceId"] = json!(instance);
+            }
+            parking
+        };
+        let unnamed = spots(1, "2020-08-01T12:21:00Z", None);
+        let replaced = spots(1, "2020-08-01T12:21:00Z", Some("urn:ngsi-ld:Instance:1"));
+        let later = spots(5, "2020-08-01T12:22:00Z", Some("urn:ngsi-ld:Instance:1"));
+        for order in [[&unnamed, &later, &replaced], [&replaced, &later, &unnamed], [&later, &replaced, &unnamed]] {
+            let mut parts = Vec::new();
+            for part in order {
+                parts.push(TemporalHistory::Instances(answered(part).await));
+            }
+            let targets: Vec<_> = union_of(parts, TimeProp::Observed).collect();
+            let counts: Vec<usize> = targets.iter().map(TemporalDocument::instance_count).collect();
+            pretty_assertions::assert_eq!(counts, [1], "{order:?}");
+        }
     }
 
     /// The walk starts from the objects every part's Relationship instances

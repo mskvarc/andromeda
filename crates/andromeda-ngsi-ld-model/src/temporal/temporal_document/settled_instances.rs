@@ -9,6 +9,7 @@
 
 use crate::temporal::temporal_document::joined_instances::join_answered;
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use std::collections::BTreeSet;
 
 /// The instances of one attribute the answers leave standing.
@@ -27,20 +28,21 @@ pub struct SettledInstances {
 }
 
 impl SettledInstances {
-    /// Join each of `answers`, the instances one inclusive, exclusive or
-    /// redirecting holder answered of the attribute, with `held` in turn, as
-    /// merging the holders' evolutions in that order does.
+    /// Join `answers`, the instances each inclusive, exclusive or redirecting
+    /// holder answered of the attribute, with `held`, as merging the holders'
+    /// evolutions does. `is_superseded` says whether a version the store holds
+    /// beside `held` stands in place of a record of the instance it is given the
+    /// name of.
     #[must_use]
-    pub fn of(mut held: Vec<InstanceDocument>, answers: impl IntoIterator<Item = Vec<InstanceDocument>>) -> SettledInstances {
+    pub fn of(
+        mut held: Vec<InstanceDocument>,
+        answers: impl IntoIterator<Item = Vec<InstanceDocument>>,
+        is_superseded: impl Fn(&Identifier, &InstanceDocument) -> bool,
+    ) -> SettledInstances {
         let given = held.len();
         let named_before: Vec<bool> = held.iter().map(|instance| instance.instance_id().is_some()).collect();
-        let mut met = BTreeSet::new();
-        let mut displaced = BTreeSet::new();
-        for answer in answers {
-            let joining = join_answered(&mut held, answer);
-            met.extend(joining.met.into_iter().filter(|position| *position < given));
-            displaced.extend(joining.replaced.into_iter().filter(|position| *position < given));
-        }
+        let joining = join_answered(&mut held, answers.into_iter().collect(), is_superseded);
+        let mut displaced: BTreeSet<usize> = joining.replaced.into_iter().collect();
         for (position, (named_before, instance)) in named_before.iter().zip(&held).enumerate() {
             if !named_before && instance.instance_id().is_some() {
                 displaced.insert(position);
@@ -53,7 +55,7 @@ impl SettledInstances {
             .map(|(_, instance)| instance)
             .collect();
         SettledInstances {
-            met: met.into_iter().collect(),
+            met: joining.met,
             displaced: displaced.into_iter().collect(),
             answered,
         }
@@ -89,7 +91,7 @@ mod tests {
         let later = observed(Some("urn:i:2"), 9, 1);
         let answer = vec![observed(Some("urn:i:1"), 1, 1), later.clone(), observed(Some("urn:i:4"), 4, 1)];
         assert_eq!(
-            SettledInstances::of(held(), [answer]),
+            SettledInstances::of(held(), [answer], |_, _| false),
             SettledInstances {
                 met: vec![0, 1],
                 displaced: vec![1],
@@ -109,7 +111,7 @@ mod tests {
         );
         for answers in [[&later, &latest], [&latest, &later]] {
             assert_eq!(
-                SettledInstances::of(vec![held.clone()], answers.map(|answer| vec![answer.clone()])),
+                SettledInstances::of(vec![held.clone()], answers.map(|answer| vec![answer.clone()]), |_, _| false),
                 SettledInstances {
                     met: vec![0],
                     displaced: vec![0],
@@ -125,9 +127,9 @@ mod tests {
     fn an_unnamed_instance_like_a_held_one_adds_none() {
         let held = || vec![observed(Some("urn:i:1"), 1, 2)];
         let alike = observed(None, 1, 1);
-        let once = SettledInstances::of(held(), [vec![alike.clone()]]);
+        let once = SettledInstances::of(held(), [vec![alike.clone()]], |_, _| false);
         assert_eq!((once.met, once.displaced, once.answered), (vec![0], Vec::new(), Vec::new()));
-        let twice = SettledInstances::of(held(), [vec![alike.clone(), alike.clone()]]);
+        let twice = SettledInstances::of(held(), [vec![alike.clone(), alike.clone()]], |_, _| false);
         assert_eq!((twice.met, twice.displaced, twice.answered), (vec![0], Vec::new(), vec![alike]));
     }
 
@@ -139,7 +141,8 @@ mod tests {
             assert_eq!(
                 SettledInstances::of(
                     vec![observed(None, 1, held_on), observed(None, 2, 1)],
-                    [vec![observed(Some("urn:i:1"), 1, answered_on)]]
+                    [vec![observed(Some("urn:i:1"), 1, answered_on)]],
+                    |_, _| false
                 ),
                 SettledInstances {
                     met: vec![0],

@@ -597,6 +597,35 @@ async fn an_instance_held_here_in_a_later_version_joins_nothing() {
     }
 }
 
+/// Clauses 4.5.5.3 and 4.5.7: another source answers the version this broker has
+/// replaced without its `instanceId`. It is that version, and gives way with it,
+/// whichever source answered first.
+#[tokio::test]
+async fn an_unnamed_instance_gives_way_with_the_version_it_is_of() {
+    let held_later = history(json!({"id": "urn:a", "type": "T", "speed": [observed(2, 9, Some("urn:i:1"))]})).await;
+    let mut versions = HeldVersions::default();
+    let entity_id: Identifier = "urn:a".parse().expect("an identifier");
+    for (name, instance) in held_later.instances().expect("a history of instances").instances() {
+        versions.add(&entity_id, name, instance);
+    }
+    let narrowing = SourceNarrowing {
+        held: Some(&versions),
+        ..narrowed(observed_within(TimeInterval::After(january(1))), EmptiedEntity::LeftOut)
+    };
+    let named = observed(1, 2, Some("urn:i:1"));
+    let unnamed = observed(1, 2, None);
+    for order in [[&named, &unnamed], [&unnamed, &named]] {
+        let mut answers = Vec::new();
+        for instance in order {
+            let part = history(json!({"id": "urn:a", "type": "T", "speed": [instance, observed(3, 3, None)]})).await;
+            answers.push(forwarded(ForwardingMode::Inclusive, vec![part]));
+        }
+        let part_here = history(json!({"id": "urn:a", "type": "T"})).await;
+        let merged = merge_temporal_retrieve_results(Some(part_here), answers, narrowing).expect("an entity");
+        assert_eq!(speed_instants(&merged), [january(3)], "{order:?}");
+    }
+}
+
 /// Clause 4.5.9: a read asked for `temporalValues` is gathered as
 /// instances, so what two holders answer for one `datasetId` is the instances
 /// of one dataset, which the writer then writes as one object of pairs.

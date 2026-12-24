@@ -9,11 +9,12 @@
 
 use crate::temporal::{
     aggregated_entity::AggregatedTemporalEntity,
-    temporal_document::{MergeMode, TemporalDocument},
+    temporal_document::{MergeMode, TemporalDocument, held_versions::HeldVersions},
 };
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_query::temporal::{aggregation_period::AggregationPeriod, window::TemporalWindow};
 use chrono::{DateTime, Utc};
+use indexmap::IndexMap;
 use std::num::NonZeroU32;
 
 /// The history of one entity, before it is compacted under a request context.
@@ -54,6 +55,61 @@ impl TemporalHistory {
             (TemporalHistory::Instances(held), TemporalHistory::Instances(received)) => held.merge(received, mode, timeproperty),
             (TemporalHistory::Aggregates(held), TemporalHistory::Aggregates(received)) => held.merge(received, mode),
             (TemporalHistory::Instances(_), TemporalHistory::Aggregates(_)) | (TemporalHistory::Aggregates(_), TemporalHistory::Instances(_)) => {}
+        }
+    }
+
+    /// The history of each entity `parts` name, in the order they first name it. The
+    /// parts of one are of different holders and are joined all at once, so their
+    /// order decides nothing about the instances.
+    pub fn united_by_entity(parts: Vec<TemporalHistory>, timeproperty: TimeProp) -> impl Iterator<Item = TemporalHistory> {
+        let mut gathered: IndexMap<Option<Identifier>, Vec<(TemporalHistory, MergeMode)>> = IndexMap::new();
+        for part in parts {
+            // clone: the parts of an entity are found by the identifier each keeps
+            gathered.entry(part.id().cloned()).or_default().push((part, MergeMode::Inclusive));
+        }
+        gathered
+            .into_values()
+            .filter_map(move |parts| TemporalHistory::united(None, parts, &HeldVersions::default(), timeproperty))
+    }
+
+    /// The history the part `held` of this broker and the parts `answered`, each of
+    /// another holder of the same entity joining as its mode says, make together;
+    /// `None` without any. The order of `answered` decides nothing about the
+    /// instances, and one that `versions`, held outside the part, stand in place of
+    /// joins nothing. Histories in different representations cannot be put together:
+    /// the one held stays, and the instances where none is.
+    #[must_use]
+    pub fn united(
+        held: Option<TemporalHistory>,
+        answered: Vec<(TemporalHistory, MergeMode)>,
+        versions: &HeldVersions,
+        timeproperty: TimeProp,
+    ) -> Option<TemporalHistory> {
+        let mut documents = Vec::new();
+        let mut aggregates = Vec::new();
+        for (part, mode) in answered {
+            match part {
+                TemporalHistory::Instances(document) => documents.push((document, mode)),
+                TemporalHistory::Aggregates(entity) => aggregates.push((entity, mode)),
+            }
+        }
+        let mut aggregates = aggregates.into_iter();
+        match held {
+            Some(TemporalHistory::Instances(mut held)) => {
+                held.merge_all(documents, versions, timeproperty);
+                Some(TemporalHistory::Instances(held))
+            }
+            Some(TemporalHistory::Aggregates(mut held)) => {
+                aggregates.for_each(|(entity, mode)| held.merge(entity, mode));
+                Some(TemporalHistory::Aggregates(held))
+            }
+            None => TemporalDocument::united(documents, versions, timeproperty)
+                .map(TemporalHistory::Instances)
+                .or_else(|| {
+                    let (mut first, _) = aggregates.next()?;
+                    aggregates.for_each(|(entity, mode)| first.merge(entity, mode));
+                    Some(TemporalHistory::Aggregates(first))
+                }),
         }
     }
 

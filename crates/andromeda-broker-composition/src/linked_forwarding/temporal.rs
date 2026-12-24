@@ -28,7 +28,7 @@ use andromeda_linked_retrieval::{
     source::{RemoteReach, RemoteResolution},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::temporal::{temporal_document::MergeMode, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use andromeda_temporal::{
     error::TemporalError,
@@ -93,14 +93,14 @@ impl RemoteTemporalLinkedSource for LinkedForwarding {
             .federation
             .forward_temporal_retrieve(&self.live_target, request, RefusedAggregate::Reported)
             .await;
-        // Every source holding part of an entity's history contributes it; an
-        // instance two of them answer is one instance.
-        Ok(resolution(id, forwarded, |gathered: &mut Vec<TemporalHistory>, history| {
-            match gathered.iter_mut().find(|held| held.id() == history.id()) {
-                Some(held) => held.merge(history, MergeMode::Inclusive, window.timeproperty),
-                None => gathered.push(history),
-            }
-        }))
+        let RemoteResolution { entities, failures } = resolution(id, forwarded, Vec::push);
+        // Every source holding part of an entity's history contributes it. An
+        // instance several of them answer is one instance, whichever answers first
+        // and whether or not one leaves out its `instanceId`.
+        Ok(RemoteResolution {
+            entities: TemporalHistory::united_by_entity(entities, window.timeproperty).collect(),
+            failures,
+        })
     }
 
     fn concurrency(&self) -> NonZeroUsize {

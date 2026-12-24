@@ -82,6 +82,26 @@ impl InstanceRecency {
     }
 }
 
+/// How the records `left` and `right` of one instance order: by clause 4.5.5.3, and
+/// where it leaves the result indeterminate, by the times their holders recorded,
+/// one that carries a time after one that lacks it.
+#[must_use]
+pub fn recorded_order(left: &InstanceDocument, right: &InstanceDocument) -> Ordering {
+    let recorded = |instance: &InstanceDocument| (instance.modified_at(), instance.created_at());
+    InstanceRecency::of_document(left)
+        .order(&InstanceRecency::of_document(right))
+        .then_with(|| recorded(left).cmp(&recorded(right)))
+}
+
+/// How two answered records of one instance order where neither holder comes before
+/// the other: as [`recorded_order`] has them, and two it doesn't tell apart by what
+/// they hold, the one whose expanded form comes first being the greater. The order
+/// is total, so the greatest of several is the same whoever answered first.
+#[must_use]
+pub fn standing_order(left: &InstanceDocument, right: &InstanceDocument) -> Ordering {
+    recorded_order(left, right).then_with(|| right.to_vec().ok().cmp(&left.to_vec().ok()))
+}
+
 #[cfg(test)]
 mod tests {
     use crate::history::instance_recency::InstanceRecency;

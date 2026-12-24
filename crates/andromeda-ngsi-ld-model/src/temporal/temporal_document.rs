@@ -17,14 +17,12 @@ pub mod last_instances;
 pub mod scope_history;
 /// Which held instances the answers of other holders stand in place of.
 pub mod settled_instances;
+/// Which instance each answered one is.
+mod told_instances;
+/// What the holders of one entity have of it, put together.
+mod united_holders;
 
-use crate::{
-    entity_system_times::EntitySystemTimes,
-    temporal::temporal_document::{
-        joined_instances::{join_answered, join_instances},
-        scope_history::{retain_valid_events, scope_instant},
-    },
-};
+use crate::{entity_system_times::EntitySystemTimes, temporal::temporal_document::scope_history::retain_valid_events};
 use andromeda_ngsi_ld_entity::document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
@@ -36,10 +34,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
-use std::{
-    collections::{HashMap, HashSet},
-    mem,
-};
+use std::{collections::HashMap, mem};
 
 /// How a history joins the one already held (clauses 4.3.6.2 and 5.7.3.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -294,26 +289,6 @@ impl TemporalDocument {
         }
     }
 
-    /// Keep one version of every instance, the more current of those that carry
-    /// one `instanceId` (clause 4.5.5.3), where one holder answered several:
-    /// the identifier names one instance (clause 4.5.7), and merging the answer
-    /// with another holder's would settle them. The instances of an attribute
-    /// that lost one are listed oldest first on `timeproperty`.
-    pub fn settle_versions(&mut self, timeproperty: TimeProp) {
-        for member in self.entity.attributes_mut().values_mut() {
-            let AttributeMember::Instances(instances) = member else {
-                continue;
-            };
-            let mut named = HashSet::new();
-            if instances.iter().filter_map(InstanceDocument::instance_id).all(|id| named.insert(id)) {
-                continue;
-            }
-            let answered = mem::take(instances);
-            join_answered(instances, answered);
-            instances.sort_by_key(|instance| instance.instant_on(timeproperty));
-        }
-    }
-
     /// Put `rest`, what the holder of this evolution answered of the same entity
     /// past it, after it. None of its instances is one held already, however alike
     /// two of them are: one holder answers an instance once.
@@ -331,49 +306,6 @@ impl TemporalDocument {
                 Some(AttributeMember::Instances(held)) => held.extend(instances),
                 Some(AttributeMember::Remove) | None => {
                     self.entity.attributes_mut().insert(name, AttributeMember::Instances(instances));
-                }
-            }
-        }
-    }
-
-    /// Put `other`'s history of the same entity beside this one, by the
-    /// attribute each instance belongs to, as `mode` says; an attribute only
-    /// `other` holds joins whole, and the instances of an attribute that
-    /// gained one are listed oldest first on `timeproperty`.
-    ///
-    /// The types `other` names join in either mode, after the ones held
-    /// (clause 4.16): a type overrides nothing, so an auxiliary holder's
-    /// supplements (clause 4.3.6.2). The identifier and the system times stay
-    /// the first holder's.
-    pub fn merge(&mut self, other: TemporalDocument, mode: MergeMode, timeproperty: TimeProp) {
-        let (entity, system_times, emptied) = other.into_parts();
-        self.system_times = self.system_times.or(system_times);
-        for (name, family) in emptied {
-            if self.entity.attributes().get(&name).is_none_or(|member| member.instances().is_empty()) {
-                let known = self.emptied.entry(name).or_default();
-                *known = known.or(family);
-            }
-        }
-        let EntityDocumentParts { types, attributes, .. } = entity.into_parts();
-        self.entity.add_types(types);
-        for (name, member) in attributes {
-            let AttributeMember::Instances(received) = member else {
-                continue;
-            };
-            if received.is_empty() {
-                continue;
-            }
-            self.emptied.shift_remove(&name);
-            match self.entity.attributes_mut().get_mut(&name) {
-                Some(AttributeMember::Instances(held)) => {
-                    let place = if name.is_scope() { scope_instant } else { InstanceDocument::instant_on };
-                    let stands = |instance: &InstanceDocument| place(instance, timeproperty);
-                    if join_instances(held, received, mode, stands).is_change() {
-                        held.sort_by_key(stands);
-                    }
-                }
-                Some(AttributeMember::Remove) | None => {
-                    self.entity.attributes_mut().insert(name, AttributeMember::Instances(received));
                 }
             }
         }
