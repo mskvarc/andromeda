@@ -3,6 +3,7 @@
 use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
+    answer_pages::AnswerPages,
     answer_reading::{ReceivedAnswer, received_answer},
     cache::Cacheability,
     error::FederationError,
@@ -180,6 +181,7 @@ impl FederationService {
                         cacheability: Cacheability::Cacheable,
                         entity_map,
                         acted_on: ActedOnAnswer::NoErrorAnswer,
+                        pages: AnswerPages::Entities,
                         answers: None,
                     },
                     budget,
@@ -299,6 +301,7 @@ impl FederationService {
                         cacheability: Cacheability::Cacheable,
                         entity_map,
                         acted_on: ActedOnAnswer::NoErrorAnswer,
+                        pages: AnswerPages::Entities,
                         answers: None,
                     },
                 )

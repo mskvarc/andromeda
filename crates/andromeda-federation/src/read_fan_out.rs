@@ -9,6 +9,7 @@ use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
     alike_reads::AskedRead,
+    answer_pages::AnswerPages,
     answer_standing::AnswerStanding,
     cache::Cacheability,
     error::FederationError,
@@ -76,6 +77,8 @@ pub(crate) struct ForwardedGetConditions<'a> {
     /// The error answer the read is followed up after, which counts as no
     /// failure of the source.
     pub(crate) acted_on: ActedOnAnswer,
+    /// What the pages of an answer are of.
+    pub(crate) pages: AnswerPages,
     /// The answers the registration being asked reads together with others whose
     /// request doesn't differ; `None` for one that is asked on its own, and for
     /// the fan-out as a whole.

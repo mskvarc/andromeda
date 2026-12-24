@@ -3,6 +3,7 @@
 use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
+    answer_pages::AnswerPages,
     cache::Cacheability,
     entity_read::own_loop_warning,
     error::FederationError,
@@ -105,6 +106,7 @@ impl FederationService {
             cacheability: Cacheability::Uncacheable,
             entity_map: EntityMapInUse::None,
             acted_on: ActedOnAnswer::NoErrorAnswer,
+            pages: AnswerPages::Entities,
             answers: None,
         };
         let answers = self.fan_out_read(targets, discovery_answer, conditions).await;

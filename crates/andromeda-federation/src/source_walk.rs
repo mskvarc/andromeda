@@ -25,6 +25,10 @@
 //! `TooManyResults`. The entities a walk keeps per source only end that walk;
 //! the budget tells one entity several sources answer from several entities.
 //!
+//! The answer to a retrieval holds one entity, and a page of it that names where it
+//! stopped is read on by the window that is left, not by its pointer
+//! ([`AnswerPages`]).
+//!
 //! The POST binding of clause 6.23 carries its query in the body, so a source
 //! can hand back no pointer a client could dereference to the next page; that
 //! walk asks for successive pages by `offset` (clause 6.3.10) and ends on the
@@ -38,6 +42,7 @@
 use crate::{
     FederationService,
     alike_reads::AskedRead,
+    answer_pages::AnswerPages,
     answer_standing::AnswerStanding,
     error::FederationError,
     forwarding_url::with_offset,
@@ -176,8 +181,12 @@ impl AnswerPosition {
     /// Keep the elements of one page the walk has not gathered before: a
     /// source whose order shifted between two pages can answer one entity on
     /// both, and it is one entity of the source's answer. An element naming no
-    /// entity cannot be matched against another and is kept.
-    fn fresh<A: WalkedAnswer>(&mut self, elements: Vec<A::Element>) -> Vec<A::Element> {
+    /// entity cannot be matched against another and is kept, and so is every element
+    /// of an answer whose `pages` each hold more of one entity.
+    fn fresh<A: WalkedAnswer>(&mut self, elements: Vec<A::Element>, pages: AnswerPages) -> Vec<A::Element> {
+        if pages == AnswerPages::Instances {
+            return elements;
+        }
         elements
             .into_iter()
             .filter(|element| A::identifier(element).is_none_or(|id| self.gathered.insert(id)))
@@ -252,7 +261,7 @@ impl FederationService {
         let (outcome, mut next) = match first {
             ForwardedRead::Get(url) => {
                 let outcome = self.fetch_page(registration, Fetch::Get(url), conditions).await;
-                let next = pointer_continuation(registration, &outcome);
+                let next = pointer_continuation(registration, &outcome, conditions.pages);
                 (outcome, next)
             }
             ForwardedRead::PostQuery { url, body } => {
@@ -275,7 +284,7 @@ impl FederationService {
             });
         };
         let first_page = mem::take(gathered.elements());
-        *gathered.elements() = position.fresh::<A>(first_page);
+        *gathered.elements() = position.fresh::<A>(first_page, conditions.pages);
         budget.charge_page(first_sent, gathered.elements().iter().map(A::identifier))?;
         // The offset walk of the POST binding ends on the first empty page.
         if first_sent == 0 && matches!(next, PageEnd::Continue(NextPage::Offset { .. })) {
@@ -297,7 +306,7 @@ impl FederationService {
             let (outcome, following) = match request {
                 NextPage::Pointer(url) => {
                     let outcome = self.fetch_page(registration, Fetch::Get(Ok(url)), conditions).await;
-                    let following = pointer_continuation(registration, &outcome);
+                    let following = pointer_continuation(registration, &outcome, conditions.pages);
                     (outcome, following)
                 }
                 NextPage::Offset { url, body } => {
@@ -329,7 +338,7 @@ impl FederationService {
             let Some(mut page) = page else {
                 break;
             };
-            let fresh = position.fresh::<A>(mem::take(page.elements()));
+            let fresh = position.fresh::<A>(mem::take(page.elements()), conditions.pages);
             budget.charge_page(sent, fresh.iter().map(A::identifier))?;
             let progressed = !fresh.is_empty();
             gathered.elements().extend(fresh);
@@ -367,9 +376,10 @@ impl FederationService {
     }
 }
 
-/// Where a GET page's `next` pointer leaves the walk.
-fn pointer_continuation(registration: &ContextSourceRegistration, outcome: &ForwardGetOutcome) -> PageEnd {
+/// Where a GET page's `next` pointer leaves the walk of an answer in `pages`.
+fn pointer_continuation(registration: &ContextSourceRegistration, outcome: &ForwardGetOutcome, pages: AnswerPages) -> PageEnd {
     match outcome {
+        ForwardGetOutcome::Success(response) if pages.go_on_by_window(response.partial_page.as_ref()) => PageEnd::Stop(None),
         ForwardGetOutcome::Success(response) => match &response.continuation {
             SourceContinuation::Complete => PageEnd::Stop(None),
             // clone: the walk owns the URL of the page it fetches next

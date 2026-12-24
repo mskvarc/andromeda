@@ -14,6 +14,7 @@
 use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
+    answer_pages::AnswerPages,
     cache::Cacheability,
     entity_read::mode_admitted,
     error::FederationError,
@@ -230,6 +231,7 @@ impl FederationService {
                     cacheability: Cacheability::Uncacheable,
                     entity_map: EntityMapInUse::None,
                     acted_on: ActedOnAnswer::NoErrorAnswer,
+                    pages: AnswerPages::Entities,
                     answers: None,
                 },
             )

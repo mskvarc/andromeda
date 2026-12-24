@@ -90,3 +90,6 @@ impl FederationService {
         Ok(outcome)
     }
 }
+
+#[cfg(test)]
+mod tests;
