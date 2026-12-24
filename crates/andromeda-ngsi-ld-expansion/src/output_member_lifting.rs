@@ -72,7 +72,7 @@ fn previous_instance(instance: &mut ExpandedNode) -> Option<ExpandedNode> {
 /// member or a sub-attribute.
 fn is_own_member(iri: &str) -> bool {
     match ExpandedMember::of(iri) {
-        ExpandedMember::Carrier(_) | ExpandedMember::OutputOnly | ExpandedMember::SubAttribute => false,
+        ExpandedMember::Carrier(_) | ExpandedMember::OutputOnly | ExpandedMember::Lang | ExpandedMember::SubAttribute => false,
         ExpandedMember::ObservedAt
         | ExpandedMember::ExpiresAt
         | ExpandedMember::UnitCode

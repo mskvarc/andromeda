@@ -235,7 +235,7 @@ async fn a_declined_attribute_fragment_counts_its_values() {
     let engine = engine();
     let context = engine.expansion_context(&spec).await.expect("the context processes");
     let written = RawJson::validated(json!({"type": "Property", "value": [1, 2, 3]}).to_string()).expect("a JSON text");
-    let member = MergeMember::from_fragment_node("speed", ProducedNode::new(written.piece())).expect("a typed fragment");
+    let member = MergeMember::from_fragment_node("speed", ProducedNode::fragment(written.piece())).expect("a typed fragment");
     let attribute: AttributeName = name.parse().expect("an attribute name");
     let expansion = EntityExpansion::from_context(&engine, context);
     expansion

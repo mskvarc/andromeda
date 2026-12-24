@@ -2,6 +2,7 @@
 //! built from it, and the attribute nesting the broker holds it to so that
 //! what it stores reads back.
 
+pub mod attribute_name_admission;
 pub mod attribute_nesting_admission;
 pub mod datatype_admission;
 pub mod document_admission;

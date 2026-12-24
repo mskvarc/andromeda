@@ -9,7 +9,12 @@
 //! `objectType` and the inline `entity` / `entityList` of a clause 4.5.23 join
 //! on the relationship families. The system members of clauses 4.5.5, 4.5.7,
 //! 4.8 and 4.22 belong to every family, and every other member is a
-//! sub-attribute (clause 4.5.6). What a member is depends on the family alone:
+//! sub-attribute (clause 4.5.6), except `lang`: clause 4.15 has an answer
+//! augment a converted `LanguageProperty` with it, "an additional non-reified
+//! subproperty", so it says how the text was picked and is nothing the instance
+//! holds. It is left unread wherever an instance is, so a client writing back
+//! what it read stores no sub-attribute of that name. What a member is depends
+//! on the family alone:
 //! a `unitCode` beside a `ListProperty` value is a sub-attribute of that name,
 //! exactly as the family's own members are in a decoded document.
 //!
@@ -85,6 +90,8 @@ enum InstanceMember {
     ModifiedAt,
     /// `observedAt`.
     ObservedAt,
+    /// `lang`, the language an answer picked (clause 4.15).
+    Lang,
     /// Any other member: a sub-attribute.
     SubAttribute,
 }
@@ -129,6 +136,7 @@ impl InstanceMember {
             (compact_properties::INSTANCE_ID, _) => InstanceMember::InstanceId,
             (compact_properties::MODIFIED_AT, _) => InstanceMember::ModifiedAt,
             (compact_properties::OBSERVED_AT, _) => InstanceMember::ObservedAt,
+            (compact_properties::LANG, _) => InstanceMember::Lang,
             (_other, _) => InstanceMember::SubAttribute,
         })
     }
@@ -259,7 +267,7 @@ impl<'n, N: CompactNode<'n>> InstanceMembers<'n, N> {
             }
             let member_kind = InstanceMember::of(attribute, family, &name).map_err(|fault| NodeReadError::from(NodeRefusal::Shape(fault)))?;
             let slot = match member_kind {
-                InstanceMember::Family => continue,
+                InstanceMember::Family | InstanceMember::Lang => continue,
                 InstanceMember::Value => {
                     // A `GeoProperty` value held under a redefining term and
                     // past the position limit stands here as a node already,

@@ -47,6 +47,8 @@ mod n_cmn_val_9036;
 mod n_cmn_val_9037;
 mod n_cmn_val_9038;
 mod n_cmn_val_9039;
+mod n_cmn_val_9869;
+mod n_cmn_val_9870;
 mod o_cmn_val_0008;
 mod o_cmn_val_0009;
 mod o_cmn_val_0010;

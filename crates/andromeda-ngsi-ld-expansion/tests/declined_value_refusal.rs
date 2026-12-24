@@ -100,7 +100,7 @@ fn body(before: &str, value_key: &str, count: usize) -> RawJson {
 
 /// The typed Entity `body` decodes into.
 fn entity(body: &RawJson) -> Entity<AttributeValue> {
-    Entity::<AttributeValue>::from_node(ProducedNode::new(body.piece())).expect("the body is an Entity")
+    Entity::<AttributeValue>::from_node(ProducedNode::entity(body.piece())).expect("the body is an Entity")
 }
 
 /// The typed Entity `body` decodes into under `context`, a member written

@@ -8,7 +8,9 @@
 //! clause 4.5.5 and 4.5.7, the value carriers of each family (clause 4.5) in
 //! their singular, Temporal API plural and output-only `previous…` spellings,
 //! the linked-entity members of clause 4.5.23.2, and the data-integrity seals
-//! of clause 4.5.2.2. None of them is an attribute.
+//! of clause 4.5.2.2. None of them is an attribute. The `lang` an answer adds to
+//! a converted `LanguageProperty` (clause 4.15) is one of them on an instance
+//! alone.
 
 use crate::document::value_carrier::ValueCarrier;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, expanded::properties, prefix};
@@ -57,6 +59,10 @@ pub enum MemberRole {
     ObjectType,
     /// A data-integrity seal.
     Seal(ProofSeal),
+    /// `lang`: on an instance the language an answer picked (clause 4.15), which
+    /// the instance does not hold, and on an entity an attribute, which no write
+    /// may name so (clause 4.5.1) but a holder may have.
+    Lang,
     /// A member only a response or the Temporal API carries: the plural and
     /// `previous…` value carriers and the linked-entity members.
     OutputOnly,
@@ -113,6 +119,9 @@ impl MemberRole {
         if let Some(carrier) = ValueCarrier::from_iri(name) {
             return MemberRole::Carrier(carrier);
         }
+        if name == properties::LANG.as_str() {
+            return MemberRole::Lang;
+        }
         if let Some((_, role)) = FIXED.into_iter().find(|(iri, _)| iri.as_str() == name) {
             return role;
         }
@@ -122,10 +131,11 @@ impl MemberRole {
         MemberRole::Attribute
     }
 
-    /// Whether `name` names a member NGSI-LD defines rather than an attribute.
+    /// Whether `name` names a member NGSI-LD defines, so that no holder has an
+    /// attribute of that name.
     #[must_use]
     pub fn is_reserved(name: &str) -> bool {
-        MemberRole::of(name) != MemberRole::Attribute
+        !matches!(MemberRole::of(name), MemberRole::Attribute | MemberRole::Lang)
     }
 }
 
@@ -211,6 +221,15 @@ mod tests {
     #[test]
     fn the_ngsildproof_property_carrying_the_seals_is_itself_an_attribute() {
         assert!(!MemberRole::is_reserved(properties::NGSILDPROOF.as_str()));
+    }
+
+    /// Clause 4.15 has an answer add `lang` to an instance, so it is told apart
+    /// from the sub-attributes, and an attribute a source holds under that name
+    /// still reads.
+    #[test]
+    fn lang_has_a_role_of_its_own() {
+        pretty_assertions::assert_eq!(MemberRole::of("https://uri.etsi.org/ngsi-ld/lang"), MemberRole::Lang);
+        assert!(!MemberRole::is_reserved(properties::LANG.as_str()));
     }
 
     #[test]

@@ -59,7 +59,7 @@ fn body(numbers: usize) -> Result<RawJson, FormatError> {
 
 /// The body read into the typed Entity, as the transport reads it.
 fn decoded(body: &RawJson) -> Entity<AttributeValue> {
-    Entity::from_node(ProducedNode::new(body.piece())).expect("the body is an Entity")
+    Entity::from_node(ProducedNode::entity(body.piece())).expect("the body is an Entity")
 }
 
 /// The default entity value limit.

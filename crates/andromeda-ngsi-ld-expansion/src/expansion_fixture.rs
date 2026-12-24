@@ -267,8 +267,8 @@ pub(crate) async fn decoded_both_ways(
 pub(crate) async fn attribute(engine: &JsonLdEngine, name: &str, body: Value) -> Result<BothWays<AttributeFragment>, FixtureFailure> {
     let (body, spec) = admitted(body);
     let written = RawJson::validated(body.to_string()).map_err(FixtureFailure::NotTyped)?;
-    let member =
-        MergeMember::from_fragment_node(name, ProducedNode::new(written.piece())).map_err(|error| FixtureFailure::NotTyped(sonic_rs::Error::custom(error)))?;
+    let member = MergeMember::from_fragment_node(name, ProducedNode::fragment(written.piece()))
+        .map_err(|error| FixtureFailure::NotTyped(sonic_rs::Error::custom(error)))?;
     let name: AttributeName = name.parse().expect("an attribute name");
     let context = context(engine, &spec).await?;
     let text = handed(attribute_text(&name, &member))?;

@@ -40,7 +40,7 @@ use cefact_units::UnitCode;
 use indexmap::IndexMap;
 use serde::{
     Deserializer,
-    de::{DeserializeSeed, MapAccess, SeqAccess, Visitor},
+    de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use std::fmt;
 
@@ -195,6 +195,9 @@ impl<'de> Visitor<'de> for InstanceSeed<'_> {
                                 ProofSeal::EntityId => parts.seal_entity_id = Some(sealed_entity_id(&values).map_err(unsealed)?),
                                 ProofSeal::EntityType => parts.seal_entity_types = Some(sealed_entity_types(&values).map_err(unsealed)?),
                             }
+                        }
+                        MemberRole::Lang => {
+                            map.next_value::<IgnoredAny>()?;
                         }
                         MemberRole::OutputOnly | MemberRole::Scope => {
                             return Err(refuse(EntityRefusal::OutputOnlyMember {

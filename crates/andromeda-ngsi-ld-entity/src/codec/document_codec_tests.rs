@@ -187,6 +187,30 @@ fn several_strings_of_one_language_beside_a_deleted_language_decode() {
     assert!(matches!(entries.entries().get(2).map(LanguageEntry::text), Some(FragmentText::Remove)));
 }
 
+/// Clause 4.15 adds `lang` to an instance of an answer, so an instance does not
+/// hold it, at any depth, while an attribute of that name an entity has is read
+/// as any other.
+#[test]
+fn the_lang_of_an_instance_is_passed_over_and_an_attribute_named_lang_is_read() {
+    let plain = json!({"@type": [ngsi("Property")], ngsi("hasValue"): [{"@value": "noord"}]});
+    let mut with_lang = plain.clone();
+    with_lang[ngsi("lang")] = json!([plain]);
+    let mut nested = plain.clone();
+    nested["https://ex.org/source"] = json!([with_lang.clone()]);
+    nested[ngsi("lang")] = json!([{"@value": "nl"}]);
+    let written = decode(&json!([{"https://ex.org/label": [nested], ngsi("lang"): [plain]}]));
+    let label = instance(&written, "https://ex.org/label");
+    pretty_assertions::assert_eq!(
+        label.sub_attributes().keys().map(AttributeName::as_str).collect::<Vec<_>>(),
+        vec!["https://ex.org/source"]
+    );
+    let Some([source]) = label.sub_attributes().get("https://ex.org/source").map(AttributeMember::instances) else {
+        panic!("one source instance");
+    };
+    assert!(source.sub_attributes().is_empty());
+    pretty_assertions::assert_eq!(instance(&written, ngsi("lang")).family(), Some(AttributeType::Property));
+}
+
 #[test]
 fn an_output_only_member_is_refused() {
     let document = json!([{"https://ex.org/speed": [{"@type": [ngsi("Property")], ngsi("hasValue"): [{"@value": 1}], properties::PREVIOUS_VALUE.as_str(): [{"@value": 0}]}]}]);

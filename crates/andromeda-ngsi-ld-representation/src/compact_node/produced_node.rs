@@ -5,10 +5,13 @@
 //! generated: "They shall not be provided by Context Producers. In the event
 //! that they are provided ... implementations shall ignore them". Clause 5.2.5
 //! and its siblings make the `previous...` member of a family read-only in the
-//! same way. A request is therefore read as if it never named them, on the
-//! entity and on every attribute instance alike, whatever they hold; a value is
-//! never filtered inside, since what a node holds as JSON is taken from the
-//! node as written.
+//! same way. A request is therefore read as if it never named them, the system
+//! times on the entity and on every attribute instance alike and the
+//! `previous...` members on the instances they belong to, whatever they hold; a
+//! value is never filtered inside, since what a node holds as JSON is taken from
+//! the node as written. An entity has no `previous...` member, so one written on
+//! it names an attribute, which clause 4.5.1 has no name for, and it is read for
+//! the write to be refused rather than left out unsaid.
 
 use crate::{
     compact_node::{CompactNode, NodeKind, NodeShape, WalkedChildren, compact_member_name::CompactMemberName, context_reading::ContextReading},
@@ -31,23 +34,57 @@ const SYSTEM_GENERATED: [&str; 3] = [compact_properties::CREATED_AT, compact_pro
 /// Property set" (clauses 4.5.7 and 5.5.4), so the write of one is the one
 /// place a producer's `deletedAt` is data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DeletedAt {
+enum DeletedAt {
     /// The member is ignored, as clause 5.2.2 has every implementation do.
     Ignored,
     /// The member is read as written.
     Read,
 }
 
-/// Whether the member `name` is one the broker generates and a Context
-/// Producer may not supply: a clause 5.2.2 system time, or the `previous...`
-/// member of a family, which clause 5.2.5 and its siblings make read-only and
-/// leave for the broker to report.
-fn is_broker_generated(name: &str, deleted_at: DeletedAt) -> bool {
-    let generated = match deleted_at {
-        DeletedAt::Ignored => SYSTEM_GENERATED.contains(&name),
-        DeletedAt::Read => name == compact_properties::CREATED_AT || name == compact_properties::MODIFIED_AT,
-    };
-    generated || AttributeType::ALL.iter().any(|family| family.previous_key() == name)
+/// What the members of a node are members of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MembersOf {
+    /// The entity, whose members beside those clause 5.2.4 names are its
+    /// attributes.
+    Entity,
+    /// An attribute instance, at any depth.
+    Instance,
+}
+
+/// How a node a Context Producer wrote is read.
+#[derive(Debug, Clone, Copy)]
+struct ProducerReading {
+    /// What its members are members of.
+    members_of: MembersOf,
+    /// Whether a `deletedAt` is read.
+    deleted_at: DeletedAt,
+}
+
+impl ProducerReading {
+    /// The reading of a node one member below: an entity's member is an
+    /// attribute, and below it are instances alone.
+    const fn below(self) -> ProducerReading {
+        ProducerReading {
+            members_of: MembersOf::Instance,
+            deleted_at: self.deleted_at,
+        }
+    }
+
+    /// Whether the member `name` is one the broker generates and a Context
+    /// Producer may not supply: a clause 5.2.2 system time, or on an attribute
+    /// instance the `previous...` member of a family, which clause 5.2.5 and its
+    /// siblings make read-only and leave for the broker to report.
+    fn passes_over(self, name: &str) -> bool {
+        let system_time = match self.deleted_at {
+            DeletedAt::Ignored => SYSTEM_GENERATED.contains(&name),
+            DeletedAt::Read => name == compact_properties::CREATED_AT || name == compact_properties::MODIFIED_AT,
+        };
+        system_time
+            || match self.members_of {
+                MembersOf::Entity => false,
+                MembersOf::Instance => AttributeType::ALL.iter().any(|family| family.previous_key() == name),
+            }
+    }
 }
 
 /// A compact node a Context Producer wrote.
@@ -55,27 +92,46 @@ fn is_broker_generated(name: &str, deleted_at: DeletedAt) -> bool {
 pub struct ProducedNode<N> {
     /// The node as written.
     node: N,
-    /// Whether a `deletedAt` is read.
-    deleted_at: DeletedAt,
+    /// How it is read.
+    reading: ProducerReading,
 }
 
 impl<N> ProducedNode<N> {
-    /// Read `node` as a Context Producer's.
+    /// Read `node` as the entity, or the part of one, a Context Producer wrote.
     #[must_use]
-    pub const fn new(node: N) -> ProducedNode<N> {
+    pub const fn entity(node: N) -> ProducedNode<N> {
         ProducedNode {
             node,
-            deleted_at: DeletedAt::Ignored,
+            reading: ProducerReading {
+                members_of: MembersOf::Entity,
+                deleted_at: DeletedAt::Ignored,
+            },
         }
     }
 
-    /// Read `node` as a Context Producer's Temporal Evolution, whose deleted
-    /// instances carry their `deletedAt`.
+    /// Read `node` as the bare Attribute Fragment a Context Producer wrote
+    /// (clauses 5.6.4 and 5.6.19).
     #[must_use]
-    pub const fn recording_deletions(node: N) -> ProducedNode<N> {
+    pub const fn fragment(node: N) -> ProducedNode<N> {
         ProducedNode {
             node,
-            deleted_at: DeletedAt::Read,
+            reading: ProducerReading {
+                members_of: MembersOf::Instance,
+                deleted_at: DeletedAt::Ignored,
+            },
+        }
+    }
+
+    /// Read `node` as the Temporal Evolution of an entity a Context Producer
+    /// wrote, whose deleted instances carry their `deletedAt`.
+    #[must_use]
+    pub const fn evolution(node: N) -> ProducedNode<N> {
+        ProducedNode {
+            node,
+            reading: ProducerReading {
+                members_of: MembersOf::Entity,
+                deleted_at: DeletedAt::Read,
+            },
         }
     }
 }
@@ -86,16 +142,16 @@ impl<N> ProducedNode<N> {
 pub struct ProducedElements<I> {
     /// The elements as written.
     items: I,
-    /// Whether a `deletedAt` is read.
-    deleted_at: DeletedAt,
+    /// How each is read.
+    reading: ProducerReading,
 }
 
 impl<N, I: Iterator<Item = N>> Iterator for ProducedElements<I> {
     type Item = ProducedNode<N>;
 
     fn next(&mut self) -> Option<ProducedNode<N>> {
-        let deleted_at = self.deleted_at;
-        self.items.next().map(|node| ProducedNode { node, deleted_at })
+        let reading = self.reading;
+        self.items.next().map(|node| ProducedNode { node, reading })
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -115,18 +171,24 @@ impl<N, I: WalkedChildren<Item = N>> WalkedChildren for ProducedElements<I> {
 pub struct ProducedMembers<I> {
     /// The members as written.
     members: I,
-    /// Whether a `deletedAt` is read.
-    deleted_at: DeletedAt,
+    /// How the object is read.
+    reading: ProducerReading,
 }
 
 impl<'n, N, I: Iterator<Item = (CompactMemberName<'n>, N)>> Iterator for ProducedMembers<I> {
     type Item = (CompactMemberName<'n>, ProducedNode<N>);
 
     fn next(&mut self) -> Option<(CompactMemberName<'n>, ProducedNode<N>)> {
-        let deleted_at = self.deleted_at;
-        self.members
-            .find(|(name, _)| !is_broker_generated(name, deleted_at))
-            .map(|(name, node)| (name, ProducedNode { node, deleted_at }))
+        let reading = self.reading;
+        self.members.find(|(name, _)| !reading.passes_over(name)).map(|(name, node)| {
+            (
+                name,
+                ProducedNode {
+                    node,
+                    reading: reading.below(),
+                },
+            )
+        })
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -145,11 +207,10 @@ impl<'n, N: CompactNode<'n>> CompactNode<'n> for ProducedNode<N> {
     type Members = ProducedMembers<N::Members>;
 
     fn walk(self) -> NodeShape<'n, ProducedElements<N::Elements>, ProducedMembers<N::Members>> {
-        let deleted_at = self.deleted_at;
-        self.node.walk().map_children(
-            |items| ProducedElements { items, deleted_at },
-            |members| ProducedMembers { members, deleted_at },
-        )
+        let reading = self.reading;
+        self.node
+            .walk()
+            .map_children(|items| ProducedElements { items, reading }, |members| ProducedMembers { members, reading })
     }
 
     fn literal(self) -> Result<JsonLiteral, JsonLiteralError> {

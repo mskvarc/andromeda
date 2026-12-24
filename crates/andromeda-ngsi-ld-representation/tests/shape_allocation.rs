@@ -154,8 +154,8 @@ fn stack_counts(text: &str, containers: &ContainerTerms) -> [u64; 5] {
         counted(piece),
         counted(bounded),
         counted(reading.read(piece)),
-        counted(ProducedNode::new(reading.read(bounded))),
-        counted(ProducedNode::new(AliasedNode::new(
+        counted(ProducedNode::entity(reading.read(bounded))),
+        counted(ProducedNode::entity(AliasedNode::new(
             ContainedNode::new(bounded, containers),
             aliases,
             ExpansionKeyTerms::core(),

@@ -89,10 +89,10 @@ impl WrittenEvolution {
     /// positions than `geometry_positions`, [`TemporalError::JsonLd`] when the
     /// context does not resolve or the processor refuses the payload, and
     /// [`TemporalError::Validation`] when the payload is no Temporal Evolution
-    /// the model admits, puts a
-    /// `unitCode` on a family defined without one, writes a geospatial member
-    /// as another family than `GeoProperty`, or holds the NGSI-LD Null under a
-    /// key of a Property value.
+    /// the model admits, names an attribute by a term the core `@context`
+    /// defines for itself, puts a `unitCode` on a family defined without one,
+    /// writes a geospatial member as another family than `GeoProperty`, or
+    /// holds the NGSI-LD Null under a key of a Property value.
     pub(crate) async fn expand(
         expansion: &EntityExpansion<'_>,
         written: WrittenTemporalEntity,
@@ -104,6 +104,7 @@ impl WrittenEvolution {
             Some(instances) => Some(expand_reified_scope(expansion, instances).await?),
             None => None,
         };
+        document.admit_attribute_names()?;
         admit_document_unit_codes(&document)?;
         document.admit_geo_members()?;
         document.admit_datatypes()?;

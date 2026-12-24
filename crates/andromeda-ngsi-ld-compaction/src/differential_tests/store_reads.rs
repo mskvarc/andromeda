@@ -8,6 +8,7 @@ use crate::{
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use sonic_rs::{JsonValueTrait, Value, json};
 
@@ -197,5 +198,34 @@ async fn a_geometry_identifier_reads_back_as_id_through_the_walk_and_the_process
             json!({"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]], "id": "area 1", "bbox": [0, 0, 1, 1]}),
             "{name}: {rendered}"
         );
+    }
+}
+
+/// Clause 4.15: `lang` tells the language an answer picked, so an instance the
+/// store holds with a sub-attribute of that name is read without it, and the
+/// answer writes no second `lang` beside its own. An attribute the store holds
+/// under the name is read as any other, whether the walk compacts the entity or
+/// the processor does (a context the walk leaves to the processor).
+#[tokio::test]
+async fn a_stored_sub_attribute_named_lang_is_not_read_and_a_stored_attribute_is() {
+    const LANG: &str = "https://uri.etsi.org/ngsi-ld/lang";
+    let engine = offline_engine();
+    let mut state = stored_vehicle();
+    let speed = "https://uri.etsi.org/ngsi-ld/default-context/speed";
+    let attribute = state.attributes().get(speed).expect("the attribute").clone();
+    let lang: AttributeName = LANG.parse().expect("an attribute name");
+    state
+        .attributes_mut()
+        .get_mut(speed)
+        .and_then(|instances| instances.get_mut(None))
+        .expect("the default instance")
+        .sub_attributes_mut()
+        .insert(lang.clone(), attribute.clone());
+    state.attributes_mut().insert(lang, attribute);
+    for name in ["none", "index-container"] {
+        let rendered = read_under(&engine, name, &state).await;
+        let speed = json!({"type": "Property", "value": 50});
+        pretty_assertions::assert_eq!(rendered["speed"], speed, "{name}: {rendered}");
+        pretty_assertions::assert_eq!(rendered["lang"], speed, "{name}: {rendered}");
     }
 }

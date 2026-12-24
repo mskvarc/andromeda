@@ -120,7 +120,7 @@ impl WrittenAttribute {
 
 /// The member `node` is for the attribute `attribute`, read through `reading`.
 fn read_node<'n, M: MemberReading, N: CompactNode<'n>>(attribute: &AttributeName, node: N, reading: ContextReading<'n>) -> Result<M, RefusedNode> {
-    match M::from_fragment_node(attribute.as_str(), ProducedNode::new(reading.read(node))) {
+    match M::from_fragment_node(attribute.as_str(), ProducedNode::fragment(reading.read(node))) {
         Ok(member) => Ok(member),
         Err(NodeReadError::Refused(refused)) => Err(refused),
     }

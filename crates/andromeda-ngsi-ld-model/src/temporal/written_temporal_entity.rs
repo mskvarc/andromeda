@@ -310,7 +310,7 @@ impl RequestBody for WrittenTemporalEntity {
 
 impl NodeRead for WrittenTemporalEntity {
     fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<WrittenTemporalEntity, sonic_rs::Error> {
-        WrittenTemporalEntity::from_node(ProducedNode::recording_deletions(node)).map_err(refusal)
+        WrittenTemporalEntity::from_node(ProducedNode::evolution(node)).map_err(refusal)
     }
 }
 

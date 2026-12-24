@@ -49,11 +49,12 @@ impl EntityDocument {
     /// # Errors
     ///
     /// Returns the [`EntityRefusal`] of the first rule the document breaks, in
-    /// the order a seal on the entity, the attribute envelopes, the
-    /// sub-attribute instance identities, the family members, the family of
-    /// the geospatial members (when `families` is final), the NGSI-LD Null
+    /// the order the attribute names, a seal on the entity, the attribute
+    /// envelopes, the sub-attribute instance identities, the family members, the
+    /// family of the geospatial members (when `families` is final), the NGSI-LD Null
     /// placements, the scope and the geometries are checked.
     pub fn admit(&self, admission: NullSentinelAdmission, families: WrittenFamilies) -> Result<(), EntityRefusal> {
+        self.admit_attribute_names()?;
         if self.attributes().keys().any(names_a_seal) {
             return Err(EntityRefusal::ProofOnEntity);
         }

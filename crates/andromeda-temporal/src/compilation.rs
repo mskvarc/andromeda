@@ -289,7 +289,7 @@ async fn compile_grouping(
 /// member NGSI-LD defines.
 fn starting_at_an_attribute(written: ValuePath<Written>, path: &ValuePath<Expanded>) -> Result<ValuePath<Written>, GroupingError> {
     let timeproperty = match MemberRole::of(path.attribute.as_str()) {
-        MemberRole::Attribute => return Ok(written),
+        MemberRole::Attribute | MemberRole::Lang => return Ok(written),
         MemberRole::ObservedAt => Some(TimeProp::Observed),
         MemberRole::CreatedAt => Some(TimeProp::Created),
         MemberRole::ModifiedAt => Some(TimeProp::Modified),

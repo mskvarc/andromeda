@@ -3,10 +3,11 @@
 //! The members of an instance are told apart by their expanded IRI: the family
 //! value member, the members every family shares (clause 5.2.5 and its
 //! siblings), the two data-integrity seals of clause 4.5.2.2, the output-only
-//! members a write never stores, and every other member, which is a
-//! sub-attribute. A sub-attribute is read by this same reading, once per level
-//! of nesting and about 30 KiB of stack per level in an unoptimized build, so
-//! every level runs on sufficient stack.
+//! members a write never stores, the `lang` an answer adds (clause 4.15), which
+//! is passed over, and every other member, which is a sub-attribute. A
+//! sub-attribute is read by this same reading, once per level of nesting and
+//! about 30 KiB of stack per level in an unoptimized build, so every level runs
+//! on sufficient stack.
 
 use crate::{
     assembly::{
@@ -163,6 +164,7 @@ impl InstanceParts {
                 let values: Vec<ExpandedValue> = expanded_values(attribute, items)?;
                 self.entity_types_sealed = Some(sealed_entity_types(&values).map_err(|fault| EntityRefusal::proof(attribute, fault))?);
             }
+            ExpandedMember::Lang => {}
             ExpandedMember::OutputOnly => {
                 return Err(EntityRefusal::OutputOnlyMember {
                     attribute: attribute.clone(), // clone: the refusal outlives the borrowed attribute, so it owns a copy
@@ -208,6 +210,8 @@ pub(crate) enum ExpandedMember {
     EntityIdSealed,
     /// `entityTypeSealed`.
     EntityTypeSealed,
+    /// `lang`, the language an answer picked (clause 4.15).
+    Lang,
     /// A member NGSI-LD writes only in responses or in the Temporal API.
     OutputOnly,
     /// Any other member: a sub-attribute.
@@ -243,6 +247,8 @@ impl ExpandedMember {
             ExpandedMember::EntityIdSealed
         } else if iri == properties::ENTITY_TYPE_SEALED.as_str() {
             ExpandedMember::EntityTypeSealed
+        } else if iri == properties::LANG.as_str() {
+            ExpandedMember::Lang
         } else if is_output_only(iri) {
             ExpandedMember::OutputOnly
         } else {

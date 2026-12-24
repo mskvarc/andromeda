@@ -129,11 +129,11 @@ fn every_stack_reads_a_document_four_levels_deep_as_written() {
     read([summary(bounded), walked(bounded)], "bounded");
     let core_terms = AliasedNode::new(bounded, aliases, ExpansionKeyTerms::core());
     read([summary(core_terms), walked(core_terms)], "aliased");
-    let produced = ProducedNode::new(core_terms);
+    let produced = ProducedNode::entity(core_terms);
     read([summary(produced), walked(produced)], "produced");
-    let request = ProducedNode::new(ContextReading::new(aliases, &none).read(bounded));
+    let request = ProducedNode::entity(ContextReading::new(aliases, &none).read(bounded));
     read([summary(request), walked(request)], "request without containers");
-    let contained = ProducedNode::new(ContextReading::new(aliases, &unused).read(bounded));
+    let contained = ProducedNode::entity(ContextReading::new(aliases, &unused).read(bounded));
     read([summary(contained), walked(contained)], "request with containers");
     let received = ContextReading::new(aliases, &unused).read(piece);
     read([summary(received), walked(received)], "received with containers");
@@ -157,14 +157,18 @@ fn every_stack_without_nest_terms_bounds_the_children_as_the_node_below_does() {
     pretty_assertions::assert_eq!(upper_bounds(bounded), expected, "bounded");
     let keys = ExpansionKeyTerms::core();
     pretty_assertions::assert_eq!(upper_bounds(AliasedNode::new(bounded, aliases, keys)), expected, "aliased");
-    pretty_assertions::assert_eq!(upper_bounds(ProducedNode::new(AliasedNode::new(bounded, aliases, keys))), expected, "produced");
     pretty_assertions::assert_eq!(
-        upper_bounds(ProducedNode::new(ContextReading::new(aliases, &none).read(bounded))),
+        upper_bounds(ProducedNode::entity(AliasedNode::new(bounded, aliases, keys))),
+        expected,
+        "produced"
+    );
+    pretty_assertions::assert_eq!(
+        upper_bounds(ProducedNode::entity(ContextReading::new(aliases, &none).read(bounded))),
         expected,
         "request without containers"
     );
     pretty_assertions::assert_eq!(
-        upper_bounds(ProducedNode::new(ContextReading::new(aliases, &unused).read(bounded))),
+        upper_bounds(ProducedNode::entity(ContextReading::new(aliases, &unused).read(bounded))),
         expected,
         "request with containers"
     );
@@ -187,7 +191,7 @@ fn every_stack_under_a_nest_term_reserves_what_the_node_below_reserves() {
         panic!("an object");
     };
     pretty_assertions::assert_eq!((received.size_hint(), received.reservation()), ((0, None), 0));
-    let NodeShape::Object(request) = ProducedNode::new(reading.read(bounded)).walk() else {
+    let NodeShape::Object(request) = ProducedNode::entity(reading.read(bounded)).walk() else {
         panic!("an object");
     };
     pretty_assertions::assert_eq!((request.size_hint(), request.reservation()), ((0, None), 0));
@@ -200,7 +204,7 @@ fn a_member_written_twice_is_read_as_written_last() {
     let piece = JsonPiece::new(&text);
     pretty_assertions::assert_eq!(CompactNode::member(piece, "a").and_then(CompactNode::text).as_deref(), Some("last"));
     let budget = values();
-    let request = ProducedNode::new(ContextReading::keyword_spellings().read(BoundedPiece::new(piece, limit(1_000), &budget)));
+    let request = ProducedNode::entity(ContextReading::keyword_spellings().read(BoundedPiece::new(piece, limit(1_000), &budget)));
     pretty_assertions::assert_eq!(request.member("a").and_then(CompactNode::text).as_deref(), Some("last"));
 }
 
@@ -227,8 +231,21 @@ fn names_and_type_strings_are_read_as_core_terms_at_every_depth() {
 fn broker_generated_members_are_dropped_at_every_depth() {
     let text = written(r#"{"createdAt": 1, "a": {"modifiedAt": 2, "b": [{"deletedAt": 3, "previousValue": 4, "c": 5}]}}"#);
     let piece = JsonPiece::new(&text);
-    pretty_assertions::assert_eq!(summary(ProducedNode::new(piece)), "{a:{b:[{c:number}]}}");
-    pretty_assertions::assert_eq!(summary(ProducedNode::recording_deletions(piece)), "{a:{b:[{deletedAt:number,c:number}]}}");
+    pretty_assertions::assert_eq!(summary(ProducedNode::entity(piece)), "{a:{b:[{c:number}]}}");
+    pretty_assertions::assert_eq!(summary(ProducedNode::evolution(piece)), "{a:{b:[{deletedAt:number,c:number}]}}");
+}
+
+/// Clause 5.2.5 gives an attribute instance its `previousValue`; on an entity
+/// the name is that of an attribute, which is read for the write to be refused
+/// (clause 4.5.1). A bare Attribute Fragment is an instance.
+#[test]
+fn a_previous_member_is_dropped_from_an_instance_and_read_on_an_entity() {
+    let text = written(r#"{"previousValue": {"previousValue": 1, "value": 2}, "previousObject": [{"previousObject": 3}]}"#);
+    let piece = JsonPiece::new(&text);
+    let on_an_entity = "{previousValue:{value:number},previousObject:[{}]}";
+    pretty_assertions::assert_eq!(summary(ProducedNode::entity(piece)), on_an_entity);
+    pretty_assertions::assert_eq!(summary(ProducedNode::evolution(piece)), on_an_entity);
+    pretty_assertions::assert_eq!(summary(ProducedNode::fragment(piece)), "{}");
 }
 
 /// A value of request text is admitted as a literal of its own, with the

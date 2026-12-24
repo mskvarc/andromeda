@@ -251,7 +251,7 @@ impl<M: MemberReading> RequestBody for Entity<M> {
 
 impl<M: MemberReading> NodeRead for Entity<M> {
     fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<Entity<M>, sonic_rs::Error> {
-        Entity::<M>::from_node(ProducedNode::new(node)).map_err(refused)
+        Entity::<M>::from_node(ProducedNode::entity(node)).map_err(refused)
     }
 }
 
@@ -272,7 +272,7 @@ impl<M: MemberReading> RequestBody for EntityPatch<M> {
 
 impl<M: MemberReading> NodeRead for EntityPatch<M> {
     fn read_node<'n, N: CompactNode<'n>>(node: N) -> Result<EntityPatch<M>, sonic_rs::Error> {
-        EntityPatch::<M>::from_node(ProducedNode::new(node)).map_err(refused)
+        EntityPatch::<M>::from_node(ProducedNode::entity(node)).map_err(refused)
     }
 }
 

@@ -245,7 +245,7 @@ async fn an_attribute_fragment_counts_its_relationship_object() {
     let (_, context) = under_terms(json!({})).await;
     let written =
         RawJson::validated(json!({"type": "Relationship", "object": ["urn:ngsi-ld:Person:1", "urn:ngsi-ld:Person:2"]}).to_string()).expect("a JSON text");
-    let member = MergeMember::from_fragment_node("owner", ProducedNode::new(written.piece())).expect("a typed fragment");
+    let member = MergeMember::from_fragment_node("owner", ProducedNode::fragment(written.piece())).expect("a typed fragment");
     let attribute: AttributeName = "https://example.org/terms#owner".parse().expect("an attribute name");
     let expander = TypedExpander::new(&context);
     assert!(expander.bounded_by(limit(2)).attribute(&attribute, &member).is_ok());
@@ -277,7 +277,7 @@ async fn a_merge_fragment_counts_its_values() {
 async fn an_attribute_fragment_counts_its_values() {
     let (_, context) = under_terms(json!({})).await;
     let written = RawJson::validated(json!({"type": "Property", "value": [1, 2, 3]}).to_string()).expect("a JSON text");
-    let member = MergeMember::from_fragment_node("speed", ProducedNode::new(written.piece())).expect("a typed fragment");
+    let member = MergeMember::from_fragment_node("speed", ProducedNode::fragment(written.piece())).expect("a typed fragment");
     let attribute: AttributeName = "https://example.org/terms#speed".parse().expect("an attribute name");
     let expander = TypedExpander::new(&context);
     assert!(expander.bounded_by(limit(3)).attribute(&attribute, &member).is_ok());

@@ -111,7 +111,7 @@ impl<'de> Visitor<'de> for EntityNodeSeed<'_> {
                     MemberRole::ExpiresAt => {
                         expires_at = Some(date_time(map.next_value_seed(elements)?, None, MemberShape::EntityExpiresAt).map_err(refuse)?);
                     }
-                    MemberRole::Attribute => {
+                    MemberRole::Attribute | MemberRole::Lang => {
                         let name = attribute_key(&name).map_err(refuse)?;
                         let member = map.next_value_seed(AttributeMemberSeed {
                             context: self.context,

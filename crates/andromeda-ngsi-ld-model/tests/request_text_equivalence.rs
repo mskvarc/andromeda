@@ -48,14 +48,14 @@ trait ReadFromNode: Sized {
 impl ReadFromNode for Entity {
     fn read(document: &Value) -> Result<Entity, String> {
         let text = RawJson::validated(document.to_string()).map_err(|error| error.to_string())?;
-        <Entity>::from_node(ProducedNode::new(text.piece())).map_err(|error| error.to_string())
+        <Entity>::from_node(ProducedNode::entity(text.piece())).map_err(|error| error.to_string())
     }
 }
 
 impl ReadFromNode for EntityPatch {
     fn read(document: &Value) -> Result<EntityPatch, String> {
         let text = RawJson::validated(document.to_string()).map_err(|error| error.to_string())?;
-        <EntityPatch>::from_node(ProducedNode::new(text.piece())).map_err(|error| error.to_string())
+        <EntityPatch>::from_node(ProducedNode::entity(text.piece())).map_err(|error| error.to_string())
     }
 }
 
@@ -244,7 +244,7 @@ fn a_body_reads_alike_from_text_and_tree_under_aliases() {
     ] {
         let from_text = <Entity>::from_request_text(spelled.as_bytes(), terms.reading()).expect("the text reads");
         let tree = RawJson::validated(spelled.to_owned()).expect("the fixture is JSON");
-        let from_tree = <Entity>::from_node(ProducedNode::new(terms.reading().read(tree.piece()))).expect("the tree reads");
+        let from_tree = <Entity>::from_node(ProducedNode::entity(terms.reading().read(tree.piece()))).expect("the tree reads");
         let expected = entity_shape(&through_text::<Entity>(plain).expect("the plain spelling reads"));
         pretty_assertions::assert_eq!(entity_shape(&from_text), entity_shape(&from_tree), "{spelled}");
         pretty_assertions::assert_eq!(entity_shape(&from_text), expected, "{spelled}");
