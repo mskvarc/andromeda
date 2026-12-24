@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_entity::{
 };
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
-    capture_mark::CaptureMark,
+    capture_mark::{CaptureMark, HolderSet},
     entity_type_name::EntityTypeName,
     identifier::Identifier,
     instance_identity::InstanceIdentity,
@@ -284,7 +284,10 @@ fn deletion_entry(attribute_name: &AttributeName, deleted: DeletedInstance, ente
 fn added_instance(instance_id: Option<Identifier>, mark: Option<CaptureMark>) -> (EvolutionInstance, InstanceNaming) {
     let (identity, naming) = match instance_id {
         Some(identifier) => (InstanceIdentity::from_identifier(identifier), InstanceNaming::Supplied),
-        None => (mark.map_or_else(InstanceIdentity::generate, CaptureMark::mint), InstanceNaming::Minted),
+        None => (
+            mark.map_or_else(InstanceIdentity::generate, |mark| mark.mint(HolderSet::default())),
+            InstanceNaming::Minted,
+        ),
     };
     (EvolutionInstance::Attribute(identity), naming)
 }

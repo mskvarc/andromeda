@@ -26,7 +26,7 @@ use andromeda_linked_retrieval::admission::TemporalJoin;
 use andromeda_ngsi_ld_entity::document::instance_document::{InstanceDocument, restatement::InstanceMoment};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
-    capture_mark::CaptureMark,
+    capture_mark::{CaptureMark, HolderSet},
     entity_type_name::EntityTypeName,
     identifier::Identifier,
     instance_identity::InstanceIdentity,
@@ -98,7 +98,10 @@ impl BranchInstances {
         for (name, instance) in document.instances() {
             let mut stored = instance.clone();
             if !name.is_scope() {
-                let identity = instance.instance_id().cloned().map_or_else(|| mark.mint(), InstanceIdentity::from_identifier);
+                let identity = instance
+                    .instance_id()
+                    .cloned()
+                    .map_or_else(|| mark.mint(HolderSet::default()), InstanceIdentity::from_identifier);
                 held.retain(|(_, instance)| !is_one_of(instance, slice::from_ref(&identity)));
                 stored.set_instance_id(Some(identity.into_identifier().expect("a valid identifier")));
             }

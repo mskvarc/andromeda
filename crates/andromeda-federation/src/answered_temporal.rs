@@ -1,4 +1,4 @@
-//! Each entity is expanded under the context it was read under (its own `@context` when it names one, else the forwarding context the answer is spelled in), so the histories of every holder merge by expanded name and are compacted once, under the client's context. The pages a source answered an entity in are put together here: a resumed walk answers the same entity again for the instants it did not reach, and an instance answered twice is the same instance, which the merge recognises by its `instanceId`, or by what it holds where it carries none.
+//! Each entity is expanded under the context it was read under (its own `@context` when it names one, else the forwarding context the answer is spelled in), so the histories of every holder merge by expanded name and are compacted once, under the client's context. The pages a source answered an entity in are put together here: a resumed walk answers the same entity again for the instants it did not reach, and an instance answered twice is the same instance, which the merge recognises by its `instanceId`, or by what it holds and the instant it stands at where it carries none. Two alike at two instants of the read are two instances of the source.
 //!
 //! An aggregate carries no IRI to expand, so it is respelled instead: each name is expanded under the context the source spelled it in and compacted under the client's.
 
@@ -93,7 +93,7 @@ impl FederationService {
                 }
             };
             match history.id().cloned().map(|id| gathered.entry(id)) {
-                Some(Entry::Occupied(mut held)) => held.get_mut().merge(history, MergeMode::Inclusive, timeproperty),
+                Some(Entry::Occupied(mut held)) => held.get_mut().merge(history, MergeMode::SameHolder, timeproperty),
                 Some(Entry::Vacant(vacant)) => {
                     vacant.insert(history);
                 }

@@ -6,7 +6,8 @@
 //! holders can restate each other. Two versions of an instance that carry one
 //! `instanceId` are told by it, whoever answers them.
 
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{capture_mark::HolderSet, identifier::Identifier};
+use indexmap::IndexSet;
 use std::collections::{HashMap, HashSet};
 
 /// A holder of a part of an entity.
@@ -34,6 +35,8 @@ pub(super) struct EntityHolders {
     met: HashMap<Identifier, Holders>,
     /// The entities this broker has a part of.
     here: HashSet<Identifier>,
+    /// The sources met, each at its number.
+    sources: IndexSet<Option<Identifier>>,
 }
 
 impl EntityHolders {
@@ -47,6 +50,12 @@ impl EntityHolders {
         if matches!(holders, Holders::One(met) if met != holder) {
             *holders = Holders::Several;
         }
+    }
+
+    /// The source of `registration`, by the number the capture gave it.
+    pub(super) fn source(&mut self, registration: Option<&Identifier>) -> HolderSet {
+        // clone: the number is of the source for the rest of the capture
+        HolderSet::of(self.sources.insert_full(registration.cloned()).0)
     }
 
     /// Whether this broker has a part of the entity `entity_id`.

@@ -139,7 +139,7 @@ fn take_scopes(results: &mut [ForwardedTemporalEntities], registration: &Identif
         }
         let held = answered.iter_mut().flat_map(|answer| &mut answer.entities).find(|held| held.id() == whole.id());
         if let Some(held) = held {
-            held.merge(whole, MergeMode::Inclusive, timeproperty);
+            held.merge(whole, MergeMode::SameHolder, timeproperty);
         }
     }
 }

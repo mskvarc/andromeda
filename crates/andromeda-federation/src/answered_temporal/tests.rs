@@ -43,6 +43,11 @@ async fn answered(body: &str, naming: ContextSpec, client: &ContextSpec) -> Forw
 
 /// What [`answered`] reads, of a source asked for `asked`.
 async fn answered_to(asked: EvolutionShape, body: &str, naming: ContextSpec, client: &ContextSpec) -> ForwardedTemporalEntities {
+    answered_over(TimeProp::Observed, asked, body, (naming, client)).await
+}
+
+/// What [`answered_to`] reads, of a read on `timeproperty`.
+async fn answered_over(timeproperty: TimeProp, asked: EvolutionShape, body: &str, (naming, client): (ContextSpec, &ContextSpec)) -> ForwardedTemporalEntities {
     let registration = registration();
     let outcome = ForwardGetOutcome::Success(ForwardedResponse {
         body: Arc::from(body.as_bytes()),
@@ -63,7 +68,7 @@ async fn answered_to(asked: EvolutionShape, body: &str, naming: ContextSpec, cli
         sources: MatchedSources::default(),
     };
     service
-        .answered_temporal(received, client, TimeProp::Observed)
+        .answered_temporal(received, client, timeproperty)
         .await
         .results
         .pop()
@@ -122,6 +127,29 @@ async fn the_pages_of_one_entity_are_put_together() {
     let answer = answered(&body, ContextSpec::core_only(), &ContextSpec::core_only()).await;
     assert_eq!(ids(&answer), vec!["urn:ngsi-ld:Vehicle:1"]);
     assert_eq!(speed_instances(&answer.entities[0]), 2);
+}
+
+/// Clause 6.3.10 has a page go on from the one before it, so two instances of the
+/// same value and the same `observedAt`, recorded at two times, are two where the
+/// pages are cut on `createdAt`. The one at the instant they meet at is one.
+#[tokio::test]
+async fn two_alike_instances_on_two_pages_of_one_source_are_two() {
+    let page = |created: &[u32]| {
+        let speed: Vec<Value> = created
+            .iter()
+            .map(|day| {
+                let created = format!("2020-02-{day:02}T00:00:00Z");
+                json!({"type": "Property", "value": 1, "observedAt": "2020-01-01T00:00:00Z", "createdAt": created, "modifiedAt": created})
+            })
+            .collect();
+        json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": speed})
+    };
+    let body = json!([page(&[1, 2]), page(&[2, 3])]).to_string();
+    let core = ContextSpec::core_only();
+    for (timeproperty, held) in [(TimeProp::Created, 3), (TimeProp::Modified, 3), (TimeProp::Observed, 2)] {
+        let answer = answered_over(timeproperty, EvolutionShape::Instances, &body, (ContextSpec::core_only(), &core)).await;
+        assert_eq!(speed_instances(&answer.entities[0]), held, "{timeproperty}");
+    }
 }
 
 /// Every page of a history carries its Scopes, and a resumed one the instances

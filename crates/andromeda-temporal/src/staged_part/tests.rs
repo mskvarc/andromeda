@@ -5,7 +5,7 @@ use andromeda_ngsi_ld_entity::document::{EntityDocument, attribute_member::Attri
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::AttributeType,
-    capture_mark::CaptureMark,
+    capture_mark::{CaptureMark, HolderSet},
     identifier::Identifier,
     instance_identity::InstanceIdentity,
     time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
@@ -19,7 +19,7 @@ use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use pretty_assertions::assert_eq;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 fn speed() -> AttributeName {
     "https://example.com/speed".parse().expect("a valid attribute name")
@@ -83,7 +83,7 @@ fn a_version_is_stored_only_where_it_is_more_current_than_the_one_held() {
     let version = |observed, modified| instance(Some(identifier("x")), observed, Some(modified));
     for (retrieved, stored) in [(version(1, 9), true), (version(1, 5), false), (version(1, 1), false), (version(2, 1), true)] {
         let mut document = evolution(vec![retrieved.clone(), instance(Some(identifier("y")), 3, Some(3))], Vec::new());
-        let settled = branch(CaptureMark::draw(), vec![version(1, 5)], Vec::new()).settle(&mut document);
+        let settled = branch(CaptureMark::draw(), vec![version(1, 5)], Vec::new()).settle(&mut document, |_, _| HolderSet::default());
         let mut expected = vec![instance(Some(identifier("y")), 3, Some(3))];
         if stored {
             expected.insert(0, retrieved.clone());
@@ -101,7 +101,7 @@ fn a_version_is_stored_only_where_it_is_more_current_than_the_one_held() {
 #[test]
 fn an_instance_restated_is_stored_once_under_the_name_a_holder_gave_it() {
     let mark = CaptureMark::draw();
-    let minted = mark.mint();
+    let minted = mark.mint(HolderSet::default());
     let minted_id = || minted.clone().into_identifier().expect("a minted identifier");
     let elsewhere = InstanceIdentity::generate().into_identifier().expect("a minted identifier");
     for (label, stored_as, retrieved, kept, renamed) in [
@@ -131,7 +131,7 @@ fn an_instance_restated_is_stored_once_under_the_name_a_holder_gave_it() {
         ),
     ] {
         let mut document = evolution(vec![retrieved], Vec::new());
-        let settled = branch(mark, vec![instance(Some(stored_as.clone()), 1, Some(5))], Vec::new()).settle(&mut document);
+        let settled = branch(mark, vec![instance(Some(stored_as.clone()), 1, Some(5))], Vec::new()).settle(&mut document, |_, _| HolderSet::default());
         assert_eq!(held(&document, &speed()), kept, "{label}");
         assert_eq!(settled.renamed, renamed, "{label}");
         assert_eq!(settled.met.contains(&stored_as), label != "named apart", "{label}");
@@ -143,11 +143,11 @@ fn an_instance_restated_is_stored_once_under_the_name_a_holder_gave_it() {
 #[test]
 fn two_alike_retrieved_again_are_the_two_the_branch_holds() {
     let mark = CaptureMark::draw();
-    let minted = || Some(mark.mint().into_identifier().expect("a minted identifier"));
+    let minted = || Some(mark.mint(HolderSet::default()).into_identifier().expect("a minted identifier"));
     for (stored, retrieved, left) in [(2, 2, 0), (1, 2, 1), (2, 1, 0)] {
         let mut document = evolution(vec![instance(None, 1, None); retrieved], Vec::new());
         let part = branch(mark, (0..stored).map(|_| instance(minted(), 1, None)).collect(), Vec::new());
-        assert_eq!(part.settle(&mut document).met.len(), stored.min(retrieved));
+        assert_eq!(part.settle(&mut document, |_, _| HolderSet::default()).met.len(), stored.min(retrieved));
         assert_eq!(document.instance_count(), left, "{stored} held and {retrieved} retrieved");
     }
 }
@@ -157,7 +157,7 @@ fn two_alike_retrieved_again_are_the_two_the_branch_holds() {
 #[test]
 fn a_scope_event_the_branch_holds_is_left_out() {
     let mut document = evolution(Vec::new(), vec![instance(None, 1, Some(9)), instance(None, 2, None)]);
-    let settled = branch(CaptureMark::draw(), Vec::new(), vec![instance(None, 1, Some(1))]).settle(&mut document);
+    let settled = branch(CaptureMark::draw(), Vec::new(), vec![instance(None, 1, Some(1))]).settle(&mut document, |_, _| HolderSet::default());
     assert_eq!(held(&document, &scope()), [instance(None, 2, None)]);
     assert_eq!(settled, SettledWithBranch::default());
 }
@@ -169,9 +169,9 @@ fn an_instance_is_looked_for_by_what_can_tell_it() {
         vec![instance(Some(identifier("x")), 1, None), instance(None, 2, None)],
         vec![instance(None, 3, None)],
     );
-    let of = |days: &[u32]| days.iter().map(|on| (TimeProp::Observed, day(*on))).collect::<HashSet<_>>();
+    let of = |days: &[u32]| HashMap::from([(speed(), days.iter().map(|on| (TimeProp::Observed, day(*on))).collect::<HashSet<_>>())]);
     for (by_moment, dated) in [
-        (SoughtByMoment::None, of(&[])),
+        (SoughtByMoment::None, HashMap::new()),
         (SoughtByMoment::Unnamed, of(&[2])),
         (SoughtByMoment::Every, of(&[1, 2])),
     ] {
@@ -199,7 +199,7 @@ fn the_part_split_off_is_the_one_named() {
 
     let mark = CaptureMark::draw();
     let mut document = evolution(vec![named("x"), instance(None, 2, None)], vec![instance(None, 1, None)]);
-    name_unnamed(&mut document, mark).expect("a minted identifier");
+    name_unnamed(&mut document, mark, |_, _| HolderSet::default()).expect("a minted identifier");
     let marked: Vec<bool> = held(&document, &speed())
         .iter()
         .filter_map(InstanceDocument::instance_id)
@@ -242,5 +242,29 @@ fn a_time_the_branch_gave_is_none_of_the_instance() {
             (document.instant_on(TimeProp::Observed), document.modified_at().map(SystemInstant::get)),
             (Some(day(1)), times.1)
         );
+    }
+}
+
+/// A holder answers the removal of a Scope without an `observedAt` where that is
+/// its `deletedAt` (clauses 4.5.6 and 4.18), and the branch gives it that instant.
+#[test]
+fn a_scope_removal_is_read_as_its_holder_answered_it() {
+    let removal = |observed: u32| TemporalHistoryRow {
+        attribute_name: scope(),
+        attribute_type: AttributeType::Property,
+        dataset_id: None,
+        value: TemporalValue::Tombstone { deleted_at: day(4) },
+        observed_at: Some(day(observed)),
+        recorded_at: day(9),
+        created_at: None,
+        modified_at: None,
+        instance: EvolutionInstance::Scope,
+        metadata: None,
+        stream_extent: StreamExtent::Whole,
+    };
+    for (observed, answered) in [(4, None), (3, Some(day(3)))] {
+        let event = staged_event(removal(observed)).expect("a readable row");
+        assert_eq!(event.instant_on(TimeProp::Observed), answered, "observed on day {observed}");
+        assert_eq!(event.instant_on(TimeProp::Deleted), Some(day(4)));
     }
 }

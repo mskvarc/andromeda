@@ -127,7 +127,7 @@ impl SourceParts {
                     if let TemporalHistory::Instances(document) = &mut history {
                         document.settle_versions(stretch.timeproperty());
                     }
-                    taken.push(as_answer(part.mode, history));
+                    taken.push(as_answer(part.registration.clone(), part.mode, history)); // clone: the part waits for more of its source
                 }
                 part.history.instance_count() > 0
             });
@@ -139,10 +139,10 @@ impl SourceParts {
     }
 }
 
-/// `history` as the answer of a source registered in `mode`.
-pub(super) fn as_answer(mode: ForwardingMode, history: TemporalHistory) -> ForwardedTemporalEntities {
+/// `history` as the answer of the source of `registration`, registered in `mode`.
+pub(super) fn as_answer(registration: Option<Identifier>, mode: ForwardingMode, history: TemporalHistory) -> ForwardedTemporalEntities {
     ForwardedTemporalEntities {
-        registration_id: None,
+        registration_id: registration,
         mode,
         entities: vec![history],
         warnings: Vec::new(),

@@ -41,8 +41,7 @@ use std::{
     mem,
 };
 
-/// How the history another holder contributed joins the one already held
-/// (clauses 4.3.6.2 and 5.7.3.4).
+/// How a history joins the one already held (clauses 4.3.6.2 and 5.7.3.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MergeMode {
     /// An inclusive, exclusive or redirecting holder: every instance it holds
@@ -50,6 +49,11 @@ pub enum MergeMode {
     /// (clause 4.5.5.3). Two are one by their `instanceId`, or, where either
     /// carries none, by what they hold and the instant they stand at.
     Inclusive,
+    /// The holder of the history held, answering in several parts: as
+    /// [`MergeMode::Inclusive`], but two instances told by what they hold are one
+    /// only where they stand at one instant of the read. A part goes on from the one
+    /// before it (clause 6.3.10), so two alike further apart are two.
+    SameHolder,
     /// An auxiliary holder: clause 5.7.3.4 adds its data "only when the
     /// Attribute instance, whose value of the timeproperty [...] is not
     /// present in any of the Attribute instances received from elsewhere".

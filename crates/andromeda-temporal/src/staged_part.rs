@@ -10,7 +10,9 @@
 //!
 //! The branch gives an instance answered without a time the instant it was
 //! stored at. That instant says nothing of the instance and is left out here, as
-//! its holder left it out. So is an identifier the capture minted.
+//! its holder left it out. So is an identifier the capture minted, once it said
+//! which holders answered the instance: what one of them answers alike on a later
+//! page is another instance.
 
 use crate::{
     error::TemporalError,
@@ -22,8 +24,14 @@ use crate::{
     temporal_invariant::TemporalInvariant,
 };
 use andromeda_context_space::snapshot_target::SnapshotTarget;
-use andromeda_ngsi_ld_entity::document::instance_document::{InstanceDocument, restatement::InstanceMoment};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, capture_mark::CaptureMark, identifier::Identifier, instance_identity::InstanceIdentity};
+use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    capture_mark::{CaptureMark, HolderSet},
+    identifier::Identifier,
+    instance_identity::InstanceIdentity,
+    time::date_time::NgsiLdDateTime,
+};
 use andromeda_ngsi_ld_model::temporal::{
     TemporalHistoryRow,
     evolution_instance::EvolutionInstance,
@@ -32,6 +40,7 @@ use andromeda_ngsi_ld_model::temporal::{
 use andromeda_ngsi_ld_render::temporal::history_row::HistoryRowRenderError;
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use chrono::{DateTime, Utc};
+use indexmap::IndexMap;
 use std::{
     collections::{HashMap, HashSet},
     mem,
@@ -204,62 +213,104 @@ impl StagedPart {
 
     /// Leave of `document` what the branch is to store: the instances it holds
     /// none of, and those more current than the one it holds, each under the
-    /// identifier it is held by unless a holder names it.
+    /// identifier it is held by unless a holder names it. `holders_of` says which
+    /// holders answered an instance of an Attribute, as far as that tells it from
+    /// one the capture stored.
     ///
     /// A Scope event has no `instanceId` (clause 4.5.6), so nothing written takes
     /// the place of one: an event the branch holds stays as it was stored first.
-    pub fn settle(mut self, document: &mut TemporalDocument) -> SettledWithBranch {
+    pub fn settle(mut self, document: &mut TemporalDocument, holders_of: impl Fn(&AttributeName, &InstanceDocument) -> HolderSet) -> SettledWithBranch {
         let mut settled = SettledWithBranch::default();
         document.reshape_instances(|name, instances| {
             let Some(mut held) = self.attributes.remove(name) else {
                 return;
             };
-            // clone: the identifiers outlive the instances, which settle without the minted ones
-            let held_by: Vec<Option<Identifier>> = held.iter().map(|instance| instance.instance_id().cloned()).collect();
-            for instance in &mut held {
-                if instance.instance_id().is_some_and(|instance_id| is_minted(self.mark, instance_id)) {
-                    instance.set_instance_id(None);
-                }
+            let mut by_holders: IndexMap<HolderSet, Vec<InstanceDocument>> = IndexMap::new();
+            for instance in mem::take(instances) {
+                by_holders.entry(holders_of(name, &instance)).or_default().push(instance);
             }
-            let SettledInstances { met, displaced, answered } = SettledInstances::of(held, [mem::take(instances)]);
-            settled.met.extend(met.iter().filter_map(|position| held_by.get(*position).cloned().flatten()));
-            let mut answered = answered.into_iter();
-            let displaced = displaced.iter().map(|position| held_by.get(*position).and_then(Option::as_ref));
-            for (held_by, mut standing) in displaced.zip(answered.by_ref()) {
-                let Some(held_by) = held_by else {
-                    continue;
-                };
-                match standing.instance_id() {
-                    // clone: the instance and the note of it each name the identifier
-                    None => standing.set_instance_id(Some(held_by.clone())),
-                    Some(named) if named != held_by => settled.renamed.push(InstanceIdentity::from_identifier(held_by.clone())),
-                    Some(_) => {}
-                }
-                settled.replacing.extend(standing.instance_id().cloned());
-                instances.push(standing);
+            for (holders, retrieved) in by_holders {
+                let mark = self.mark;
+                let (others, mut alike): (Vec<InstanceDocument>, Vec<InstanceDocument>) = held
+                    .into_iter()
+                    .partition(|instance| minted_for(mark, instance).is_some_and(|answered| answered.meets(holders)));
+                instances.extend(settle_retrieved(mark, &mut alike, retrieved, &mut settled));
+                held = others;
+                held.append(&mut alike);
             }
-            instances.extend(answered);
         });
         settled
     }
 }
 
-/// Whether the capture of `mark` minted `instance_id`.
-fn is_minted(mark: CaptureMark, instance_id: &Identifier) -> bool {
-    mark.is_of(&InstanceIdentity::from_identifier(instance_id.clone())) // clone: an identity owns the identifier it is read from
+/// Settle the instances `retrieved` with `held`, those the branch holds that one of
+/// them may be, which is left with the ones none of them is. What came of it is noted
+/// in `settled`.
+///
+/// Returns the instances the branch is to store.
+fn settle_retrieved(
+    mark: CaptureMark,
+    held: &mut Vec<InstanceDocument>,
+    retrieved: Vec<InstanceDocument>,
+    settled: &mut SettledWithBranch,
+) -> Vec<InstanceDocument> {
+    // clone: the identifiers outlive the instances, which settle without the minted ones
+    let held_by: Vec<Option<Identifier>> = held.iter().map(|instance| instance.instance_id().cloned()).collect();
+    let mut unnamed = held.clone(); // clone: the ones no instance is are settled with the next ones under their identifiers
+    for instance in &mut unnamed {
+        if minted_for(mark, instance).is_some() {
+            instance.set_instance_id(None);
+        }
+    }
+    let SettledInstances { met, displaced, answered } = SettledInstances::of(unnamed, [retrieved], |_, _| false);
+    settled.met.extend(met.iter().filter_map(|position| held_by.get(*position).cloned().flatten()));
+    let mut position = 0;
+    held.retain(|_| {
+        position += 1;
+        met.binary_search(&(position - 1)).is_err()
+    });
+    let mut stored = Vec::with_capacity(answered.len());
+    let mut answered = answered.into_iter();
+    let displaced = displaced.iter().map(|position| held_by.get(*position).and_then(Option::as_ref));
+    for (held_by, mut standing) in displaced.zip(answered.by_ref()) {
+        let Some(held_by) = held_by else {
+            continue;
+        };
+        match standing.instance_id() {
+            // clone: the instance and the note of it each name the identifier
+            None => standing.set_instance_id(Some(held_by.clone())),
+            Some(named) if named != held_by => settled.renamed.push(InstanceIdentity::from_identifier(held_by.clone())),
+            Some(_) => {}
+        }
+        settled.replacing.extend(standing.instance_id().cloned());
+        stored.push(standing);
+    }
+    stored.extend(answered);
+    stored
+}
+
+/// The holders that answered `instance`, where it is held by an identifier the capture
+/// of `mark` minted.
+fn minted_for(mark: CaptureMark, instance: &InstanceDocument) -> Option<HolderSet> {
+    mark.holders_of(&InstanceIdentity::from_identifier(instance.instance_id()?.clone())) // clone: an identity owns the identifier it is read from
 }
 
 /// Give every instance of `document` without an `instanceId` one of `mark`, the
-/// Scope events aside.
+/// Scope events aside. `holders_of` says which holders answered an instance of an
+/// Attribute.
 ///
 /// # Errors
 ///
 /// Returns [`TemporalError`] when a minted identifier is none, which no mint is.
-pub fn name_unnamed(document: &mut TemporalDocument, mark: CaptureMark) -> Result<(), TemporalError> {
+pub fn name_unnamed(
+    document: &mut TemporalDocument,
+    mark: CaptureMark,
+    holders_of: impl Fn(&AttributeName, &InstanceDocument) -> HolderSet,
+) -> Result<(), TemporalError> {
     let mut refused = None;
     document.reshape_instances(|name, instances| {
         for instance in instances.iter_mut().filter(|instance| !name.is_scope() && instance.instance_id().is_none()) {
-            match mark.mint().into_identifier() {
+            match mark.mint(holders_of(name, instance)).into_identifier() {
                 Ok(minted) => instance.set_instance_id(Some(minted)),
                 Err(error) => refused = Some(error),
             }

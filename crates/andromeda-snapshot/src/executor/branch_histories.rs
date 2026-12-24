@@ -13,17 +13,29 @@
 //! store the versions of an instance in the order clause 4.5.5.3 puts them in, and
 //! a write into the branch replaces the instance its `instanceId` names. Every other
 //! query can bring the older of two versions on the later page, one holder's
-//! included. Over `observedAt`
-//! and `deletedAt` whatever restates an instance stands at its instant, on its
-//! page. Over the two others it can stand on another page, once the entity is held
-//! in parts: two alike of one holder are two. An entity another query of the
-//! Snapshot stored is asked for whatever the query, since its order says nothing of
-//! the other's.
+//! included. An entity another query of the Snapshot stored is asked for whatever the
+//! query, since its order says nothing of the other's.
+//!
+//! Over `observedAt` and `deletedAt` whatever restates an instance stands at its
+//! instant, on its page. Over the two others it can stand on another page, once the
+//! entity is held in parts. Two alike of one holder are two there, which the minted
+//! identifier of the first tells by the holders it carries. It doesn't carry a holder
+//! whose record of the instance came on a later page, nor does the identifier a holder
+//! gave carry any. What such a holder has alike beside is taken for the same instance.
 
-use crate::executor::{entity_holders::EntityHolders, merged_last_n::MergedLastN};
+use crate::executor::{entity_holders::EntityHolders, materialized_entities::MaterializedEntities, merged_last_n::MergedLastN, page_holders::PageHolders};
 use andromeda_context_space::snapshot_target::SnapshotTarget;
-use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-use andromeda_ngsi_ld_lexicon::{capture_mark::CaptureMark, identifier::Identifier, instance_identity::InstanceIdentity, time_prop::TimeProp};
+use andromeda_ngsi_ld_entity::{
+    document::instance_document::InstanceDocument,
+    history::captured_state::{CapturedState, EndedInstances},
+};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    capture_mark::{CaptureMark, HolderSet},
+    identifier::Identifier,
+    instance_identity::InstanceIdentity,
+    time_prop::TimeProp,
+};
 use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
 use andromeda_temporal::{
     error::TemporalError,
@@ -93,7 +105,7 @@ pub(super) struct StoredBefore<'p> {
     /// The entities this query stored.
     pub(super) captured: &'p HashSet<Identifier>,
     /// Who has a part of the entities the query met.
-    pub(super) holders: &'p EntityHolders,
+    pub(super) holders: &'p mut EntityHolders,
     /// The Temporal Property the pages follow, `None` where the pages are stored in
     /// the order of the versions they hold.
     pub(super) unsettled_on: Option<TimeProp>,
@@ -102,7 +114,7 @@ pub(super) struct StoredBefore<'p> {
 impl StoredBefore<'_> {
     /// Settle `documents`, the next page, with the instances `branch` holds, and
     /// hold what is new to it to `last_n`, where a source contributed to a query
-    /// with one.
+    /// with one. `page` says which sources answered what of it.
     ///
     /// # Errors
     ///
@@ -112,6 +124,7 @@ impl StoredBefore<'_> {
         temporal: &TemporalService,
         branch: &SnapshotTarget,
         documents: Vec<TemporalDocument>,
+        page: &PageHolders,
         mut last_n: Option<&mut MergedLastN>,
     ) -> Result<Vec<SettledDocument>, TemporalError> {
         let mut settled = Vec::with_capacity(documents.len());
@@ -122,13 +135,18 @@ impl StoredBefore<'_> {
                 None => StagedPart::none(self.histories.mark),
             };
             if let Some(last_n) = last_n.as_deref_mut() {
-                settled.extend(self.settle_last(document, part, last_n)?);
+                settled.extend(self.settle_last(document, part, page, last_n)?);
             } else {
-                let SettledWithBranch { renamed, .. } = part.settle(&mut document);
+                let holders_of = self.holders_of(document.id(), page);
+                let SettledWithBranch { renamed, .. } = part.settle(&mut document, &holders_of);
                 settled.push(SettledDocument { document, renamed });
             }
         }
-        for SettledDocument { document, .. } in &settled {
+        for SettledDocument { document, .. } in &mut settled {
+            if !page.is_empty() {
+                let holders_of = self.holders_of(document.id(), page);
+                name_unnamed(document, self.histories.mark, holders_of)?;
+            }
             self.histories.note(document);
         }
         Ok(settled)
@@ -144,15 +162,22 @@ impl StoredBefore<'_> {
     /// # Errors
     ///
     /// Returns [`TemporalError`] when a minted identifier is none.
-    fn settle_last(&self, mut document: TemporalDocument, mut part: StagedPart, last_n: &mut MergedLastN) -> Result<Vec<SettledDocument>, TemporalError> {
+    fn settle_last(
+        &self,
+        mut document: TemporalDocument,
+        mut part: StagedPart,
+        page: &PageHolders,
+        last_n: &mut MergedLastN,
+    ) -> Result<Vec<SettledDocument>, TemporalError> {
         let mark = self.histories.mark;
+        let holders_of = self.holders_of(document.id(), page);
         // clone: the count outlives the page
         let of_another_query = document.id().filter(|entity_id| self.histories.stored.contains(*entity_id)).cloned();
         let counted = match &of_another_query {
             Some(entity_id) => part.split_off(|instance_id| last_n.counted(entity_id, instance_id)),
             None => mem::replace(&mut part, StagedPart::none(mark)),
         };
-        let SettledWithBranch { replacing, renamed, .. } = counted.settle(&mut document);
+        let SettledWithBranch { replacing, renamed, .. } = counted.settle(&mut document, &holders_of);
         let mut settled = Vec::new();
         if !replacing.is_empty() {
             settled.push(SettledDocument {
@@ -161,9 +186,9 @@ impl StoredBefore<'_> {
             });
         }
         last_n.cut(&mut document);
-        let SettledWithBranch { met, renamed, .. } = part.settle(&mut document);
+        let SettledWithBranch { met, renamed, .. } = part.settle(&mut document, &holders_of);
         if let Some(entity_id) = of_another_query {
-            name_unnamed(&mut document, mark)?;
+            name_unnamed(&mut document, mark, &holders_of)?;
             let stored = settled.iter().map(|settled| &settled.document).chain([&document]);
             // clone: the count outlives the page
             let stored = stored
@@ -176,6 +201,16 @@ impl StoredBefore<'_> {
             settled.push(SettledDocument { document, renamed });
         }
         Ok(settled)
+    }
+
+    /// The sources of `page` that answered an instance of the entity `entity_id`.
+    ///
+    /// None is told where another query of the Snapshot stored the entity: what a
+    /// source answers the second query is then the instance it answered the first.
+    fn holders_of<'h>(&self, entity_id: Option<&Identifier>, page: &'h PageHolders) -> impl Fn(&AttributeName, &InstanceDocument) -> HolderSet + use<'h> {
+        // clone: the entity is named while its instances are settled
+        let entity_id = entity_id.filter(|entity_id| !self.histories.stored.contains(*entity_id)).cloned();
+        move |name, instance| entity_id.as_ref().map_or_default(|entity_id| page.of_instance(entity_id, name, instance))
     }
 
     /// What of the entity `entity_id` is looked for in the branch, `None` where the

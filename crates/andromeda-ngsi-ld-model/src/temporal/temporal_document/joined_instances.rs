@@ -7,6 +7,9 @@
 //! what it holds is looked for among the ones held before its answer came, and
 //! each of those stands for one instance of the answer at most. Which answer
 //! comes first therefore decides nothing.
+//!
+//! One holder answers an instance at one instant of the read, however many parts
+//! its answer comes in, so two alike that stand apart there are two of its own.
 
 use crate::temporal::temporal_document::MergeMode;
 use andromeda_ngsi_ld_entity::{
@@ -58,6 +61,9 @@ pub(super) fn join_instances(
 ) -> Joining {
     match mode {
         MergeMode::Inclusive => join_answered(held, received),
+        MergeMode::SameHolder => HeldInstances::of(held, &received).join(received, |standing, candidate| {
+            stands(standing) == stands(candidate) && standing.is_restated_by(candidate)
+        }),
         MergeMode::Auxiliary => {
             let before = held.len();
             for instance in received {
@@ -74,7 +80,7 @@ pub(super) fn join_instances(
 /// Join `received`, what an inclusive, exclusive or redirecting holder answered
 /// of an attribute, with `held`, as [`join_instances`] does.
 pub(super) fn join_answered(held: &mut Vec<InstanceDocument>, received: Vec<InstanceDocument>) -> Joining {
-    HeldInstances::of(held, &received).join(received)
+    HeldInstances::of(held, &received).join(received, InstanceDocument::is_restated_by)
 }
 
 /// Add `candidate`, an instance an auxiliary holder answered, where no held
@@ -134,19 +140,20 @@ impl HeldInstances<'_> {
     }
 
     /// Join `received`, the ones a held instance names first: what is left of
-    /// the held ones is what the others may restate.
-    fn join(mut self, received: Vec<InstanceDocument>) -> Joining {
+    /// the held ones is what the others may restate, as `alike` tells of a held
+    /// one and one received.
+    fn join(mut self, received: Vec<InstanceDocument>, alike: impl Fn(&InstanceDocument, &InstanceDocument) -> bool) -> Joining {
         let (named, others): (Vec<InstanceDocument>, Vec<InstanceDocument>) = received
             .into_iter()
             .partition(|instance| instance.instance_id().is_some_and(|id| self.named.contains_key(id)));
         for instance in named.into_iter().chain(others) {
-            self.place(instance);
+            self.place(instance, &alike);
         }
         self.joining
     }
 
     /// Place `candidate`: in one with the held instance it is, or beside them.
-    fn place(&mut self, candidate: InstanceDocument) {
+    fn place(&mut self, candidate: InstanceDocument, alike: &impl Fn(&InstanceDocument, &InstanceDocument) -> bool) {
         let named = candidate.instance_id().and_then(|id| self.named.get(id)).copied();
         if let Some((position, standing)) = named.and_then(|position| Some((position, self.held.get_mut(position)?))) {
             if let Some(unanswered) = self.unanswered.get_mut(&InstanceMoment::of(standing)) {
@@ -156,7 +163,7 @@ impl HeldInstances<'_> {
             self.stood(position, stands);
             return;
         }
-        let restated = self.take_restated(&candidate);
+        let restated = self.take_restated(&candidate, alike);
         let position = restated.unwrap_or(self.held.len());
         if let Some(id) = candidate.instance_id() {
             self.named.insert(id.clone(), position); // clone: the instance joins the held ones the index is of
@@ -182,11 +189,11 @@ impl HeldInstances<'_> {
 
     /// The position of the held instance `candidate` restates, which stands for
     /// no other of the answer from now on.
-    fn take_restated(&mut self, candidate: &InstanceDocument) -> Option<usize> {
+    fn take_restated(&mut self, candidate: &InstanceDocument, alike: &impl Fn(&InstanceDocument, &InstanceDocument) -> bool) -> Option<usize> {
         let unanswered = self.unanswered.get_mut(&InstanceMoment::of(candidate))?;
         let found = unanswered
             .iter()
-            .position(|position| self.held.get(*position).is_some_and(|standing| standing.is_restated_by(candidate)))?;
+            .position(|position| self.held.get(*position).is_some_and(|standing| alike(standing, candidate)))?;
         Some(unanswered.remove(found))
     }
 }
@@ -294,6 +301,32 @@ mod tests {
         ] {
             let answers = answers.map(slice::from_ref);
             assert_eq!(joined(&answers, MergeMode::Inclusive), expected);
+        }
+    }
+
+    /// The parts of one holder's answer hold different instances but for the ones at
+    /// the instant two parts meet at (clause 6.3.10). Two alike recorded at two
+    /// instants are two there, and one between two holders.
+    #[test]
+    fn two_alike_of_one_holder_that_stand_apart_are_two() {
+        let recorded = |day: u32| observed(1, None, Some(day));
+        let days = |mode: MergeMode, parts: [&[u32]; 2]| -> Vec<Option<SystemInstant>> {
+            let mut held = Vec::new();
+            for part in parts {
+                let part = part.iter().map(|day| recorded(*day)).collect();
+                join_instances(&mut held, part, mode, |instance| instance.instant_on(TimeProp::Modified));
+            }
+            held.iter().map(InstanceDocument::modified_at).collect()
+        };
+        let on = |days: &[u32]| -> Vec<Option<SystemInstant>> { days.iter().map(|day| recorded(*day).modified_at()).collect() };
+        for (parts, of_one_holder, of_two) in [
+            ([&[1][..], &[2][..]], &[1, 2][..], &[2][..]),
+            ([&[1, 2], &[2, 3]], &[1, 2, 3], &[2, 3]),
+            ([&[1, 1], &[1, 1, 1]], &[1, 1, 1], &[1, 1, 1]),
+            ([&[2], &[1, 2]], &[2, 1], &[2, 2]),
+        ] {
+            assert_eq!(days(MergeMode::SameHolder, parts), on(of_one_holder), "{parts:?}");
+            assert_eq!(days(MergeMode::Inclusive, parts), on(of_two), "{parts:?}");
         }
     }
 

@@ -238,7 +238,7 @@ impl CaptureProgress {
             before: StoredBefore {
                 histories: &mut self.histories,
                 captured: &self.captured,
-                holders: &self.holders,
+                holders: &mut self.holders,
                 unsettled_on: pass.unsettled_on(),
             },
         }

@@ -187,7 +187,7 @@ impl HeldScopes {
         };
         let answered = &mut self.entities.entry(entity_id).or_default().answered;
         match answered.iter_mut().find(|part| part.registration.as_ref() == Some(registration)) {
-            Some(known) => known.scope.merge(scope, MergeMode::Inclusive, self.window.timeproperty),
+            Some(known) => known.scope.merge(scope, MergeMode::SameHolder, self.window.timeproperty),
             None => answered.push(AnsweredScope {
                 registration: Some(registration.clone()), // clone: the part names its source as every other does
                 mode,
@@ -247,7 +247,7 @@ impl HeldScopes {
             });
             parts
                 .answered
-                .extend(joining.map(|part| as_answer(part.mode, TemporalHistory::Instances(part.scope))));
+                .extend(joining.map(|part| as_answer(part.registration, part.mode, TemporalHistory::Instances(part.scope))));
         }
         parts
     }

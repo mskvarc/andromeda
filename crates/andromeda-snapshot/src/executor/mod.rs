@@ -58,6 +58,8 @@ mod merged_page;
 /// The queries and the pages the capture tests run through the reduction of a page.
 #[cfg(test)]
 mod page_fixture;
+/// Which sources answered each instance of a page of a temporal capture.
+mod page_holders;
 /// How reading or selecting one page of a snapshot entity capture ended.
 mod page_outcome;
 /// What the Context Sources answered an entity query, until the capture takes it.

@@ -606,6 +606,29 @@ async fn two_alike_of_one_holder_on_two_pages_stay_two() {
     }
 }
 
+/// Two alike of one source are two beside the one this broker holds as well, which is
+/// either of them: what the source answers on a later page isn't the instance it
+/// answered on the first, though the later one comes together with the one held here.
+#[tokio::test]
+async fn two_alike_of_one_source_are_two_beside_the_one_held_here() {
+    let written = |day: u32| created(modified(property(5, 7), day), day);
+    // The one held here comes with the source's second page, whichever way the pages run.
+    for (last_n, held_on) in [(None, 20), (Some(30), 2)] {
+        let here = Holder::of(vec![named(written(held_on), "x")]);
+        for alike in [vec![9, 12], vec![9, 12, 15]] {
+            let source = Holder::of(alike.iter().copied().map(written).collect()).paging(1);
+            for over in ["createdAt", "modifiedAt"] {
+                let captured = captured(&json!({"timeproperty": over}), last_n, &here, slice::from_ref(&source)).await;
+                let label = format!("over {over}, lastN {last_n:?}");
+                assert_eq!(captured.passes, alike.len(), "{label}");
+                assert_eq!(captured.levels.len(), alike.len(), "{label}");
+                let names = captured.levels.iter().filter_map(InstanceDocument::instance_id);
+                assert_eq!(names.filter(|name| name.as_str().ends_with(":x")).count(), 1, "{label}");
+            }
+        }
+    }
+}
+
 /// Clause 5.16.1.4 stores what the queries retrieved. What two of them retrieve is
 /// one instance, named by its holder or not, two alike of one holder are two, and
 /// a Scope event is one as well.

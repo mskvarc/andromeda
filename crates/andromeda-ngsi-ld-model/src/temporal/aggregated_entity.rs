@@ -331,7 +331,7 @@ impl AggregatedTemporalEntity {
         self.type_.add(other.type_);
         for (name, received) in other.attrs {
             match (self.attrs.get_mut(&name), mode) {
-                (Some(held), MergeMode::Inclusive) => {
+                (Some(held), MergeMode::Inclusive | MergeMode::SameHolder) => {
                     for attribute in received {
                         if !held.iter().any(|known| known.dataset_id == attribute.dataset_id) {
                             held.push(attribute);
@@ -339,7 +339,7 @@ impl AggregatedTemporalEntity {
                     }
                 }
                 (Some(_), MergeMode::Auxiliary) => {}
-                (None, MergeMode::Inclusive | MergeMode::Auxiliary) => {
+                (None, MergeMode::Inclusive | MergeMode::SameHolder | MergeMode::Auxiliary) => {
                     self.attrs.insert(name, received);
                 }
             }

@@ -35,6 +35,7 @@ use crate::{
         execution_failure::ExecutionFailure,
         left_out_versions::LeftOutVersions,
         merged_last_n::MergedLastN,
+        page_holders::PageHolders,
         status::failure_detail,
         stored_entities::StoredEntities,
         temporal_capture::TemporalCapture,
@@ -128,6 +129,7 @@ pub(super) async fn reduced_page(
         others.left_out.leave_out_replaced(history);
     }
     others.left_out.leave_out_of_answers(&mut parts.answered);
+    let page = PageHolders::of(&parts.answered, others.before.unsettled_on, others.before.holders);
     let mut merged = merge_temporal_query_results(
         parts.held_here,
         parts.answered,
@@ -154,7 +156,7 @@ pub(super) async fn reduced_page(
         Ok(documents) => documents,
         Err(failure) => return Ok(ReducedPage::Ended(failure)),
     };
-    let mut settled = match others.before.settle(temporal, capture.branch, documents, others.last_n).await {
+    let mut settled = match others.before.settle(temporal, capture.branch, documents, &page, others.last_n).await {
         Ok(settled) => settled,
         Err(error) => return temporal_failure(error, TemporalStep::Query).map(ReducedPage::Ended),
     };
