@@ -74,8 +74,8 @@ impl SnapshotExecutor {
     ///
     /// Each is read on from the page of instances that pass ended in, over the
     /// window that page was read over. A values filter, a geoquery or a Scope
-    /// query selects an entity by its window, so its reads select what they
-    /// would in one pass.
+    /// query selects an entity by the window of the query, whatever of it a page
+    /// reads, so the reads select what they would in one pass.
     ///
     /// Returns the query's failure, or `None` once they are stored.
     pub(super) async fn capture_read_on(

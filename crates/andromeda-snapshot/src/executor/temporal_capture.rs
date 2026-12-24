@@ -34,7 +34,8 @@
 //! unless a source stopped short and may answer one past the cut.
 //!
 //! A source that disregards the `datasetId`s of the query is read to the end of
-//! the window before the first pass stores anything.
+//! the window before the first pass stores anything, and so is one that stops short
+//! of the end of a filtered answer: a filter selects an entity over the window once.
 //!
 //! A split query with a values filter, a geoquery or a Scope query is not read
 //! in passes: clause 5.7.4.4 applies those filters to the aggregated entities, so
@@ -267,6 +268,9 @@ impl SnapshotExecutor {
             Err(failure) => return Ok(Some(failure)),
         };
         shortfall.record(pass.warnings());
+        if let Some(failure) = self.read_out_filtered(capture, &mut pass, sources, shortfall).await? {
+            return Ok(Some(failure));
+        }
         progress.left_out = match self.read_out_disregarding(capture, &mut pass, sources, shortfall).await {
             Ok(left_out) => left_out,
             Err(failure) => return Ok(Some(failure)),
@@ -336,7 +340,7 @@ impl SnapshotExecutor {
             };
             // clone: each pass asks the sources the query as asked, over a resumed window
             let params = resumed.get_or_insert_with(|| capture.params.clone());
-            params.set_interval(interval);
+            params.read_on_over(interval);
             let params: &AdmittedTemporalRequest = params;
             let mut pass = match self.gather_source_pass(capture, params, SourceReach::Excluding(sources.stopped())).await {
                 Ok(pass) => pass,

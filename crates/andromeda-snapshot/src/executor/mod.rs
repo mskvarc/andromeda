@@ -27,6 +27,8 @@ mod entity_source_walk;
 mod execution;
 /// Why a Snapshot query or its preparation is recorded as failed.
 mod execution_failure;
+/// Reading the Context Sources of a filtered query past their first answer.
+mod filtered_histories;
 /// Merging a capture's entities with what its sources answered, and writing the merged ones.
 mod forwarded_capture;
 /// Capturing a split temporal query whose filters are decided over the gathered parts of every entity.

@@ -236,7 +236,7 @@ impl SnapshotExecutor {
                 Err(error) => temporal_failure(error, TemporalStep::Query).map(PageHere::Ended),
             };
         };
-        narrowed.set_interval(walk.interval());
+        narrowed.read_on_over(walk.interval());
         let (local, range, projection) = match self.local_instances(narrowed, contributed, capture).await {
             Ok(page) => page,
             Err(LocalReadFailure::Unreadable(id)) => {
