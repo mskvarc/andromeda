@@ -16,14 +16,16 @@
 //! two is then read from the cut onwards, since nothing in the answers tells such
 //! a page from the end.
 //!
-//! A source that disregards what it is asked for answers the same page every
-//! time, and always promises another. The walk of a live query ends on the first
-//! page that brings nothing new, and so does a pass: the source has failed to
-//! page, what it answered stands, and the query's execution result names it
+//! Clause 5.5.9.2 leaves it to a source whether it reads `offset`. One that
+//! doesn't answers its one page again, as one asked past its end answers "only the
+//! last element of the result set" again (Table 6.3.10-2). Neither named a page it
+//! failed to give, so either has reached the end of its answer. The first may
+//! disregard the window as well, which the next pass shows by what it answers.
+//!
+//! A source that names a next page and answers one it had answered has failed to
+//! page: what it answered stands, and the query's execution result names it
 //! (clause 6.3.17). So has one whose empty pages name a next one for as many
-//! entities as the query may gather, or are all it answers without naming any.
-//! Table 6.3.10-2 has a source asked past its end answer the last element of its
-//! result set again. That is the end of its answer and no failure.
+//! entities as the query may gather.
 //!
 //! A registration is sent one read for each information block that covers the
 //! query, so a page holds an entity once for each of its reads at most, and an
@@ -52,7 +54,8 @@ pub(super) struct PageReading {
     /// The registrations whose source is asked for another page. A pass ends
     /// where there is none.
     pub(super) promising: Vec<Identifier>,
-    /// The registrations whose source answered a page it had answered.
+    /// The registrations whose source answered a page it had answered in the place
+    /// of the one it had named.
     pub(super) repeating: Vec<Identifier>,
 }
 
@@ -79,7 +82,7 @@ enum PageStanding {
     Promising,
     /// It is the last one.
     Last,
-    /// It promises another page and is one already answered.
+    /// It stands for the one its source had named and is one already answered.
     Repeated,
 }
 
@@ -154,11 +157,11 @@ impl RegistrationPages {
         self.ended_on.extend(answers.iter().filter_map(|answer| ids_of(answer).last().cloned())); // clone: the entities outlive the page
         match (promises_another, empty) {
             (false, _) => PageStanding::Last,
-            (true, true) if ends_here && (self.linked || self.met.is_empty()) => PageStanding::Repeated,
+            (true, true) if ends_here && self.linked => PageStanding::Repeated,
             (true, true) if ends_here => PageStanding::Last,
             (true, true) => PageStanding::Promising,
             (true, false) if brings_news => PageStanding::Promising,
-            (true, false) if past_the_end => PageStanding::Last,
+            (true, false) if past_the_end || !self.linked => PageStanding::Last,
             (true, false) => PageStanding::Repeated,
         }
     }
@@ -279,18 +282,20 @@ mod tests {
         );
     }
 
+    /// Clause 5.5.9.2: a source that pages by its own pointers alone needn't read
+    /// `offset`, and one that names no page has no other.
     #[test]
-    fn a_page_answered_again_ends_the_pages_of_its_source() {
+    fn a_page_answered_again_to_the_next_offset_is_the_end_of_the_answer_and_no_failure() {
         for page in [&[1, 2][..], &[1, 2, 3], &[]] {
             assert_eq!(
                 readings(vec![vec![partial("b", page)], vec![partial("b", page)]]),
-                vec![reading(&["b"], &[]), reading(&[], &["b"])],
+                vec![reading(&["b"], &[]), reading(&[], &[])],
                 "{page:?}"
             );
         }
         assert_eq!(
             readings(vec![vec![whole("b", &[1, 2, 3])], vec![whole("b", &[4, 5, 6])], vec![whole("b", &[1, 2, 3])]]).pop(),
-            Some(reading(&[], &["b"]))
+            Some(reading(&[], &[]))
         );
     }
 
@@ -366,7 +371,7 @@ mod tests {
                 vec![whole("b", &[4, 5, 6])],
                 vec![whole("b", &[4, 5, 6])],
             ]),
-            vec![reading(&["b"], &[]), reading(&["b"], &[]), reading(&[], &["b"])]
+            vec![reading(&["b"], &[]), reading(&["b"], &[]), reading(&[], &[])]
         );
     }
 }

@@ -410,7 +410,7 @@ impl Rig<'_> {
             self.capture_page(pass, elsewhere, &mut progress).await;
             let waiting = progress.parts.of(&[identifier(1)]).map(TemporalHistory::instance_count).sum();
             self.captured.most_waiting = self.captured.most_waiting.max(waiting);
-            next = walk.next_pass().expect("a pass to read on from");
+            next = walk.next_pass();
         }
         if let Some(scopes) = progress.scopes.take_of_capture() {
             self.capture_scopes(scopes, &mut progress).await;

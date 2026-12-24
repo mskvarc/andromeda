@@ -20,9 +20,10 @@ use ngsi_ld::{
 };
 
 /// Pins: a Snapshot whose one temporal query reaches a Room this broker holds and a source answering 206 with no entity
-/// whatever the offset and the window asks the source for two pages and nothing more, ends in success holding the Room,
-/// and its execution details carry a `BadGateway` problem whose detail names the registration
-/// Clause: 5.16.1.4, 6.3.10, 6.3.17
+/// whatever the offset and the window asks the source for two pages of the window and two of the rest, and nothing more.
+/// It ends in success holding the Room, and its execution details carry a `BadGateway` problem whose detail names the
+/// registration
+/// Clause: 5.16.1.4, 5.5.9.2, 6.3.10, 6.3.17
 /// Recorded: a partial answer promises more than it holds, and one that never holds anything is a failed source, which
 /// leaves the results of the others standing
 #[gtest]
@@ -63,7 +64,7 @@ async fn n_snp_cre_9508_a_source_that_only_answers_empty_partial_pages_is_named(
         some(eq("https://uri.etsi.org/ngsi-ld/errors/BadGateway"))
     );
     expect_that!(problem.detail, some(contains_substring(namespace.registration_id(1)?.to_string())));
-    expect_that!(source.received_on(Method::GET, path).await?, len(eq(2)));
+    expect_that!(source.received_on(Method::GET, path).await?, len(eq(4)));
     let captured = broker
         .with_accept(Accept::any())
         .on_snapshot(&snapshot_id)

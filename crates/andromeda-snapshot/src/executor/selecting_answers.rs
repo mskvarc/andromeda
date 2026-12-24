@@ -10,12 +10,11 @@
 
 use crate::executor::{
     SnapshotExecutor,
-    execution_failure::ExecutionFailure,
     source_instance_walk::SourceInstanceWalk,
     source_parts::SourceParts,
     source_pass::SourcePass,
     source_shortfall::SourceShortfall,
-    temporal_capture::{TemporalCapture, capture_refused},
+    temporal_capture::TemporalCapture,
 };
 use andromeda_federation::{dataset_keeping::DatasetKeeping, source_reach::SourceReach, split_entities::SplitEntities};
 use andromeda_ngsi_ld_model::snapshot::ExecutionResultDetails;
@@ -28,9 +27,7 @@ impl SnapshotExecutor {
     ///
     /// # Errors
     ///
-    /// Returns the query's failure: those of
-    /// [`SnapshotExecutor::every_source_page`], or a partial answer that cannot
-    /// be read on.
+    /// The failures of [`SnapshotExecutor::every_source_page`].
     pub(super) async fn selecting_answers(
         &self,
         capture: &TemporalCapture<'_>,
@@ -49,13 +46,12 @@ impl SnapshotExecutor {
             let mut pass = self
                 .every_source_page(capture, &latest, SplitEntities::Complete, SourceReach::Excluding(walk.stopped()))
                 .await?;
-            shortfall.record(pass.warnings());
             pass.settle(&mut walk);
+            shortfall.record(pass.warnings());
             selecting.gather(pass.into_answers());
             match walk.next_pass() {
-                Ok(Some(interval)) => latest.set_interval(interval),
-                Ok(None) => return Ok(selecting),
-                Err(refusal) => return Err(capture_refused(capture, &ExecutionFailure::SourceWalkRefused(refusal))),
+                Some(interval) => latest.set_interval(interval),
+                None => return Ok(selecting),
             }
         }
     }

@@ -71,10 +71,7 @@ pub(crate) enum WalkRefusal {
     /// The answer was cut no further along the window than the instant the
     /// walk resumed it at, so asking again would answer the same page.
     ///
-    /// A Context Source that counts the instances on the inclusive lower bound
-    /// of a resumed window into its page, or carries fewer of the instances
-    /// one attribute holds at one instant than it holds, stalls so. The
-    /// broker's own pages end past the instant they resume at; their walk
+    /// The broker's own pages end past the instant they resume at; their walk
     /// keeps the check so that a page that did not would end the capture
     /// rather than repeat it.
     #[error(

@@ -20,13 +20,12 @@
 
 use crate::executor::{
     SnapshotExecutor,
-    execution_failure::ExecutionFailure,
     left_out_versions::{LeftOutVersions, is_left_out},
     source_instance_walk::SourceInstanceWalk,
     source_pass::{SourcePass, forwarded_outcome, forwarded_request},
     source_shortfall::SourceShortfall,
     status::failure_detail,
-    temporal_capture::{TemporalCapture, capture_refused},
+    temporal_capture::TemporalCapture,
 };
 use andromeda_failure_classification::result_limit_failure::classify_instance_budget_refusal;
 use andromeda_federation::{
@@ -80,8 +79,8 @@ impl SnapshotExecutor {
     ///
     /// # Errors
     ///
-    /// Returns the query's failure: those of a source pass, more instances than one
-    /// query gathers, or a partial answer that cannot be read on.
+    /// Returns the query's failure: those of a source pass, or more instances than one
+    /// query gathers.
     pub(super) async fn read_out_disregarding(
         &self,
         capture: &TemporalCapture<'_>,
@@ -169,10 +168,7 @@ impl SnapshotExecutor {
         walk.trim(&mut answers);
         // clone: each request reads the query as asked over the rest of the window
         let mut resumed = capture.params.clone();
-        while let Some(interval) = walk
-            .next_pass()
-            .map_err(|refusal| capture_refused(capture, &ExecutionFailure::SourceWalkRefused(refusal)))?
-        {
+        while let Some(interval) = walk.next_pass() {
             resumed.set_interval(interval);
             // clone: the reach names the registrations still asked
             let asked: Vec<Identifier> = registrations
@@ -180,11 +176,9 @@ impl SnapshotExecutor {
                 .filter(|registration| !walk.stopped().contains(registration))
                 .cloned()
                 .collect();
-            let promised = LinkedPages::after_a_cut(walk.cut_short().cloned()); // clone: the pass owns the names of the sources it holds to their word
-            let mut next = self.gather_source_pass(capture, &resumed, SourceReach::Among(&asked), promised).await?;
-            // An instance an earlier pass answered is charged with that one.
-            next.settle(&mut walk);
+            let mut next = self.gather_source_pass(capture, &resumed, SourceReach::Among(&asked)).await?;
             charge(next.fresh_answers())?;
+            next.settle(&mut walk);
             shortfall.record(next.warnings());
             answers.extend(next.into_answers());
         }

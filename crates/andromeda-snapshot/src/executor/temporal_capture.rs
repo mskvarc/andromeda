@@ -43,8 +43,8 @@
 //! A Context Source that fails does not fail the query, as it does not fail
 //! Query Temporal Evolution of Entities: the capture holds what the broker and
 //! the other sources answered, and its execution result names every source
-//! that failed in any pass, one that answers the same page to every offset
-//! among them.
+//! that failed in any pass, one that answers the same page whatever it is asked
+//! for among them.
 //!
 //! A failure met after a page was stored leaves that page in the staging
 //! branch: the query's capture says it wrote, and the Snapshot is captured
@@ -330,10 +330,8 @@ impl SnapshotExecutor {
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         let mut resumed: Option<AdmittedTemporalRequest> = None;
         loop {
-            let interval = match sources.next_pass() {
-                Ok(Some(interval)) => interval,
-                Ok(None) => return self.complete_late_scopes(capture, &sources, shortfall, progress).await,
-                Err(refusal) => return Ok(Some(capture_refused(capture, &ExecutionFailure::SourceWalkRefused(refusal)))),
+            let Some(interval) = sources.next_pass() else {
+                return self.complete_late_scopes(capture, &sources, shortfall, progress).await;
             };
             // clone: each pass asks the sources the query as asked, over a resumed window
             let params = resumed.get_or_insert_with(|| capture.params.clone());
@@ -343,13 +341,13 @@ impl SnapshotExecutor {
                 Ok(pass) => pass,
                 Err(failure) => return Ok(Some(failure)),
             };
-            shortfall.record(pass.warnings());
             if pass.holds_entities()
                 && let Err(exceeded) = pass.admit_collection(progress.met_with(&pass).len())
             {
                 return Ok(Some(failure_detail(classify_result_budget_refusal(&exceeded).into_problem())));
             }
             pass.settle(&mut sources);
+            shortfall.record(pass.warnings());
             progress.gather(pass);
             let request = CapturePass {
                 params,

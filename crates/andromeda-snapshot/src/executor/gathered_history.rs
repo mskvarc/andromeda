@@ -17,7 +17,6 @@
 use crate::executor::{
     SnapshotExecutor,
     execution_failure::ExecutionFailure,
-    instance_walk::WalkRefusal,
     source_instance_walk::refuse_unpositioned,
     source_pass::{SourcePass, forwarded_outcome, forwarded_request},
     temporal_capture::{TemporalCapture, capture_refused},
@@ -31,6 +30,7 @@ use andromeda_federation::{
 };
 use andromeda_ngsi_ld_model::snapshot::ExecutionResultDetails;
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, scope_standing::ScopeStanding};
+use chrono::{DateTime, Utc};
 
 impl SnapshotExecutor {
     /// Every instance the sources hold of the window of the query, and the whole
@@ -59,33 +59,25 @@ impl SnapshotExecutor {
             )
             .await;
         let ForwardReadOutcome { results, sources } = forwarded_outcome(capture, forwarded)?;
-        refuse_cut_short(&results).map_err(|refusal| capture_refused(capture, &ExecutionFailure::SourceWalkRefused(refusal)))?;
+        refuse_unpositioned(&results).map_err(|refusal| capture_refused(capture, &ExecutionFailure::SourceWalkRefused(refusal)))?;
+        if let Some(at) = cut_short_at(&results) {
+            return Err(capture_refused(capture, &ExecutionFailure::SourceHistoryCutShort { at }));
+        }
         Ok(SourcePass::of_histories(results, budget, sources.failing))
     }
 }
 
-/// Refuse `histories`, each read as far as its source can be asked, when one
-/// stops short of the end of the window.
-///
-/// # Errors
-///
-/// Returns [`WalkRefusal::Unpositioned`] when a source named no instant to read
-/// it on from, and [`WalkRefusal::Stalled`] when it answered no further than the
-/// instant it was asked from.
-fn refuse_cut_short(histories: &[ForwardedTemporalEntities]) -> Result<(), WalkRefusal> {
-    refuse_unpositioned(histories)?;
-    match histories.iter().filter_map(|history| history.nearest_range_end(PageDirection::Forward)).min() {
-        Some(at) => Err(WalkRefusal::Stalled { at }),
-        None => Ok(()),
-    }
+/// The first instant one of `histories` stops at short of the end of the window, each
+/// read as far as its source can be asked.
+fn cut_short_at(histories: &[ForwardedTemporalEntities]) -> Option<DateTime<Utc>> {
+    histories.iter().filter_map(|history| history.nearest_range_end(PageDirection::Forward)).min()
 }
 
 #[cfg(test)]
 mod tests {
     use crate::executor::{
-        gathered_history::refuse_cut_short,
+        gathered_history::cut_short_at,
         history_fixture::{answer, at, vehicle},
-        instance_walk::WalkRefusal,
     };
     use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
     use pretty_assertions::assert_eq;
@@ -110,15 +102,11 @@ mod tests {
     /// Clause 5.16.1.4: "all pages are to be retrieved completely", so a history
     /// that ends before the window does is no result to store.
     #[test]
-    fn a_history_that_stops_short_of_the_window_is_refused() {
-        assert_eq!(refuse_cut_short(&[history(Vec::new()), history(Vec::new())]), Ok(()));
+    fn a_history_that_stops_short_of_the_window_is_told_by_where_it_stops() {
+        assert_eq!(cut_short_at(&[history(Vec::new()), history(Vec::new())]), None);
         assert_eq!(
-            refuse_cut_short(&[history(vec![cut_on(5)]), history(Vec::new()), history(vec![cut_on(3)])]),
-            Err(WalkRefusal::Stalled { at: at(3) })
-        );
-        assert_eq!(
-            refuse_cut_short(&[history(vec![cut_on(5), PartialPage::Unranged])]),
-            Err(WalkRefusal::Unpositioned)
+            cut_short_at(&[history(vec![cut_on(5)]), history(Vec::new()), history(vec![cut_on(3)])]),
+            Some(at(3))
         );
     }
 }

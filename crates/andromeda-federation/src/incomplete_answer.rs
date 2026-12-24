@@ -71,7 +71,7 @@ pub fn history_cut_short(registration: &Identifier) -> NgsiLdWarning {
 }
 
 /// The clause 6.3.17 warning of the source `registration` names, which answered
-/// the same page of its result set whatever the offset it was asked for.
+/// the same page of its result set whatever it was asked for.
 #[must_use]
 pub fn page_repeated(registration: &Identifier) -> NgsiLdWarning {
     incomplete_answer(registration, IncompleteReason::PageRepeated)

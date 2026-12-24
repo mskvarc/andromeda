@@ -28,6 +28,9 @@
 //! once. It is whole for the window asked: of an entity a later pass answers
 //! first, the walk remembers that it holds a part.
 //!
+//! A source whose answers lead no further has failed: what it answered stands, it is
+//! asked no further, and its cut bounds no pass.
+//!
 //! A partial answer whose `Content-Range` is missing or cannot be read names
 //! no instant the rest of its window can be asked from, so no pass can read
 //! it to the end, and the walk refuses it on whichever page or pass it comes.
@@ -36,12 +39,14 @@ use crate::executor::{
     instance_walk::{WalkRefusal, rest_of_window},
     last_n_tally::LastNTally,
     settled_stretch::SettledStretch,
+    source_progress::{ResumedPass, SourceProgress, WindowReading},
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, Utc};
+use indexmap::IndexSet;
 use std::{
     collections::{HashMap, HashSet},
     num::NonZeroU32,
@@ -95,6 +100,8 @@ struct Answered {
     /// The instances kept of each stream under the query's `lastN`; `None`
     /// when the query asks for no `lastN`.
     tally: Option<LastNTally>,
+    /// Whether its answers lead on.
+    progress: SourceProgress,
 }
 
 /// How far the sources' answers to one captured temporal query have been read.
@@ -116,8 +123,7 @@ pub(crate) struct SourceInstanceWalk {
     answered: HashMap<Identifier, Answered>,
     /// The registrations no later pass asks.
     stopped: Vec<Identifier>,
-    /// Those of them whose source repeated a page it had answered: they disregard
-    /// what tells one request from the next.
+    /// Those of them whose source leads no further.
     repeating: HashSet<Identifier>,
 }
 
@@ -173,25 +179,57 @@ impl SourceInstanceWalk {
         self.answered.extend(read_out.answered);
     }
 
-    /// Leave out of `answers` what an earlier page captured of each entity,
-    /// the instances a stream holds past the query's `lastN`, and an entity
-    /// such a page captured that the page holds nothing new of, then remember
-    /// what each answer holds.
+    /// Leave out of `answers`, everything the sources answered the current pass, what
+    /// an earlier page captured of each entity, the instances a stream holds past the
+    /// query's `lastN`, and an entity such a page captured that the page holds nothing
+    /// new of, then remember what each answer holds. The registrations whose source
+    /// leads no further are asked no more, and their first answer is given the warning
+    /// that reports it.
     ///
     /// Every answer is one [`refuse_unpositioned`] admitted: each partial page
     /// of it names the instant it was cut at.
     pub(crate) fn trim(&mut self, answers: &mut [ForwardedTemporalEntities]) {
-        for answer in answers {
+        let resumed = self.resumed_at.map(|at| ResumedPass { at, direction: self.direction });
+        let disregarding: HashSet<Identifier> = answers
+            .iter()
+            .filter(|answer| resumed.is_some_and(|resumed| resumed.is_disregarded_by(&answer.entities, self.timeproperty)))
+            .filter_map(|answer| answer.registration_id.clone()) // clone: the answers change while they are settled
+            .collect();
+        for answer in answers.iter_mut() {
             let cut = answer.nearest_range_end(self.direction);
             self.trim_answer(answer.registration_id.as_ref(), &mut answer.entities, cut);
         }
+        let registrations: IndexSet<Identifier> = answers.iter().filter_map(|answer| answer.registration_id.clone()).collect(); // clone: the answers take a warning while their registrations are gone through
+        for registration in registrations {
+            let mut answered = answers.iter_mut().filter(|answer| answer.registration_id.as_ref() == Some(&registration));
+            let Some(first) = answered.next() else {
+                continue;
+            };
+            let cuts = first.nearest_range_end(self.direction).into_iter();
+            let cut = cuts
+                .chain(answered.filter_map(|answer| answer.nearest_range_end(self.direction)))
+                .reduce(|left, right| self.direction.nearer(left, right));
+            let window = if disregarding.contains(&registration) {
+                WindowReading::Disregarded
+            } else {
+                WindowReading::Honoured
+            };
+            let progress = self.answered.get_mut(&registration).map(|answered| &mut answered.progress);
+            let end = progress.and_then(|progress| progress.end_of(&registration, resumed, cut, window));
+            if let Some(warning) = end.filter(|_| !self.repeating.contains(&registration)) {
+                first.warnings.push(warning);
+                self.stop_asking(vec![registration]);
+            }
+        }
+        for answer in answers {
+            self.bound(answer.registration_id.as_ref(), answer.nearest_range_end(self.direction));
+        }
     }
 
-    /// [`SourceInstanceWalk::trim`] for the `entities` one `registration`
-    /// answered, cut at `cut` when the answer is partial.
+    /// Leave out of the `entities` one `registration` answered, cut at `cut` when the
+    /// answer is partial, what [`SourceInstanceWalk::trim`] does.
     fn trim_answer(&mut self, registration: Option<&Identifier>, entities: &mut Vec<TemporalHistory>, cut: Option<DateTime<Utc>>) {
         let direction = self.direction;
-        self.pass_cut = self.pass_cut.into_iter().chain(cut).reduce(|left, right| direction.nearer(left, right));
         let Some(registration) = registration else {
             return;
         };
@@ -206,11 +244,21 @@ impl SourceInstanceWalk {
         let answered = self.answered.entry(registration.clone()).or_insert_with(|| Answered {
             reached: HashMap::new(),
             tally: requested_last_n(direction).map(LastNTally::new),
+            progress: SourceProgress::default(),
         });
         entities.retain_mut(|history| match history {
             TemporalHistory::Instances(document) => answered.keep_unreached(document, (reach, first_met), timeproperty, direction),
             TemporalHistory::Aggregates(_) => true,
         });
+    }
+
+    /// Bound the current pass by `cut`, where an answer of `registration` was cut
+    /// short. Nothing more is asked of a source that leads no further, so nothing
+    /// waits for it.
+    fn bound(&mut self, registration: Option<&Identifier>, cut: Option<DateTime<Utc>>) {
+        let direction = self.direction;
+        let bounding = cut.filter(|_| registration.is_none_or(|registration| !self.repeating.contains(registration)));
+        self.pass_cut = self.pass_cut.into_iter().chain(bounding).reduce(|left, right| direction.nearer(left, right));
     }
 
     /// What the current pass settles: the window as far as every answer of it
@@ -220,28 +268,13 @@ impl SourceInstanceWalk {
     }
 
     /// End the current pass: the window the next one reads, or `None` when
-    /// every answer of the pass was complete or no instant of the window is
-    /// left past its cut.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`WalkRefusal::Stalled`] when the pass was cut no further than
-    /// the instant it resumed at: a source carries fewer of the instances one
-    /// attribute holds there than it holds, or counts those on the inclusive
-    /// lower bound into its page.
-    pub(crate) fn next_pass(&mut self) -> Result<Option<TimeInterval>, WalkRefusal> {
-        let Some(cut) = self.pass_cut.take() else {
-            return Ok(None);
-        };
-        if self.resumed_at.is_some_and(|resumed_at| self.direction.nearer(cut, resumed_at) == cut) {
-            return Err(WalkRefusal::Stalled { at: cut });
-        }
+    /// every answer of the pass was complete, or of a source that leads no further,
+    /// or no instant of the window is left past its cut.
+    pub(crate) fn next_pass(&mut self) -> Option<TimeInterval> {
+        let cut = self.pass_cut.take()?;
         self.resumed_at = Some(cut);
-        let Some(interval) = rest_of_window(self.direction, self.interval, cut) else {
-            return Ok(None);
-        };
-        self.interval = interval;
-        Ok(Some(interval))
+        self.interval = rest_of_window(self.direction, self.interval, cut)?;
+        Some(self.interval)
     }
 }
 
@@ -290,6 +323,7 @@ impl Answered {
                 return false;
             }
         }
+        self.progress.bring(document);
         if let Some(id) = document.id() {
             if let Some(held) = self.reached.get_mut(id) {
                 record_reach(&mut held.attributes, document, reach, direction);

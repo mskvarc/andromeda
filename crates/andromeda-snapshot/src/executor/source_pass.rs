@@ -19,8 +19,9 @@
 //! reads it: one this broker's own store failed fails the query, and any other
 //! leaves the capture with the local answer. A source that fails leaves the
 //! pass with what the others answered, and the warning that names it. So does
-//! one that answers the same page to every offset, with what it had answered: no
-//! later page or pass asks it.
+//! one that repeats a page in the place of the one it named, or whose answers to
+//! the rest of the window lead no further, with what it had answered: no later page
+//! or pass asks it.
 
 use crate::executor::{
     SnapshotExecutor,
@@ -172,7 +173,8 @@ impl SourcePass {
 
     /// Leave out of every answer what `walk` says an earlier page or pass
     /// answered, but for the sources read to the end apart. The walk asks the
-    /// sources that repeated a page no further.
+    /// sources that repeated a page no further, nor those that this pass read as far
+    /// as they go, whose answers are given the warning that reports it.
     pub(super) fn settle(&mut self, walk: &mut SourceInstanceWalk) {
         walk.stop_asking(mem::take(&mut self.repeating));
         walk.trim(&mut self.answers);

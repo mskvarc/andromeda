@@ -8,23 +8,26 @@
 //! `InternalError`.
 //!
 //! A Context Source that fails does not fail the query, since the API answers
-//! without it and reports it in a warning. A source answer the capture cannot
-//! read to the end fails the query, since clause 5.16.1.4 retrieves every page
-//! and the rest of that answer cannot be retrieved. Clause 6.3.17 names no
-//! type for it, and binds 502 only to the failure of the single source of an
-//! exclusive or redirect registration, so it is recorded as the `BadGateway`
-//! 502 Andromeda answers that single source's failure with.
+//! without it and reports it in a warning, and so does a source whose answers to
+//! the rest of the window lead no further. A partial answer that names no instant
+//! to read it on from fails the query, since clause 5.16.1.4 retrieves every page
+//! and the rest of that answer cannot be retrieved. So does a history cut short
+//! that a filter over whole entities is to judge. Clause 6.3.17 names no type for
+//! either, and binds 502 only to the failure of the single source of an exclusive
+//! or redirect registration, so it is recorded as the `BadGateway` 502 Andromeda
+//! answers that single source's failure with.
 
 use crate::{error::SnapshotError, executor::instance_walk::WalkRefusal};
 use andromeda_context_commit::error::CommitError;
 use andromeda_entity::error::EntityError;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant_text};
 use andromeda_ngsi_ld_problem_details::{
     error_type::NgsiLdErrorType,
     problem_detail::{ProblemClassification, ProblemDetail},
 };
 use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingExceeded;
 use andromeda_temporal::error::TemporalError;
+use chrono::{DateTime, Utc};
 use thiserror::Error;
 
 /// A failure that becomes the problem detail of an execution result
@@ -92,6 +95,18 @@ pub(super) enum ExecutionFailure<'error> {
     /// The rest of a partial answer a Context Source gave cannot be read.
     #[error(transparent)]
     SourceWalkRefused(WalkRefusal),
+    /// A Context Source answered the history a filter is to judge no further than an
+    /// instant of the window, however it was asked for the rest. It carries fewer of the
+    /// instances one attribute holds there than it holds, counts those on the inclusive
+    /// lower bound into its page, or answers part after part of a window without an end.
+    #[error(
+        "a context source answers its history up to {} and no further, so the filter of the query cannot be applied to the whole of it",
+        instant_text(*at)
+    )]
+    SourceHistoryCutShort {
+        /// The instant its history is known up to.
+        at: DateTime<Utc>,
+    },
     /// The temporal query's pages ran past the offsets a Context Source can be
     /// asked for.
     #[error("the temporal query's pages ran past the offsets a Context Source can be asked for")]
@@ -115,7 +130,9 @@ impl ExecutionFailure<'_> {
     /// capture itself.
     pub(super) const fn classification(&self) -> ProblemClassification {
         match self {
-            ExecutionFailure::SourceWalkRefused(WalkRefusal::Stalled { .. } | WalkRefusal::Unpositioned) => ProblemClassification::BadGateway,
+            ExecutionFailure::SourceWalkRefused(WalkRefusal::Stalled { .. } | WalkRefusal::Unpositioned) | ExecutionFailure::SourceHistoryCutShort { .. } => {
+                ProblemClassification::BadGateway
+            }
             ExecutionFailure::AggregatedRepresentation => ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
             ExecutionFailure::Preparation { .. }
             | ExecutionFailure::UnreadableEntity { .. }
@@ -182,6 +199,10 @@ mod tests {
                 "{refusal}"
             );
         }
+        assert_eq!(
+            recorded(&ExecutionFailure::SourceHistoryCutShort { at: DateTime::UNIX_EPOCH }),
+            ("https://uri.etsi.org/ngsi-ld/errors/BadGateway".to_owned(), 502)
+        );
     }
 
     /// Clause 5.5.2: an aggregated temporal representation records no instance
