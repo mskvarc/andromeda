@@ -2,7 +2,10 @@
 //! it, or one observation beside one Relationship instance per entity it
 //! links to.
 
-use crate::stub_broker::{StubBroker, uri};
+use crate::{
+    history_projection::HistoryProjection,
+    stub_broker::{StubBroker, uri},
+};
 use andromeda_ngsi_ld_lexicon::{
     attribute_name::AttributeName,
     attribute_type::AttributeType,
@@ -12,9 +15,25 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, TemporalHistoryRow, TemporalValue, evolution_instance::EvolutionInstance};
 use andromeda_ngsi_ld_number::JsonNumber;
+use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, scope_standing::ScopeStanding};
 use std::iter;
 
 impl StubBroker {
+    /// The rows of [`StubBroker::rows`] a store reads under `compiled`: none of an
+    /// Attribute its projection leaves out, nor of the Scope where it leaves that out.
+    pub(super) fn rows_read(&self, entity_id: &Identifier, compiled: &CompiledTemporalQuery) -> Vec<TemporalHistoryRow> {
+        let projection = HistoryProjection::of(&compiled.projection);
+        let mut rows = self.rows(entity_id);
+        rows.retain(|row| {
+            if row.attribute_name.is_scope() {
+                projection.scope() == ScopeStanding::Kept
+            } else {
+                projection.keeps_the_attribute(&row.attribute_name.as_str().parse().expect("an attribute name is an IRI"))
+            }
+        });
+        rows
+    }
+
     /// The history rows one entity's links render into.
     ///
     /// Every known entity also carries one plain observation, so that a leaf

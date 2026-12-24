@@ -18,7 +18,7 @@
 use crate::{
     error::TemporalError,
     port::read_scope::TemporalReadScope,
-    read::{compacted_history::compact_history, rendered_entity::HistoryPresence},
+    read::compacted_history::compact_history,
     remote_linked::TemporalLinkedWindow,
     service::TemporalService,
 };
@@ -32,7 +32,7 @@ use andromeda_linked_retrieval::{
 };
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::temporal::temporal_body::TemporalBody;
+use andromeda_ngsi_ld_model::temporal::{temporal_body::TemporalBody, temporal_document::window_standing::WindowStanding};
 use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_ngsi_ld_render::temporal::temporal_evolutions::TemporalEvolutions;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
@@ -109,7 +109,7 @@ impl<'s> TemporalLinkedSource<'s> {
                 .render_one_temporal_entity(&self.scope, &candidate.id, types, self.compiled, &compactor)
                 .await;
             let body = match rendered {
-                Ok(rendered) if rendered.presence == HistoryPresence::Present => {
+                Ok(rendered) if rendered.standing == WindowStanding::Data => {
                     compact_history(&compactor, rendered.history, self.compiled.written_system_times()).await
                 }
                 Ok(_) => continue,

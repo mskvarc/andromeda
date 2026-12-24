@@ -6,6 +6,7 @@ use crate::{
     temporal_result::{
         SourceNarrowing,
         emptied_at_a_source,
+        join_scope_in_force,
         listed_by_an_answer,
         listed_without_data,
         merge_temporal_query_results,
@@ -800,5 +801,68 @@ async fn an_instance_several_answers_hold_is_listed_once() {
                 assert_eq!(speed_instants(merged), [january(6), january(7), january(7)]);
             }
         }
+    }
+}
+
+/// Clause 5.7.3.4 asks an entity for data in the window, and an entity may be held in
+/// parts: one that holds the Scope in force alone gives it to the entity another has
+/// data of, whoever answered first, and no older one of theirs stays. Its types stay
+/// out, as those of any part without data.
+#[tokio::test]
+async fn a_part_with_the_scope_in_force_alone_gives_it_to_the_entity_another_has_data_of() {
+    let window = observed_within(TimeInterval::After(january(5)));
+    let scoped_alone = || history(json!({"id": "urn:a", "type": "U", "speed": [observed(1, 1, None)], "scope": [scoped("/b", 3)]}));
+    let with_data = |scope: Vec<Value>| history(json!({"id": "urn:a", "type": "T", "speed": [observed(20, 9, None)], "scope": scope}));
+    for (scope, expected) in [
+        (vec![scoped("/a", 2)], vec![3]),
+        (vec![scoped("/c", 4)], vec![4]),
+        (vec![scoped("/a", 2), scoped("/d", 8)], vec![3, 8]),
+    ] {
+        let narrowing = || narrowed(window, EmptiedEntity::LeftOut);
+        let answer = |entity| forwarded(ForwardingMode::Inclusive, vec![entity]);
+        let mut held_here = with_data(scope.clone()).await;
+        let part = scoped_alone().await.into_instances().expect("a history of instances");
+        join_scope_in_force(&mut held_here, &part, window);
+        let mut merged = vec![held_here];
+        for answers in [
+            vec![answer(scoped_alone().await), answer(with_data(scope.clone()).await)],
+            vec![answer(with_data(scope.clone()).await), answer(scoped_alone().await)],
+        ] {
+            merged.extend(merge_temporal_retrieve_results(None, answers, narrowing()));
+        }
+        let scoped_there = || async { vec![answer(scoped_alone().await)] };
+        merged.extend(merge_temporal_retrieve_results(
+            Some(with_data(scope.clone()).await),
+            scoped_there().await,
+            narrowing(),
+        ));
+        merged.extend(merge_temporal_query_results(
+            vec![with_data(scope.clone()).await],
+            scoped_there().await,
+            narrowing(),
+        ));
+        assert_eq!(merged.len(), 5);
+        for entity in &merged {
+            assert_eq!(scope_days(entity), expected, "{scope:?}");
+            let types = entity
+                .instances()
+                .map_or_default(|document| document.types().iter().map(ToString::to_string).collect::<Vec<_>>());
+            assert_eq!(types, ["https://uri.etsi.org/ngsi-ld/default-context/T"]);
+        }
+    }
+}
+
+/// Clause 4.5.7 dates a removal by its `deletedAt`, so a Scope removed in the window is
+/// data of it.
+#[tokio::test]
+async fn a_source_entity_whose_scope_was_removed_in_the_window_joins() {
+    let window = observed_within(TimeInterval::After(january(5)));
+    for (day, joins) in [(4, false), (5, true), (7, true)] {
+        let answers = vec![forwarded(
+            ForwardingMode::Inclusive,
+            vec![history(json!({"id": "urn:a", "type": "T", "scope": [unscoped(day)]})).await],
+        )];
+        let retrieved = merge_temporal_retrieve_results(None, answers, narrowed(window, EmptiedEntity::LeftOut));
+        assert_eq!(retrieved.as_ref().map(scope_days), joins.then(|| vec![day]));
     }
 }

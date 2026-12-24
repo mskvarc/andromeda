@@ -27,7 +27,7 @@ use andromeda_federation::{
     instance_budget::InstanceBudget,
     request::ForwardRetrieveRequest,
     split_entities::SplitEntities,
-    temporal_result::{SourceNarrowing, merge_temporal_retrieve_results},
+    temporal_result::{SourceNarrowing, join_scope_in_force, merge_temporal_retrieve_results},
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -162,7 +162,12 @@ impl RetrievalRound<'_> {
         self,
         aggregation: RetrievalAggregation,
         AnchoredParts {
-            local: LocalHistory { part: local, range, .. },
+            local: LocalHistory {
+                part: local,
+                scope_in_force,
+                range,
+                ..
+            },
             answered,
             anchor,
             mut warnings,
@@ -209,7 +214,11 @@ impl RetrievalRound<'_> {
                         .map_err(TemporalError::from)
                         .with_instance(self.instance)?
                 };
-                merge_temporal_retrieve_results(local, answered, narrowing)
+                let mut merged = merge_temporal_retrieve_results(local, answered, narrowing);
+                if let (Some(entity), Some(scope)) = (&mut merged, &scope_in_force) {
+                    join_scope_in_force(entity, scope, window);
+                }
+                merged
             }
             RetrievedParts::AggregatedHere(answered) => {
                 let local_part = match (local_part, keys) {

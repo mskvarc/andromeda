@@ -22,7 +22,10 @@
 //! source's entity left with no data at all joins nothing: "if the time
 //! series, for all the concerned Attributes of an Entity, does not include
 //! data corresponding to the temporal query interval, then such Entity [...]
-//! shall not appear in the final result set". An entity a source answered
+//! shall not appear in the final result set". That is asked of the entity its parts
+//! make together, so one a source answers with the Scope in force when the interval
+//! opens alone, which was set before it, gives the entity that Scope once another
+//! part has data of it, and nothing otherwise. An entity a source answered
 //! without any instance does join where the source applied a step of the query
 //! that leaves out instances of the entities it selected: the entity is in the
 //! result set, and what it held in the interval is no part of its
@@ -36,7 +39,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     registration::forwarding_mode::ForwardingMode,
     temporal::{
-        temporal_document::{MergeMode, held_versions::HeldVersions},
+        temporal_document::{MergeMode, TemporalDocument, held_versions::HeldVersions, window_standing::WindowStanding},
         temporal_history::TemporalHistory,
     },
 };
@@ -154,14 +157,12 @@ impl SourceNarrowing<'_> {
     }
 }
 
-/// Narrow a source's `entity` as `narrowing` says, and say whether it still joins:
-/// without a temporal query it always does, under one while it holds data in
-/// the window, or came without any and `emptied` answers it. The Scope in force
-/// when the window opens was set before it, and is no data in it.
-fn in_window(entity: &mut TemporalHistory, narrowing: SourceNarrowing<'_>) -> bool {
-    let joins = joins(entity, narrowing);
+/// Narrow a source's `entity` as `narrowing` says, and say what it has of the
+/// window, as [`standing`] does.
+fn in_window(entity: &mut TemporalHistory, narrowing: SourceNarrowing<'_>) -> WindowStanding {
+    let standing = standing(entity, narrowing);
     entity.retain_window(narrowing.window, narrowing.duration);
-    joins
+    standing
 }
 
 /// The entities of `answer` whose part joins as `narrowing` says.
@@ -173,12 +174,15 @@ pub fn joining_entities<'h>(answer: &'h ForwardedTemporalEntities, narrowing: So
     answer
         .entities
         .iter()
-        .filter(move |entity| joins(entity, narrowing))
+        .filter(move |entity| standing(entity, narrowing) == WindowStanding::Data)
         .filter_map(TemporalHistory::id)
 }
 
-/// Whether a source's `entity` joins as `narrowing` says.
-fn joins(entity: &TemporalHistory, narrowing: SourceNarrowing<'_>) -> bool {
+/// What a source's `entity` has of the window of `narrowing`. It joins with data in
+/// it, which it has all the same where it came without any and `emptied` answers it,
+/// and in any case without a temporal query. With the Scope in force when the window
+/// opens alone, it gives the entity that Scope where another part joins.
+fn standing(entity: &TemporalHistory, narrowing: SourceNarrowing<'_>) -> WindowStanding {
     let SourceNarrowing {
         window,
         duration,
@@ -186,11 +190,14 @@ fn joins(entity: &TemporalHistory, narrowing: SourceNarrowing<'_>) -> bool {
         held: _,
     } = narrowing;
     let kept_without_data = emptied == EmptiedEntity::Answered && !entity.holds_data();
-    let holds_data = match entity {
-        TemporalHistory::Instances(document) => document.instances().any(|(_, instance)| instance.lies_within(window)),
-        TemporalHistory::Aggregates(aggregates) => aggregates.holds_data_within(window.interval, duration),
-    };
-    !window.interval.is_bounded() || holds_data || kept_without_data
+    if !window.interval.is_bounded() || kept_without_data {
+        return WindowStanding::Data;
+    }
+    match entity {
+        TemporalHistory::Instances(document) => document.standing_in(window),
+        TemporalHistory::Aggregates(aggregates) if aggregates.holds_data_within(window.interval, duration) => WindowStanding::Data,
+        TemporalHistory::Aggregates(_) => WindowStanding::Nothing,
+    }
 }
 
 /// What the holders of an entity have of it, before their parts are put together.
@@ -200,17 +207,34 @@ struct EntityParts {
     held: Option<TemporalHistory>,
     /// The parts the sources answered that join, each as its mode says.
     answered: Vec<(TemporalHistory, MergeMode)>,
+    /// The Scopes in force when the window opens of those without data in it.
+    scopes: Vec<TemporalDocument>,
 }
 
 impl EntityParts {
+    /// Take `part`, answered by a source, joining as `mode` says or giving its Scope
+    /// alone, as `standing` has it.
+    fn take(&mut self, part: TemporalHistory, mode: MergeMode, standing: WindowStanding) {
+        match standing {
+            WindowStanding::Data => self.answered.push((part, mode)),
+            WindowStanding::ScopeInForce => self.scopes.extend(part.instances().map(TemporalDocument::scope_part)),
+            WindowStanding::Nothing => {}
+        }
+    }
+
     /// The entity the parts make together, the Scope events valid at some instant
-    /// of the window of `narrowing`; `None` without a part. A part whose instances
-    /// all give way to versions held here joins with the types it names: its source
-    /// has data of the entity in the window.
+    /// of the window of `narrowing`; `None` without a part that has data in it. A part
+    /// whose instances all give way to versions held here joins with the types it
+    /// names: its source has data of the entity in the window. An aggregate names no
+    /// Scope (clause 4.5.19.0), so a Scope joins instances alone.
     fn united(self, narrowing: SourceNarrowing<'_>) -> Option<TemporalHistory> {
         let SourceNarrowing { window, held: versions, .. } = narrowing;
-        let is_answered = !self.answered.is_empty();
-        let mut united = TemporalHistory::united(self.held, self.answered, versions.unwrap_or(&HeldVersions::default()), window.timeproperty)?;
+        let EntityParts { held, mut answered, scopes } = self;
+        let lists_instances = held.iter().chain(answered.iter().map(|(part, _)| part)).any(|part| part.instances().is_some());
+        let scopes = scopes.into_iter().filter(|_| lists_instances);
+        answered.extend(scopes.map(|scope| (TemporalHistory::Instances(scope), MergeMode::Inclusive)));
+        let is_answered = !answered.is_empty();
+        let mut united = TemporalHistory::united(held, answered, versions.unwrap_or(&HeldVersions::default()), window.timeproperty)?;
         if is_answered {
             united.retain_valid_scope(window);
         }
@@ -218,19 +242,31 @@ impl EntityParts {
     }
 }
 
-/// The parts of `answers` that join, each narrowed as `narrowing` says, with how it
-/// joins.
-fn joining_parts(answers: Vec<ForwardedTemporalEntities>, narrowing: SourceNarrowing<'_>) -> impl Iterator<Item = (TemporalHistory, MergeMode)> {
+/// Give `entity`, put together from the parts with data in `window`, the Scope in
+/// force when it opens that `scope` holds, the part of a holder without data in it.
+/// The latest one any part holds is in force (clause 4.18), so an older one of
+/// `entity` goes. An aggregate names no Scope (clause 4.5.19.0).
+pub fn join_scope_in_force(entity: &mut TemporalHistory, scope: &TemporalDocument, window: TemporalWindow) {
+    entity.merge(TemporalHistory::Instances(scope.scope_part()), MergeMode::Inclusive, window.timeproperty);
+    entity.retain_valid_scope(window);
+}
+
+/// The parts of `answers`, each narrowed as `narrowing` says, with how it joins and
+/// what it has of the window.
+fn narrowed_parts(
+    answers: Vec<ForwardedTemporalEntities>,
+    narrowing: SourceNarrowing<'_>,
+) -> impl Iterator<Item = (TemporalHistory, MergeMode, WindowStanding)> {
     answers.into_iter().flat_map(move |answer| {
         let mode = merge_mode(answer.mode);
         let narrowing = SourceNarrowing {
             emptied: emptied_in(&answer, narrowing.emptied),
             ..narrowing
         };
-        answer
-            .entities
-            .into_iter()
-            .filter_map(move |mut entity| in_window(&mut entity, narrowing).then_some((entity, mode)))
+        answer.entities.into_iter().map(move |mut entity| {
+            let standing = in_window(&mut entity, narrowing);
+            (entity, mode, standing)
+        })
     })
 }
 
@@ -253,10 +289,10 @@ pub fn merge_temporal_query_results(
             entities.entry(id).or_default().held = Some(entity);
         }
     }
-    for (part, mode) in joining_parts(remote_results, narrowing) {
+    for (part, mode, standing) in narrowed_parts(remote_results, narrowing) {
         // clone: as the local one's, the part keeps the identifier it is found by
         if let Some(id) = part.id().cloned() {
-            entities.entry(id).or_default().answered.push((part, mode));
+            entities.entry(id).or_default().take(part, mode, standing);
         }
     }
     entities.into_values().filter_map(|parts| parts.united(narrowing)).collect()
@@ -272,10 +308,13 @@ pub fn merge_temporal_retrieve_results(
     remote_results: Vec<ForwardedTemporalEntities>,
     narrowing: SourceNarrowing<'_>,
 ) -> Option<TemporalHistory> {
-    let parts = EntityParts {
+    let mut parts = EntityParts {
         held: local_entity,
-        answered: joining_parts(remote_results, narrowing).collect(),
+        ..EntityParts::default()
     };
+    for (part, mode, standing) in narrowed_parts(remote_results, narrowing) {
+        parts.take(part, mode, standing);
+    }
     parts.united(narrowing)
 }
 

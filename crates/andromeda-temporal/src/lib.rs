@@ -49,6 +49,8 @@ mod gathered_fixture;
 pub mod group_naming;
 /// How many grouping terms nest the aggregates of a read.
 mod grouping_depth;
+/// This broker's part of a retrieved entity, before the other holders' parts are known.
+pub mod held_part;
 /// The clause 4.21 projection of the Temporal Evolutions a read gathered.
 mod history_projection;
 /// The entities a split query's hops reach, read over its window.

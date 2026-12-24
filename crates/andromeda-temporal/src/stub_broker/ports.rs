@@ -158,7 +158,7 @@ impl TemporalHistoryReader for StubBroker {
         &self,
         _scope: &TemporalReadScope<'_>,
         entity_ids: &[Identifier],
-        _compiled: &CompiledTemporalQuery,
+        compiled: &CompiledTemporalQuery,
     ) -> Result<HistoryStream, TemporalError> {
         let answers: Vec<_> = entity_ids
             .iter()
@@ -167,7 +167,7 @@ impl TemporalHistoryReader for StubBroker {
                     return Some(Ok((entity_id.clone(), Err(TemporalError::Persistence(PersistenceFailure::Undecodable)))));
                 }
                 let observations: Vec<TemporalHistoryObservation> = self
-                    .rows(entity_id)
+                    .rows_read(entity_id, compiled)
                     .into_iter()
                     .map(|row| TemporalHistoryObservation { row, identity: None })
                     .collect();

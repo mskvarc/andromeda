@@ -9,13 +9,14 @@ use crate::{
     port::{history_reader::ShapeHolders, read_scope::ScopeReach},
     query_reading::QueryReading,
     query_warning_reason::TemporalQueryWarningReason,
-    read::rendered_entity::{HistoryPresence, RenderedTemporalEntity},
+    read::rendered_entity::RenderedTemporalEntity,
     service::{TemporalQueryResult, TemporalQueryWarning, TemporalService},
     streamed_page::{SelectedPage, StreamedTemporalPage, TemporalQueryPage},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::temporal::temporal_document::window_standing::WindowStanding;
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     page_window::PageWindow,
@@ -204,10 +205,12 @@ fn page_reading(compiled: &CompiledTemporalQuery, entity_ids: &[Identifier]) -> 
 
 /// Whether the rendered entity is part of the result set.
 ///
-/// An entity the window selects no history for is simply not part of the
-/// result set. One the page's common cut emptied is: its history continues on
-/// the next page. So is one a step after the selection emptied, as `emptied`
-/// says: stage one selected it over the instances those steps then leave out.
+/// Stage one selected it by its Attribute instances in the window (clause
+/// 5.7.4.4), so what the read holds of it says nothing of whether it has any. One
+/// the page's common cut emptied is part of it: its history continues on the next
+/// page. So is one the projection or the filters leave the Scope in force when the
+/// window opens alone, and one a step after the selection emptied, as `emptied`
+/// says: stage one selected both over the instances those steps then leave out.
 /// One without a type is no such entity: the catalogue records it no more, so
 /// it was deleted since it was selected.
 ///
@@ -215,10 +218,12 @@ fn page_reading(compiled: &CompiledTemporalQuery, entity_ids: &[Identifier]) -> 
 /// selected (`EntitySelection::projected_members`), so none is left out here
 /// for it, after the page was cut.
 pub(crate) fn answers(rendered: &RenderedTemporalEntity, emptied: EmptiedEntity) -> bool {
-    match (rendered.presence, emptied) {
-        (HistoryPresence::Present, EmptiedEntity::LeftOut | EmptiedEntity::Answered) => true,
-        (HistoryPresence::Absent, EmptiedEntity::Answered) => rendered.history.names_a_type(),
-        (HistoryPresence::Absent, EmptiedEntity::LeftOut) => false,
+    match (rendered.standing, emptied) {
+        (WindowStanding::Data, EmptiedEntity::LeftOut | EmptiedEntity::Answered) => true,
+        (WindowStanding::ScopeInForce, EmptiedEntity::LeftOut | EmptiedEntity::Answered) | (WindowStanding::Nothing, EmptiedEntity::Answered) => {
+            rendered.history.names_a_type()
+        }
+        (WindowStanding::Nothing, EmptiedEntity::LeftOut) => false,
     }
 }
 

@@ -130,6 +130,10 @@ impl TemporalService {
         let compactor = self.engine().compactor(context);
         let compactor = EntityCompactor::new(&compactor);
         let context_names = compactor.names().await?;
+        let rule = match narrowing {
+            InstanceNarrowing::ByEachHolder => None,
+            InstanceNarrowing::AfterTheMerge(narrowing) => Some(narrowing.rule()),
+        };
         let mut rendering = MergedRendering::default();
         let mut aggregated_entities = Vec::with_capacity(parts.len());
         for EntityParts {
@@ -244,9 +248,10 @@ impl AnsweredParts {
 /// Whether the part `answer` is in the entity a read of `window` merges:
 /// clauses 5.7.3.4 and 5.7.4.4 remove an Entity whose time series "does not
 /// include data corresponding to the temporal query interval", and without an
-/// interval every part is in it.
+/// interval every part is in it. An aggregate is of the instances of Attributes, so
+/// a Scope is no data for one.
 fn holds_data_in(answer: &TemporalDocument, window: TemporalWindow) -> bool {
-    !window.interval.is_bounded() || answer.instances().any(|(_, instance)| instance.lies_within(window))
+    !window.interval.is_bounded() || answer.axis_instances().any(|(_, instance)| instance.lies_within(window))
 }
 
 /// The warning of an entity, or a part of it, that could not be rendered.

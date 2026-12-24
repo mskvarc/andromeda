@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     registration::forwarding_mode::ForwardingMode,
     temporal::{
-        temporal_document::{MergeMode, TemporalDocument},
+        temporal_document::{MergeMode, TemporalDocument, window_standing::WindowStanding},
         temporal_history::TemporalHistory,
     },
 };
@@ -241,9 +241,7 @@ impl HeldScopes {
         for scopes in entity_ids.iter().filter_map(|entity_id| self.entities.swap_remove(entity_id)) {
             parts.held_here.extend(scopes.held_here.map(TemporalHistory::Instances));
             let joining = scopes.answered.into_iter().filter(|part| {
-                part.data == SourceData::Answered
-                    || emptied == EmptiedEntity::Answered
-                    || part.scope.instances().any(|(_, event)| event.lies_within(self.window))
+                part.data == SourceData::Answered || emptied == EmptiedEntity::Answered || part.scope.standing_in(self.window) == WindowStanding::Data
             });
             parts
                 .answered

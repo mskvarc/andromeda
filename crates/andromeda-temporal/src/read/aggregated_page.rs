@@ -20,17 +20,17 @@ use crate::{
     group_naming::GroupNaming,
     grouping_depth::grouping_depth,
     port::{history_reader::TemporalAggregationOutcome, read_scope::TemporalReadScope},
-    read::{
-        rendered_entity::{HistoryPresence, RenderedTemporalEntity, presence_of},
-        response_cut::ResponseCut,
-        unread_entity::UnreadEntity,
-    },
+    read::{rendered_entity::RenderedTemporalEntity, response_cut::ResponseCut, unread_entity::UnreadEntity},
     result_bound::ResultBound,
     service::TemporalService,
 };
 use andromeda_ngsi_ld_compaction::{aggregated_entity::aggregated_entity, name_compaction::NameCompaction};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{aggregation_row::TemporalAggregationRow, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::temporal::{
+    aggregation_row::TemporalAggregationRow,
+    temporal_document::window_standing::WindowStanding,
+    temporal_history::TemporalHistory,
+};
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, period_grid::PeriodGrid, source_answers::SourceAnswers};
 use andromeda_ngsi_ld_render::temporal::{page_cut::PageCut, period_cut::period_time_range, whole_range::WholeRange};
 use chrono::{DateTime, Utc};
@@ -49,26 +49,27 @@ pub(crate) struct EntityAggregationPage {
     pub(crate) rows: Vec<TemporalAggregationRow>,
     /// The instant the periods were laid from, `None` when none was read.
     origin: Option<DateTime<Utc>>,
-    /// Whether the window selected any history for the entity, judged before
-    /// the cut: an entity the cut emptied continues on the next page.
-    presence: HistoryPresence,
+    /// What the periods have of the window, judged before the cut: an entity the
+    /// cut emptied continues on the next page. A period is of Attribute instances,
+    /// and no Scope is among them.
+    standing: WindowStanding,
 }
 
 impl EntityAggregationPage {
     /// The periods `rows` the page of `entity_id` read, laid from `origin`.
     pub(crate) const fn read(entity_id: Identifier, rows: Vec<TemporalAggregationRow>, origin: Option<DateTime<Utc>>) -> EntityAggregationPage {
-        let presence = presence_of(rows.is_empty());
+        let standing = if rows.is_empty() { WindowStanding::Nothing } else { WindowStanding::Data };
         EntityAggregationPage {
             entity_id,
             rows,
             origin,
-            presence,
+            standing,
         }
     }
 
-    /// Whether the window selected any history for the entity at all.
-    pub(crate) const fn presence(&self) -> HistoryPresence {
-        self.presence
+    /// What the periods have of the window.
+    pub(crate) const fn standing(&self) -> WindowStanding {
+        self.standing
     }
 }
 
@@ -282,7 +283,7 @@ pub(crate) fn render_aggregation_page(
             return Err(TemporalError::too_many_results(groups, rendering.max_groups, ResultBound::AggregationGroups));
         }
     }
-    let presence = page.presence();
+    let standing = page.standing();
     let time_range = period_time_range(&page.rows);
     let EntityAggregationPage { entity_id, mut rows, .. } = page;
     name_entity_type(&mut rows, entity_types, rendering.names)?;
@@ -297,7 +298,7 @@ pub(crate) fn render_aggregation_page(
     );
     Ok(RenderedTemporalEntity {
         history: TemporalHistory::Aggregates(aggregates),
-        presence,
+        standing,
         cut: rendering.cut,
         time_range,
     })
@@ -307,14 +308,16 @@ pub(crate) fn render_aggregation_page(
 mod tests {
     use crate::{
         error::TemporalError,
-        read::{
-            aggregated_page::{EntityAggregationPage, settle_aggregation_pages},
-            rendered_entity::HistoryPresence,
-        },
+        read::aggregated_page::{EntityAggregationPage, settle_aggregation_pages},
         result_bound::ResultBound,
     };
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_type::AttributeType, temporal_format::TemporalFormat, time_prop::TimeProp};
-    use andromeda_ngsi_ld_model::temporal::{StreamExtent, aggregation_row::TemporalAggregationRow, period_bounds::PeriodBounds};
+    use andromeda_ngsi_ld_model::temporal::{
+        StreamExtent,
+        aggregation_row::TemporalAggregationRow,
+        period_bounds::PeriodBounds,
+        temporal_document::window_standing::WindowStanding,
+    };
     use andromeda_ngsi_ld_query::{
         entity_selection::EntitySelection,
         temporal::{
@@ -397,7 +400,7 @@ mod tests {
     fn page(entity: &str, rows: Vec<TemporalAggregationRow>) -> EntityAggregationPage {
         EntityAggregationPage {
             entity_id: entity.parse().expect("a valid identifier"),
-            presence: HistoryPresence::Present,
+            standing: WindowStanding::Data,
             rows,
             origin: Some(at("2024-01-01T00:00:00Z")),
         }

@@ -3,14 +3,22 @@
 
 use crate::temporal::{ProblemResponse, ResultInstanceExt, TemporalQueryParameters, retrieve_aggregation::RetrievalRound};
 use andromeda_federation::outcome::ForwardedTemporalEntities;
-use andromeda_ngsi_ld_model::temporal::{temporal_document::held_versions::HeldVersions, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::temporal::{
+    temporal_document::{TemporalDocument, held_versions::HeldVersions},
+    temporal_history::TemporalHistory,
+};
 use andromeda_ngsi_ld_query::{projection::expanded_projection::ExpandedProjection, temporal::source_answers::SourceAnswers};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
-use andromeda_temporal::{error::TemporalError, merged_parts::LocalPart, service::TemporalRange};
+use andromeda_temporal::{
+    error::TemporalError,
+    held_part::HeldPart,
+    merged_parts::LocalPart,
+    service::{TemporalRange, TemporalReadResult},
+};
 
 /// The local part of a retrieved entity.
 pub(crate) enum RetrievedLocalPart {
-    /// This broker holds no part of it.
+    /// This broker holds no part of it that has data in the window.
     Absent,
     /// The part, as the client asked for it.
     Held(Box<TemporalHistory>),
@@ -48,10 +56,35 @@ impl RetrievedLocalPart {
 pub(crate) struct LocalHistory {
     /// The part.
     pub(crate) part: RetrievedLocalPart,
+    /// The Scope in force when the window opens that a part without data in it
+    /// holds, for the entity another holder has data of (clause 4.18).
+    pub(crate) scope_in_force: Option<TemporalDocument>,
     /// The range of the page it was read on, when that stops short of the window (clause 6.3.10).
     pub(crate) range: Option<TemporalRange>,
     /// The projection the request was read under, when the part was read.
     pub(crate) projection: Option<ExpandedProjection>,
+}
+
+impl LocalHistory {
+    /// The part `result` reads.
+    fn held(result: TemporalReadResult) -> LocalHistory {
+        LocalHistory {
+            part: RetrievedLocalPart::Held(Box::new(result.history)),
+            scope_in_force: None,
+            range: result.range,
+            projection: Some(result.projection),
+        }
+    }
+
+    /// The `part` no history was read of.
+    const fn without(part: RetrievedLocalPart) -> LocalHistory {
+        LocalHistory {
+            part,
+            scope_in_force: None,
+            range: None,
+            projection: None,
+        }
+    }
 }
 
 /// Whether the part this broker refuses to aggregate alone may be judged beside
@@ -88,7 +121,9 @@ impl RetrievalRound<'_> {
     /// Clauses 5.6.12.4 and 5.7.3.4: a local not-found beside a matching
     /// registration is nothing held here, not an error, and an aggregate this
     /// broker's part alone refuses is judged over every part, and grouped by the
-    /// keys every part holds.
+    /// keys every part holds. A part whose data in the window the projection leaves no
+    /// member of is a part all the same: another holder may have the Scope it keeps,
+    /// which no aggregate names.
     ///
     /// # Errors
     ///
@@ -96,16 +131,21 @@ impl RetrievalRound<'_> {
     pub(super) async fn local_history(self, params: &AdmittedTemporalRequest, source_answers: SourceAnswers) -> Result<LocalHistory, ProblemResponse> {
         let read = self
             .service
-            .get(self.target, self.request.entity_id, params, self.request.context, source_answers)
+            .held_part(self.target, self.request.entity_id, params, self.request.context, source_answers)
             .await;
-        let (part, range, projection) = match read {
-            Ok(result) => (RetrievedLocalPart::Held(Box::new(result.history)), result.range, Some(result.projection)),
-            Err(error) if error.is_not_found() => (RetrievedLocalPart::Absent, None, None),
+        match read {
+            Ok(HeldPart::Answering(result)) => Ok(LocalHistory::held(result)),
+            Ok(HeldPart::LeftNoMember(result)) if result.history.instances().is_some() => Ok(LocalHistory::held(result)),
+            Ok(HeldPart::ScopeInForce(scope)) => Ok(LocalHistory {
+                scope_in_force: Some(scope),
+                ..LocalHistory::without(RetrievedLocalPart::Absent)
+            }),
+            Ok(HeldPart::LeftNoMember(_) | HeldPart::WithoutData) => Ok(LocalHistory::without(RetrievedLocalPart::Absent)),
+            Err(error) if error.is_not_found() => Ok(LocalHistory::without(RetrievedLocalPart::Absent)),
             Err(error) if error.refuses_the_aggregate() && may_be_judged_with_others(params, source_answers) => {
-                (RetrievedLocalPart::Refused(error), None, None)
+                Ok(LocalHistory::without(RetrievedLocalPart::Refused(error)))
             }
-            Err(error) => return Err(error).with_instance(self.instance),
-        };
-        Ok(LocalHistory { part, range, projection })
+            Err(error) => Err(error).with_instance(self.instance),
+        }
     }
 }

@@ -25,7 +25,6 @@ use crate::{
     error::TemporalError,
     port::read_scope::{ScopeReach, TemporalReadScope},
     query_reading::QueryReading,
-    read::rendered_entity::HistoryPresence,
     remote_linked::TemporalLinkedWindow,
     service::TemporalService,
 };
@@ -42,7 +41,7 @@ use andromeda_ngsi_ld_lexicon::{
     time_prop::TimeProp,
 };
 use andromeda_ngsi_ld_model::temporal::{
-    temporal_document::{TemporalDocument, window_standing::WindowStanding},
+    temporal_document::{MergeMode, TemporalDocument, held_versions::HeldVersions, window_standing::WindowStanding},
     temporal_history::TemporalHistory,
 };
 use andromeda_ngsi_ld_query::{
@@ -198,7 +197,7 @@ impl TemporalService {
             let mut parts: Vec<TemporalHistory> = Vec::new();
             if let Some(types) = catalogued.get(id) {
                 match self.render_one_temporal_entity(read.scope, id, types, read.compiled, &compactor).await {
-                    Ok(rendered) if rendered.presence == HistoryPresence::Present => parts.push(rendered.history),
+                    Ok(rendered) if rendered.standing == WindowStanding::Data => parts.push(rendered.history),
                     Ok(_) => {}
                     Err(error) => tracing::debug!("Failed to read the temporal evolution of hop target {}: {}", id, error),
                 }

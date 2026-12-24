@@ -21,6 +21,8 @@ pub mod settled_instances;
 mod told_instances;
 /// What the holders of one entity have of it, put together.
 mod united_holders;
+/// What the part one holder has of an Entity is to a read of a window.
+pub mod window_standing;
 
 use crate::{entity_system_times::EntitySystemTimes, temporal::temporal_document::scope_history::retain_valid_events};
 use andromeda_ngsi_ld_entity::document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember, instance_document::InstanceDocument};

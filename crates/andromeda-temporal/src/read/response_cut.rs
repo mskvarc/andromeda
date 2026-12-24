@@ -84,11 +84,7 @@ impl ResponseCut {
 
 #[cfg(test)]
 mod tests {
-    use crate::read::{
-        aggregated_page::EntityAggregationPage,
-        rendered_entity::{EntityHistoryPage, HistoryPresence},
-        response_cut::ResponseCut,
-    };
+    use crate::read::{aggregated_page::EntityAggregationPage, rendered_entity::EntityHistoryPage, response_cut::ResponseCut};
     use andromeda_ngsi_ld_lexicon::{attribute_type::AttributeType, instance_identity::InstanceIdentity, time_prop::TimeProp};
     use andromeda_ngsi_ld_model::temporal::{
         StreamExtent,
@@ -97,6 +93,7 @@ mod tests {
         aggregation_row::TemporalAggregationRow,
         evolution_instance::EvolutionInstance,
         period_bounds::PeriodBounds,
+        temporal_document::window_standing::WindowStanding,
     };
     use andromeda_ngsi_ld_number::JsonNumber;
     use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, instance_page::PageDirection, window::TimeInterval};
@@ -208,7 +205,7 @@ mod tests {
                 period("fuelLevel", 11, Some(2)),
             ],
         )];
-        assert!(matches!(pages[0].presence(), HistoryPresence::Present));
+        assert_eq!(pages[0].standing(), WindowStanding::Data);
         let boundary = at("2020-01-01T10:00:00Z");
         let range = ResponseCut::of_periods(backward_cut(boundary), &pages).range(TimeInterval::Unbounded, None);
         assert_eq!(

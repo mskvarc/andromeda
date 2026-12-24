@@ -26,7 +26,11 @@ use crate::{
 };
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::temporal::{
+    TemporalHistoryRow,
+    temporal_document::window_standing::{AttributeData, WindowStanding},
+    temporal_history::TemporalHistory,
+};
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, window::TemporalWindow};
 use andromeda_ngsi_ld_render::temporal::{
     entity::TemporalEntityRenderer,
@@ -35,29 +39,6 @@ use andromeda_ngsi_ld_render::temporal::{
 };
 use futures::TryStreamExt;
 use std::{collections::HashMap, slice};
-
-/// Name what an empty row set means, so the presence is read off a variant
-/// rather than off a bare emptiness test at each use site.
-pub(crate) const fn presence_of(is_empty: bool) -> HistoryPresence {
-    if is_empty { HistoryPresence::Absent } else { HistoryPresence::Present }
-}
-
-/// Whether the compiled window actually selected any history for the entity.
-///
-/// The two callers disagree about what an empty window means, and neither can
-/// tell from the representation alone: an entity with no history in range
-/// renders as a well-formed temporal entity carrying no attribute instances.
-/// A query drops it from the result set; a retrieval answers it with a 404 when
-/// a window or an `attrs` selection was in force (clause 5.7.3.4). Reporting the
-/// fact rather than deciding it keeps that policy with the endpoints that own
-/// it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum HistoryPresence {
-    /// The window selected at least one observation.
-    Present,
-    /// The window selected nothing.
-    Absent,
-}
 
 /// One entity's history, with the instants the caller needs in order to build
 /// a `Content-Range`.
@@ -70,8 +51,12 @@ pub(crate) enum HistoryPresence {
 pub(crate) struct RenderedTemporalEntity {
     /// The history the window selected.
     pub(crate) history: TemporalHistory,
-    /// Whether the window selected any history at all.
-    pub(crate) presence: HistoryPresence,
+    /// What the history selected has of the window. An entity with none in it
+    /// renders as a well-formed temporal entity too, and the callers disagree
+    /// about what that means: a query selected its entities by their data in the
+    /// window, and a retrieval answers one without any with a 404 when a window or
+    /// an `attrs` selection was in force (clause 5.7.3.4).
+    pub(crate) standing: WindowStanding,
     /// The cut the history was made at, present when it is part of a partial
     /// response (clause 6.3.10).
     pub(crate) cut: Option<ResponseCut>,
@@ -95,18 +80,22 @@ pub(crate) struct EntityHistoryPage {
 }
 
 impl EntityHistoryPage {
-    /// Whether `window` selected any history for the entity at all: an
-    /// attribute left unread beyond the cut holds instances in the window.
-    ///
-    /// The page holds the Scope in force when the window opens too (clause 4.18).
-    /// It was set before, so it is no data "corresponding to the temporal query
-    /// interval" (clause 5.7.3.4).
-    pub(crate) fn presence(&self, window: TemporalWindow) -> HistoryPresence {
-        let set_before = |row: &TemporalHistoryRow| {
-            let within = row.time_axis(window.timeproperty).is_some_and(|instant| window.interval.holds(instant));
-            row.attribute_name.is_scope() && window.interval.is_bounded() && !within
+    /// What the page, read for `window`, has of it: an attribute left unread beyond
+    /// the cut holds instances in the window, and so does one with a row. A removed
+    /// Scope without an instant on the window's Temporal Property stands at the one
+    /// it was deleted at (clause 4.5.7).
+    pub(crate) fn standing_in(&self, window: TemporalWindow) -> WindowStanding {
+        let attributes = if self.unread.is_empty() && self.rows.iter().all(|row| row.attribute_name.is_scope()) {
+            AttributeData::Missing
+        } else {
+            AttributeData::InTheWindow
         };
-        presence_of(self.unread.is_empty() && self.rows.iter().all(set_before))
+        let events = self.rows.iter().filter(|row| row.attribute_name.is_scope());
+        WindowStanding::of(
+            window.interval,
+            attributes,
+            events.map(|row| row.time_axis(window.timeproperty).or_else(|| row.value.deleted_at())),
+        )
     }
 
     /// The same page beside `unread`, what the read of the first instances of
@@ -143,7 +132,7 @@ impl TemporalService {
     ///
     /// A window that selects nothing still reads, into a temporal entity
     /// carrying no attribute instances, and says so through
-    /// [`RenderedTemporalEntity::presence`], because whether that is a result,
+    /// [`RenderedTemporalEntity::standing`], because whether that is a result,
     /// an omission or a 404 is the caller's decision.
     ///
     /// # Errors
@@ -313,7 +302,7 @@ pub(crate) fn render_history_page(
     compiled: &CompiledTemporalQuery,
     cut: Option<ResponseCut>,
 ) -> Result<RenderedTemporalEntity, TemporalError> {
-    let presence = page.presence(compiled.window);
+    let standing = page.standing_in(compiled.window);
     let EntityHistoryPage { entity_id, rows, unread } = page;
     let built = TemporalEntityRenderer::new(&entity_id, entity_types, rows, compiled, cut.map(|settled| settled.cut))
         .with_unread(unread)
@@ -321,7 +310,7 @@ pub(crate) fn render_history_page(
         .map_err(|error| TemporalError::from(TemporalInvariant::RenderedInstance(error)))?;
     Ok(RenderedTemporalEntity {
         history: TemporalHistory::Instances(built.document),
-        presence,
+        standing,
         cut,
         time_range: built.time_range,
     })

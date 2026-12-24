@@ -65,7 +65,10 @@ impl StubBroker {
     /// as `page` walks it, beside the edges it read, each group counted up to
     /// one past `edge_group`.
     pub(super) fn paged_read(&self, entity_ids: &[Identifier], compiled: &CompiledTemporalQuery, page: DirectedPage, edge_group: u32) -> OpenedPagedHistory {
-        let pages: Vec<(Identifier, Vec<TemporalHistoryRow>)> = entity_ids.iter().map(|entity_id| (entity_id.clone(), self.rows(entity_id))).collect();
+        let pages: Vec<(Identifier, Vec<TemporalHistoryRow>)> = entity_ids
+            .iter()
+            .map(|entity_id| (entity_id.clone(), self.rows_read(entity_id, compiled)))
+            .collect();
         let counting = PageCounting::new(page, compiled.window.interval);
         let axis = compiled.window.timeproperty;
         let cap = Some(u64::from(edge_group) + 1);

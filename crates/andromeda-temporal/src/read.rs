@@ -4,13 +4,13 @@ use crate::{
     aggregation_eligibility::{disqualifying_shapes, ensure_aggregation_eligible},
     candidate_listing::CandidateListing,
     error::TemporalError,
+    held_part::HeldPart,
     history_projection::HistoryProjection,
     port::{
         history_reader::ShapeHolders,
         read_scope::{ScopeReach, TemporalReadScope},
     },
     query_reading::QueryReading,
-    read::rendered_entity::HistoryPresence,
     requested_identifiers::RequestedIdentifiers,
     service::{TemporalReadResult, TemporalService},
     temporal_invariant::TemporalInvariant,
@@ -20,12 +20,18 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, temporal_format::TemporalFormat};
+use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, window_standing::WindowStanding};
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     count_policy::CountPolicy,
     page_window::PageWindow,
-    projection::{attrs_selection::AttrsAdmission, expanded_projection::ExpandedProjection, returned_attributes::ReturnedAttributes},
-    temporal::{compiled::CompiledTemporalQuery, emptied_entity::EmptiedEntity, instance_page::InstancePage, source_answers::SourceAnswers},
+    projection::{
+        attrs_selection::AttrsAdmission,
+        expanded_projection::ExpandedProjection,
+        expanded_projection_term::ExpandedProjectionTerm,
+        returned_attributes::ReturnedAttributes,
+    },
+    temporal::{compiled::CompiledTemporalQuery, instance_page::InstancePage, source_answers::SourceAnswers},
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_telemetry::temporal::{self, TemporalOperation};
@@ -53,6 +59,28 @@ impl TemporalService {
         context: &ContextSpec,
         source_answers: SourceAnswers,
     ) -> Result<TemporalReadResult, TemporalError> {
+        self.held_part(target, entity_id, params, context, source_answers)
+            .await?
+            .decided_alone(entity_id)
+    }
+
+    /// Read the part this broker holds of one temporal entity, as
+    /// [`TemporalService::get`] does, for the other holders' parts to join it: one
+    /// that answers nothing on its own is told apart by what it still gives the
+    /// entity.
+    ///
+    /// # Errors
+    ///
+    /// As for [`TemporalService::get`], [`TemporalError::NotFound`] of an entity
+    /// without a Temporal Evolution here alone.
+    pub async fn held_part(
+        &self,
+        target: &ContextTarget,
+        entity_id: &Identifier,
+        params: &AdmittedTemporalRequest,
+        context: &ContextSpec,
+        source_answers: SourceAnswers,
+    ) -> Result<HeldPart, TemporalError> {
         let timer = temporal::start(TemporalOperation::Retrieve);
         let result = async {
             let compiled = self
@@ -96,11 +124,19 @@ impl TemporalService {
             // 5.7.3.5), which is ResourceNotFound whether or not `attrs` was
             // given. With neither a window nor `attrs` nothing is removed, so an
             // entity whose evolution holds no attribute still answers itself.
-            let removes = compiled.removes_entities_without_data();
-            if removes && self.window_presence(&scope, entity_id, &compiled, rendered.presence).await? == HistoryPresence::Absent {
-                return Err(TemporalError::NotFound(TemporalNotFoundReason::NoInstanceSelected {
-                    entity: entity_id.clone(),
-                }));
+            let standing = if compiled.removes_entities_without_data() {
+                self.window_standing(&scope, entity_id, &compiled, rendered.standing).await?
+            } else {
+                WindowStanding::Data
+            };
+            match standing {
+                WindowStanding::Data => {}
+                WindowStanding::ScopeInForce => {
+                    let held = rendered.history.instances().map(TemporalDocument::scope_part);
+                    let kept = held.filter(|scope| scope.instance_count() > 0);
+                    return Ok(kept.map_or(HeldPart::WithoutData, HeldPart::ScopeInForce));
+                }
+                WindowStanding::Nothing => return Ok(HeldPart::WithoutData),
             }
 
             // Clause 5.7.3.5 reduces the Temporal Evolution "down to only contain
@@ -108,58 +144,69 @@ impl TemporalService {
             // `attrs` "a synonym for pick": a projection that leaves no member at
             // all is the same `ResourceNotFound` the `attrs` rule above raises,
             // which clause 5.7.1.4 states in full for the non-temporal twin.
-            if !HistoryProjection::of(&compiled.projection).leaves_members(&rendered.history) {
-                return Err(TemporalError::NotFound(TemporalNotFoundReason::ProjectionLeftNothing {
-                    entity: entity_id.clone(),
-                }));
-            }
+            let part = if HistoryProjection::of(&compiled.projection).leaves_members(&rendered.history) {
+                HeldPart::Answering
+            } else {
+                HeldPart::LeftNoMember
+            };
 
             // Clause 6.3.10: a page that left instances out is a 206 carrying the
             // `Content-Range` its client resumes from.
             let range = rendered.cut.map(|cut| cut.range(compiled.window.interval, rendered.time_range));
 
-            Ok(TemporalReadResult {
+            Ok(part(TemporalReadResult {
                 history: rendered.history,
                 range,
                 projection: compiled.projection,
-            })
+            }))
         }
         .await;
         timer.finish_result(&result);
         result
     }
 
-    /// Whether clause 5.7.3.4 step S1 (the temporal window and the `attrs`
-    /// selection) leaves any of the entity's history, given the `presence`
-    /// the rendered answer reports.
+    /// What clause 5.7.3.4 step S1 (the temporal window and the `attrs`
+    /// selection) leaves of the entity's history, given what the rendered answer
+    /// has as `rendered`.
     ///
     /// The `datasetId` step runs after S1 and removes "the complete Attribute
     /// from S1", never the Entity, and clause 5.7.3.5 reduces the Entity to
-    /// the members its projection defines, so an answer either emptied is
-    /// judged again without them: the entity then stands, reduced to no
-    /// Attribute, rather than being not found. One instance of any stream
-    /// settles it, read as an instance whatever representation is asked for.
+    /// the members its projection defines, so an answer either left without data
+    /// is judged again without them: the entity then stands, reduced to its Scope or
+    /// to no Attribute, rather than being not found. One instance of any stream
+    /// settles it, read as an instance whatever representation is asked for. An
+    /// aggregate is of the instances of Attributes, so no Scope is data for one, nor
+    /// a member of it. An Entity that could show neither its `id` nor its `type` nor a
+    /// Scope isn't read again.
     ///
     /// # Errors
     ///
     /// Returns [`TemporalError::Persistence`] when the history cannot be read.
-    async fn window_presence(
+    async fn window_standing(
         &self,
         scope: &TemporalReadScope<'_>,
         entity_id: &Identifier,
         compiled: &CompiledTemporalQuery,
-        presence: HistoryPresence,
-    ) -> Result<HistoryPresence, TemporalError> {
-        if presence == HistoryPresence::Present || EmptiedEntity::of(compiled) == EmptiedEntity::LeftOut {
-            return Ok(presence);
+        rendered: WindowStanding,
+    ) -> Result<WindowStanding, TemporalError> {
+        let aggregated = compiled.representation.format.is_aggregated();
+        let reduced = !compiled.projection.is_empty() || !compiled.instances.dataset_id_filter.is_empty();
+        let keeps = |term: ExpandedProjectionTerm| compiled.projection.keeps(&term);
+        let keeps_a_member = keeps(ExpandedProjectionTerm::Id) || keeps(ExpandedProjectionTerm::Type) || (!aggregated && keeps(ExpandedProjectionTerm::Scope));
+        if rendered == WindowStanding::Data || !reduced || !keeps_a_member {
+            return Ok(rendered);
         }
         let mut window_only = compiled.clone();
         window_only.instances.dataset_id_filter.clear();
         window_only.instances.page = InstancePage::LastN { n: NonZeroU32::MIN };
-        window_only.projection = ExpandedProjection::default();
+        window_only.projection = if aggregated {
+            ExpandedProjection::builder().omit(vec![ExpandedProjectionTerm::Scope]).build()
+        } else {
+            ExpandedProjection::default()
+        };
         window_only.representation.format = TemporalFormat::Normalized;
         let window_only = window_only;
-        Ok(self.read_history_page(scope, entity_id, &window_only).await?.presence(window_only.window))
+        Ok(self.read_history_page(scope, entity_id, &window_only).await?.standing_in(window_only.window))
     }
 
     /// Execute stage 1 entity ID resolution over the page `window` selects,

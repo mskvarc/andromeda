@@ -14,7 +14,7 @@ use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, temporal_format::Tempor
 use andromeda_ngsi_ld_model::temporal::{StreamExtent, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetSelector,
-    projection::{expanded_projection::ExpandedProjection, written_projection_term::WrittenProjectionTerm},
+    projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm, written_projection_term::WrittenProjectionTerm},
     temporal::{instance_page::InstancePage, source_answers::SourceAnswers},
 };
 use andromeda_ngsi_ld_request::{query::temporal::TemporalQueryParameters, representation_parameter::WrittenValue};
@@ -56,7 +56,8 @@ async fn retrieved(params: TemporalQueryParameters) -> (Result<TemporalReadResul
 }
 
 /// The window is read again without what reduced the Entity, as instances and
-/// no further than one of each stream, whatever representation is asked for.
+/// no further than one of each stream, whatever representation is asked for. No
+/// aggregate is of a Scope.
 #[tokio::test]
 async fn an_entity_a_step_reduced_stands_on_one_instance_of_the_window() {
     let picking = TemporalQueryParameters {
@@ -76,7 +77,8 @@ async fn an_entity_a_step_reduced_stands_on_one_instance_of_the_window() {
         let [query] = reader.history_queries().try_into().expect("one read settles it");
         assert_eq!(query.representation.format, TemporalFormat::Normalized);
         assert_eq!(query.instances.page, InstancePage::LastN { n: NonZeroU32::MIN });
-        assert_eq!(query.projection, ExpandedProjection::default());
+        let all_but_the_scope = ExpandedProjection::builder().omit(vec![ExpandedProjectionTerm::Scope]).build();
+        assert_eq!(query.projection, all_but_the_scope);
         assert_eq!(query.instances.dataset_id_filter, Vec::<DatasetSelector>::new());
         assert!(query.window.interval.is_bounded());
     }
