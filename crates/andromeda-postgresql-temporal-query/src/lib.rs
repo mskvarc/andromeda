@@ -40,6 +40,7 @@ mod represented_filters;
 mod returned_instances;
 pub mod scope_history;
 pub mod scope_in_force;
+pub mod selected_parts;
 pub mod settling_versions;
 pub mod shape_mask;
 pub mod shape_mask_walk;

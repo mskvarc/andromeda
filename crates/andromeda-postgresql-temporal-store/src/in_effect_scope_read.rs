@@ -15,13 +15,13 @@ use std::collections::HashMap;
 
 impl TemporalRepository {
     /// The Scope event in force when the query's window opens, in the part of
-    /// each of `entity_ids` this store holds; an entity holding none is
-    /// absent.
+    /// each of `entity_ids` this store holds and the query selects; an entity
+    /// holding none is absent.
     ///
     /// # Errors
     ///
-    /// Returns [`TemporalError`] when the statement fails or a row does not
-    /// read back.
+    /// Returns [`TemporalError`] when a name lookup or the statement fails, or a
+    /// row does not read back.
     pub(crate) async fn read_in_effect_scope(
         &self,
         branch: &HistoryBranch,
@@ -32,7 +32,8 @@ impl TemporalRepository {
         if entity_ids.is_empty() {
             return Ok(in_effect);
         }
-        let Some(statement) = build_in_effect_scope(branch, compiled, entity_ids) else {
+        let names = self.resolve_query_names(compiled).await?;
+        let Some(statement) = build_in_effect_scope(branch, compiled, entity_ids, &names.types) else {
             return Ok(in_effect);
         };
         let rows = self

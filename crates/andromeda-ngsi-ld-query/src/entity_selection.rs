@@ -133,6 +133,13 @@ impl EntitySelection {
         !self.selectors.is_empty() && self.selectors.iter().all(EntityConstraint::constrains)
     }
 
+    /// Whether a selector admits an entity `id` of the types `types`, or none
+    /// constrains the id/pattern/type axes.
+    #[must_use]
+    pub fn a_selector_admits<T: AsRef<str>>(&self, id: &Identifier, types: &[T]) -> bool {
+        !self.selectors_constrain() || self.selectors.iter().any(|selector| selector.admits(id, types))
+    }
+
     /// The geo-query when it targets `location`, whose default instance the
     /// search row of an Entity holds; `None` without a geo-query or when it
     /// targets another `GeoProperty`.

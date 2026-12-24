@@ -31,7 +31,7 @@ mod candidate_step;
 mod contributed_candidates;
 mod dense_continuation;
 mod dense_walk;
-mod entity_conditions;
+pub(crate) mod entity_conditions;
 pub mod evolution_walk;
 mod extent_candidates;
 mod gated_count;

@@ -16,8 +16,9 @@ use std::collections::HashMap;
 
 impl TemporalRepository {
     /// The truth of every leaf of the query's filters over the part of each
-    /// of `entity_ids` this store holds, without the observations `replaced`
-    /// names; an entity it holds no Temporal Evolution of is absent.
+    /// of `entity_ids` this store holds and the query selects, without the
+    /// observations `replaced` names; an entity it holds no such part of is
+    /// absent.
     ///
     /// # Errors
     ///

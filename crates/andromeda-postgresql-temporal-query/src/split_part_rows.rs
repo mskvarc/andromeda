@@ -19,9 +19,10 @@ use crate::{
     entity_reads::READ_ENTITY_ID,
     history::{join_attribute_names, project_base_columns},
     scope_history::{order_scope_events, project_scope_event},
+    selected_parts::selected_part_of,
     stream_page::project_whole_streams,
 };
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, window::TimeInterval};
 use andromeda_postgresql_query::{
     history_source::{
@@ -37,19 +38,24 @@ use andromeda_postgresql_query::{
 use andromeda_postgresql_schema::current::{E, Entities};
 use andromeda_postgresql_seaquery::pg_array::is_any_of;
 use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
-use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
 use sea_query::{Alias, Asterisk, Expr as SeaExpr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr};
 
 /// Build the statement reading, for every entity of `entity_ids` this broker
-/// holds a Temporal Evolution of, the rows of the Scope event in force when
-/// the window opens, as scope history rows beside the entity's identifier,
+/// holds a part of that the query selects, the rows of the Scope event in force
+/// when the window opens, as scope history rows beside the entity's identifier,
 /// ordered by it; `None` when the window has no Scope in effect before it.
 ///
 /// The event in force is the one before the start that no later event
 /// superseded at or before it (clause 4.18): an event at the start itself lies
 /// inside the window.
 #[must_use]
-pub fn build_in_effect_scope(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, entity_ids: &[Identifier]) -> Option<SelectStatement> {
+pub fn build_in_effect_scope(
+    branch: &HistoryBranch,
+    compiled: &CompiledTemporalQuery,
+    entity_ids: &[Identifier],
+    types: &ResolvedNames<EntityTypeName>,
+) -> Option<SelectStatement> {
     let start = compiled.window.in_effect_start()?;
     let axis = scope_history_axis(compiled.window.timeproperty);
     let of = HistoryOf::Entity(SeaExpr::col((E, Entities::Id)));
@@ -66,15 +72,15 @@ pub fn build_in_effect_scope(branch: &HistoryBranch, compiled: &CompiledTemporal
         .expr_as(SeaExpr::col((E, Entities::Id)), Alias::new(READ_ENTITY_ID))
         .from(entity_rows(branch, E))
         .join_lateral(JoinType::Join, events.take(), ScopeEvent, SimpleExpr::from(true))
-        .and_where(of_entities(entity_ids))
+        .cond_where(selected_part_of(compiled, types, entity_ids))
         .order_by((E, Entities::Id), Order::Asc);
     order_scope_events(&mut select, axis);
     Some(select.take())
 }
 
 /// Build the statement reading, for every entity of `entity_ids` this broker
-/// holds a Temporal Evolution of, its instances inside the window of the
-/// Relationships keyed `relationships`, as history rows beside the entity's
+/// holds a part of that the query selects, the instances of the part inside the
+/// window of the Relationships keyed `relationships`, as history rows beside the entity's
 /// identifier, ordered by it.
 ///
 /// An instance carrying no instant on the window's axis lies in no window
@@ -85,6 +91,7 @@ pub fn build_window_relationship_instances(
     compiled: &CompiledTemporalQuery,
     entity_ids: &[Identifier],
     relationships: &[AttributeNameKey],
+    types: &ResolvedNames<EntityTypeName>,
 ) -> SelectStatement {
     let of = HistoryOf::Entity(SeaExpr::col((E, Entities::Id)));
     let timeproperty = compiled.window.timeproperty;
@@ -105,8 +112,10 @@ pub fn build_window_relationship_instances(
         .from(entity_rows(branch, E))
         .join_lateral(JoinType::Join, rows.take(), Ah, SimpleExpr::from(true));
     join_attribute_names(&mut select);
-    select.and_where(of_entities(entity_ids)).order_by((E, Entities::Id), Order::Asc);
-    select.take()
+    select
+        .cond_where(selected_part_of(compiled, types, entity_ids))
+        .order_by((E, Entities::Id), Order::Asc)
+        .take()
 }
 
 /// The alias the window's Relationship rows are read under inside the lateral
@@ -115,16 +124,12 @@ pub fn build_window_relationship_instances(
 #[iden = "wr"]
 struct WindowRow;
 
-/// The temporal entity `e` names is one of `entity_ids`.
-fn of_entities(entity_ids: &[Identifier]) -> SimpleExpr {
-    is_any_of(SeaExpr::col((E, Entities::Id)), entity_ids.iter().map(Identifier::to_string))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::split_part_rows::{build_in_effect_scope, build_window_relationship_instances};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat, time::date_time::NgsiLdDateTime, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
+        entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
         temporal::{
             compiled::CompiledTemporalQuery,
@@ -132,11 +137,13 @@ mod tests {
             representation::Representation,
             window::{TemporalWindow, TimeInterval},
         },
+        type_selection::TypeSelection,
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_postgresql_query::history_source::HistoryBranch;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+    use iri_rs::IriBuf;
 
     fn compiled(interval: TimeInterval) -> CompiledTemporalQuery {
         CompiledTemporalQuery::builder()
@@ -164,7 +171,8 @@ mod tests {
     /// it that nothing superseded at or before it.
     #[test]
     fn the_in_effect_scope_is_the_latest_event_before_the_start() {
-        let statement = build_in_effect_scope(&HistoryBranch::live_recorded(), &compiled(noon()), &ids()).expect("a window with a start");
+        let statement =
+            build_in_effect_scope(&HistoryBranch::live_recorded(), &compiled(noon()), &ids(), &ResolvedNames::default()).expect("a window with a start");
         assert_statement_snapshot!("split-part-rows-the-in-effect-scope-is-the-latest-event-before-the-start", statement);
     }
 
@@ -172,13 +180,34 @@ mod tests {
     /// every instance placed on the axis.
     #[test]
     fn the_window_relationships_are_read_inside_the_window() {
-        let statement = build_window_relationship_instances(&HistoryBranch::live_recorded(), &compiled(noon()), &ids(), &[AttributeNameKey::from(4)]);
+        let statement = build_window_relationship_instances(
+            &HistoryBranch::live_recorded(),
+            &compiled(noon()),
+            &ids(),
+            &[AttributeNameKey::from(4)],
+            &ResolvedNames::default(),
+        );
         assert_statement_snapshot!("split-part-rows-the-window-relationships-are-read-inside-the-window", statement);
+    }
+
+    /// Clause 5.7.4.4 puts an Entity together from the local Entities whose types
+    /// match, so the part recorded under another type is of none.
+    #[test]
+    fn a_part_of_another_type_is_read_by_neither() {
+        let mut of_a_type = compiled(noon());
+        let vehicle = TypeSelection::single(IriBuf::new("https://example.com/Vehicle").expect("an IRI").into());
+        of_a_type.entities.selectors = vec![EntityConstraint::builder().type_selection(Some(vehicle)).build()];
+        let types = ResolvedNames::from_pairs([("https://example.com/Vehicle".parse().expect("a type name"), EntityTypeNameKey::from(3))]);
+        let branch = HistoryBranch::live_recorded();
+        let scope = build_in_effect_scope(&branch, &of_a_type, &ids(), &types).expect("a window with a start");
+        assert_statement_snapshot!("split-part-rows-the-scope-of-a-part-of-another-type-is-not-read", scope);
+        let relationships = build_window_relationship_instances(&branch, &of_a_type, &ids(), &[AttributeNameKey::from(4)], &types);
+        assert_statement_snapshot!("split-part-rows-the-relationships-of-a-part-of-another-type-are-not-read", relationships);
     }
 
     /// A window with no start has no Scope in effect to find.
     #[test]
     fn a_window_with_no_start_reads_no_scope_in_effect() {
-        assert!(build_in_effect_scope(&HistoryBranch::live(), &compiled(TimeInterval::Unbounded), &ids()).is_none());
+        assert!(build_in_effect_scope(&HistoryBranch::live(), &compiled(TimeInterval::Unbounded), &ids(), &ResolvedNames::default()).is_none());
     }
 }

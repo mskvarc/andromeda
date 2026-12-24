@@ -39,6 +39,7 @@ use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
 use andromeda_postgresql_temporal_query::{
     alias::{Ah, An},
     entity_reads::READ_ENTITY_ID,
+    selected_parts::holds_a_selected_part,
     settling_versions::settling_versions,
 };
 use andromeda_telemetry::statement::ObservedStatement;
@@ -182,9 +183,14 @@ where
         .take()
 }
 
-/// The entity whose history one row of [`Sought`] is looked for in.
+/// The entity one row of [`Sought`] looks for the versions of.
+fn sought_entity_id() -> SimpleExpr {
+    Expr::col((Sought, SoughtColumn::EntityId))
+}
+
+/// Its history.
 fn sought_entity() -> HistoryOf {
-    HistoryOf::Entity(Expr::col((Sought, SoughtColumn::EntityId)))
+    HistoryOf::Entity(sought_entity_id())
 }
 
 /// The versions `branch` holds inside `window` of the instances `sought` names, the
@@ -284,6 +290,11 @@ impl HeldVersionReader for TemporalRepository {
         let branch = branch_of(scope);
         let (window, kept) = match settling {
             SettlingVersions::InWindow(window) => (window, None),
+            SettlingVersions::OfSelectedParts(compiled) => {
+                let names = self.resolve_query_names(compiled).await?;
+                let selected = holds_a_selected_part(&branch, sought_entity_id(), compiled, &names.types);
+                (compiled.window, selected.map(|selected| Condition::all().add(selected)))
+            }
             SettlingVersions::KeptHere(compiled) => {
                 let names = self.resolve_query_names(compiled).await?;
                 let kept = settling_versions(&branch, &sought_entity(), compiled, &names).map_err(TemporalStoreError::Render)?;
@@ -302,10 +313,12 @@ impl HeldVersionReader for TemporalRepository {
 
 #[cfg(test)]
 mod tests {
-    use crate::held_version_read::{rows_named, sought_entity, versions_held};
+    use crate::held_version_read::{rows_named, sought_entity, sought_entity_id, versions_held};
     use andromeda_context_commit::{write_id::WriteId, write_ordinal::WriteOrdinal};
     use andromeda_ngsi_ld_lexicon::{instance_identity::InstanceIdentity, temporal_format::TemporalFormat, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
+        dataset_selector::DatasetSelector,
+        entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
         name_stage::Written,
@@ -316,13 +329,16 @@ mod tests {
             representation::Representation,
             window::{TemporalWindow, TimeInterval},
         },
+        type_selection::TypeSelection,
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
-    use andromeda_postgresql_temporal_query::settling_versions::settling_versions;
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+    use andromeda_postgresql_temporal_query::{selected_parts::holds_a_selected_part, settling_versions::settling_versions};
     use andromeda_temporal::{append_intent::TemporalObservationIdentity, local_versions::SoughtVersions};
+    use iri_rs::IriBuf;
+    use sea_query::Condition;
     use uuid::Uuid;
 
     /// The instances `identities` of the `speed` of a vehicle.
@@ -341,17 +357,44 @@ mod tests {
             .build()
     }
 
+    /// An instance whose identifier a client wrote.
+    fn verbatim() -> InstanceIdentity {
+        InstanceIdentity::from_identifier("urn:i:x".parse().expect("an identifier"))
+    }
+
+    /// A query for the entities with a `speed` past 50, of the datasets `named`.
+    fn fast(named: Vec<DatasetSelector>) -> CompiledTemporalQuery {
+        let filter = EXAMPLE_NAMESPACE
+            .expanded("speed>50".parse::<Filter<Written>>().expect("q parses"))
+            .expect("the names expand");
+        CompiledTemporalQuery::builder()
+            .entities(
+                EntitySelection::builder()
+                    .q(Some(CompiledFilter::new(filter, LanguageMatching::TagEquality)))
+                    .build(),
+            )
+            .window(window(TimeProp::Observed))
+            .instances(InstanceSelection::builder().dataset_id_filter(named).build())
+            .representation(
+                Representation::builder()
+                    .format(TemporalFormat::Normalized)
+                    .aggr_methods(Vec::new())
+                    .sys_attrs(SysAttrsInclusion::Strip)
+                    .build(),
+            )
+            .build()
+    }
+
     /// Each column an identifier is stored in is a read of its own, inside the
     /// window, of every dataset.
     #[test]
     fn the_versions_of_a_page_are_read_in_one_statement() {
         let generated = InstanceIdentity::Generated(Uuid::from_u128(7));
-        let verbatim = InstanceIdentity::from_identifier("urn:i:x".parse().expect("an identifier"));
         let recorded = versions_held(
             &HistoryBranch::live_recorded(),
             window(TimeProp::Observed),
             None,
-            &[sought(vec![generated.clone(), verbatim])],
+            &[sought(vec![generated.clone(), verbatim()])],
         );
         assert_statement_snapshot!(
             "held-version-read-the-versions-of-a-page-are-read-in-one-statement",
@@ -362,41 +405,35 @@ mod tests {
         assert!(versions_held(&HistoryBranch::live(), window(TimeProp::Observed), None, &[sought(Vec::new())]).is_none());
     }
 
+    /// Clause 5.7.4.4 puts an Entity together from the local Entities whose types
+    /// match, so a version held of one of another type settles none.
+    #[test]
+    fn a_version_of_a_part_of_another_type_is_none_held() {
+        let mut compiled = fast(Vec::new());
+        let vehicle = TypeSelection::single(IriBuf::new("https://example.com/Vehicle").expect("an IRI").into());
+        compiled.entities.selectors = vec![EntityConstraint::builder().type_selection(Some(vehicle)).build()];
+        let types = ResolvedNames::from_pairs([("https://example.com/Vehicle".parse().expect("a type name"), EntityTypeNameKey::from(3))]);
+        let branch = HistoryBranch::live_recorded();
+        let selected = holds_a_selected_part(&branch, sought_entity_id(), &compiled, &types).map(|selected| Condition::all().add(selected));
+        let read = versions_held(&branch, compiled.window, selected.as_ref(), &[sought(vec![verbatim()])]);
+        assert_statement_snapshot!(
+            "held-version-read-a-version-of-a-part-of-another-type-is-none-held",
+            read.expect("an instance to look for")
+        );
+    }
+
     /// The filters are read over the entity each instance looked for is of, and over
     /// none of a dataset the query does not name.
     #[test]
     fn a_version_the_filters_leave_out_is_none_held() {
         let branch = HistoryBranch::live_recorded();
-        let filter = EXAMPLE_NAMESPACE
-            .expanded("speed>50".parse::<Filter<Written>>().expect("q parses"))
-            .expect("the names expand");
-        let compiled = CompiledTemporalQuery::builder()
-            .entities(
-                EntitySelection::builder()
-                    .q(Some(CompiledFilter::new(filter, LanguageMatching::TagEquality)))
-                    .build(),
-            )
-            .window(window(TimeProp::Observed))
-            .instances(
-                InstanceSelection::builder()
-                    .dataset_id_filter(vec!["urn:ngsi-ld:Dataset:a".parse().expect("a dataset selector")])
-                    .build(),
-            )
-            .representation(
-                Representation::builder()
-                    .format(TemporalFormat::Normalized)
-                    .aggr_methods(Vec::new())
-                    .sys_attrs(SysAttrsInclusion::Strip)
-                    .build(),
-            )
-            .build();
+        let compiled = fast(vec!["urn:ngsi-ld:Dataset:a".parse().expect("a dataset selector")]);
         let names = QueryNames {
             attributes: ResolvedNames::from_pairs([("https://example.com/speed".parse().expect("an attribute name"), AttributeNameKey::from(7))]),
             ..QueryNames::default()
         };
         let kept = settling_versions(&branch, &sought_entity(), &compiled, &names).expect("renders");
-        let verbatim = InstanceIdentity::from_identifier("urn:i:x".parse().expect("an identifier"));
-        let read = versions_held(&branch, window(TimeProp::Observed), kept.as_ref(), &[sought(vec![verbatim])]);
+        let read = versions_held(&branch, window(TimeProp::Observed), kept.as_ref(), &[sought(vec![verbatim()])]);
         assert_statement_snapshot!(
             "held-version-read-a-version-the-filters-leave-out-is-none-held",
             read.expect("an instance to look for")

@@ -70,7 +70,9 @@ impl TemporalService {
     ///
     /// The key instances of a part take no part in the entity but for the group
     /// its aggregated instances fall in: they give it no type and hold nothing
-    /// in the window for it.
+    /// in the window for it. A part here that no selector of the query admits, as
+    /// one recorded under another type, keys nothing: the clause puts an entity
+    /// together from "all the Entities found locally, that meet all of" them.
     ///
     /// Each entity is named by the types of every part in it, each once, its
     /// local ones first: clause 4.16 makes what is given for an id "part of
@@ -116,11 +118,13 @@ impl TemporalService {
         let emptied_parts = params.emptied_entity();
         let requested = requested_attributes(&compiled)?;
         let returned = ReturnedAttributes::of(&compiled.projection, &compiled.instances.attr_filter);
-        let entity_ids: Vec<Identifier> = parts
-            .iter()
-            .filter(|part| part.local == LocalPart::Included)
-            .map(|part| part.entity_id.clone())
-            .collect();
+        // A part no selection kept keys the others only where a selector admits it (clause 5.7.4.4).
+        let selectable = |local: LocalPart| match local {
+            LocalPart::Included => true,
+            LocalPart::KeysAlone(_) => compiled.entities.selectors_constrain(),
+            LocalPart::Excluded => false,
+        };
+        let entity_ids: Vec<Identifier> = parts.iter().filter(|part| selectable(part.local)).map(|part| part.entity_id.clone()).collect();
         let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
         let mut local_types = self.reader.entity_types(&scope, &entity_ids).await?;
         let compactor = self.engine().compactor(context);
@@ -136,7 +140,12 @@ impl TemporalService {
         } in parts
         {
             let in_the_entity = AnsweredParts::of(&answered, compiled.window, emptied_parts);
-            let mut named: Vec<EntityTypeName> = local_types.remove(&entity_id).unwrap_or_default();
+            let recorded = local_types.remove(&entity_id).unwrap_or_default();
+            let (local, mut named) = match local {
+                LocalPart::Included => (local, recorded),
+                LocalPart::KeysAlone(_) if compiled.entities.a_selector_admits(&entity_id, &recorded) => (local, Vec::new()),
+                LocalPart::KeysAlone(_) | LocalPart::Excluded => (LocalPart::Excluded, Vec::new()),
+            };
             named.extend(in_the_entity.types);
             let entity_types = distinct_types(named);
             // An entity `q`, the geo-query, `datasetId` or the projection left no

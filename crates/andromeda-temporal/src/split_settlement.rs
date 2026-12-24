@@ -139,7 +139,7 @@ impl TemporalService {
         let versions = self
             .local_versions(
                 &scope,
-                SettlingVersions::InWindow(compiled.window),
+                SettlingVersions::OfSelectedParts(&compiled),
                 sought_versions(answered.in_window.iter().copied()),
             )
             .await?;

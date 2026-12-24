@@ -7,6 +7,7 @@ use crate::{
     read::merged_rendering::MergedRendering,
     stub_broker::{StubBroker, admitted, live_target, service_over, uri},
     temporal_validation_reason::TemporalValidationReason,
+    value_keys::KeyInstances,
 };
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
@@ -242,6 +243,45 @@ async fn an_excluded_local_part_is_left_to_the_store_and_the_answered_types_name
         broker.merged_entities(),
         vec![(uri("urn:ngsi-ld:T:A"), LocalPart::Excluded, vec![answered_type])]
     );
+}
+
+/// Clause 5.7.4.4 looks for the local Entities of the types a query names, so a part
+/// recorded under another, here a Thing, keys no group of the others. It names no
+/// type of the entity either way.
+#[tokio::test]
+async fn a_part_of_another_type_keys_no_group() {
+    for (selected, local) in [
+        (None, LocalPart::KeysAlone(KeyInstances::Every)),
+        (Some("https://example.com/Thing"), LocalPart::KeysAlone(KeyInstances::Every)),
+        (Some("https://example.com/Basin"), LocalPart::Excluded),
+    ] {
+        let broker = Arc::new(StubBroker::new([(uri("urn:ngsi-ld:T:A"), Vec::new())]).aggregating(vec![aggregate_of_the_merged_instances(5)]));
+        let mut params = TemporalQueryParameters::clone(&aggregated_query());
+        params.entity_type = selected.map(|name| name.parse().expect("a type selection"));
+        service_over(Arc::clone(&broker), None)
+            .render_merged_aggregations(
+                &live_target(),
+                &admitted(params),
+                QueryReading {
+                    context: &context(),
+                    language_targeting: LanguageTargeting::Specification,
+                },
+                vec![EntityParts {
+                    entity_id: uri("urn:ngsi-ld:T:A"),
+                    local: LocalPart::KeysAlone(KeyInstances::Every),
+                    answered: vec![answered(5).await],
+                    keys: Vec::new(),
+                }],
+                InstanceNarrowing::ByEachHolder,
+            )
+            .await
+            .expect("the merged aggregation renders");
+        assert_eq!(
+            broker.merged_entities(),
+            vec![(uri("urn:ngsi-ld:T:A"), local, vec![default_type("Thing")])],
+            "{selected:?}"
+        );
+    }
 }
 
 /// The type a source's `name` expands to under the core context.

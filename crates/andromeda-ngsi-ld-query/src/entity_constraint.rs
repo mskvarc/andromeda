@@ -79,6 +79,12 @@ impl<S: NameStage> EntityConstraint<S> {
         IdentifierAxis::of(&self.ids, self.id_pattern.as_ref())
     }
 
+    /// Whether this selector admits an entity `id` of the types `types`.
+    #[must_use]
+    pub fn admits<T: AsRef<str>>(&self, id: &Identifier, types: &[T]) -> bool {
+        self.identifier_axis().admits(id) && self.type_selection.as_ref().is_none_or(|selection| selection.matches(types))
+    }
+
     /// Whether this selector constrains a candidate at all.
     ///
     /// An unconstrained selector (no id, no pattern, no type) admits every
@@ -156,6 +162,28 @@ mod tests {
         let effective = EntityConstraint::<Written>::effective(&[], None, None, None);
         pretty_assertions::assert_eq!(effective.as_ref(), [EntityConstraint::default()]);
         assert!(!effective[0].constrains());
+    }
+
+    /// Clause 5.7.4.4 keeps an Entity whose identifier and whose types both match,
+    /// and a selector that names neither keeps every one.
+    #[test]
+    fn a_selector_admits_an_entity_by_its_identifier_and_its_types() {
+        let car = TypeSelection::<Written>::from_str("Car").expect("valid type");
+        let of_a_car = EntityConstraint::<Written> {
+            ids: vec![identifier("urn:ngsi-ld:A")],
+            id_pattern: None,
+            type_selection: Some(car),
+        };
+        for (id, types, admitted) in [
+            ("urn:ngsi-ld:A", vec!["Car"], true),
+            ("urn:ngsi-ld:A", vec!["Bus", "Car"], true),
+            ("urn:ngsi-ld:A", vec!["Bus"], false),
+            ("urn:ngsi-ld:A", vec![], false),
+            ("urn:ngsi-ld:B", vec!["Car"], false),
+        ] {
+            pretty_assertions::assert_eq!(of_a_car.admits(&identifier(id), &types), admitted, "{id} {types:?}");
+            assert!(EntityConstraint::<Written>::default().admits(&identifier(id), &types));
+        }
     }
 
     #[test]

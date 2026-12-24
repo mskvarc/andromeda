@@ -42,6 +42,7 @@ FROM
   ) AS "e"
 WHERE
   "e"."id" = $4
+  AND ("e"."evolution_type_name_keys" @> (ARRAY[1]))
 1: Int 1
 2: String 'city.moved1'
 3: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'

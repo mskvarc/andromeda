@@ -21,7 +21,10 @@
 //! The leaves are read for a list of identifiers over the catalogue, so each
 //! probe names the Evolution by its identifier.
 
-use crate::value_filters::{scope_history_target, temporal_geo_existential, windowed_instances};
+use crate::{
+    selected_parts::selected_part_of,
+    value_filters::{scope_history_target, temporal_geo_existential, windowed_instances},
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
     split_filter::{FilterLeaf, SplitFilter},
@@ -37,7 +40,7 @@ use andromeda_postgresql_query::{
     window_reach::WindowReach,
 };
 use andromeda_postgresql_schema::current::{E, Entities};
-use andromeda_postgresql_seaquery::{literal::false_literal, pg_array::is_any_of, statement_planning::StatementPlanning};
+use andromeda_postgresql_seaquery::{literal::false_literal, statement_planning::StatementPlanning};
 use sea_query::{Alias, Expr as SeaExpr, SelectStatement};
 
 /// How PostgreSQL may plan the statement [`build_filter_leaf_truths`] builds:
@@ -45,12 +48,11 @@ use sea_query::{Alias, Expr as SeaExpr, SelectStatement};
 pub const LEAF_TRUTHS_PLANNING: StatementPlanning = StatementPlanning::Cached;
 
 /// Build the statement reading, for every entity of `entity_ids` this broker
-/// holds a Temporal Evolution of, its identifier and then one boolean column
-/// per leaf of the query's filters, in the order [`SplitFilter::leaves`]
+/// holds a part of that the query selects, its identifier and then one boolean
+/// column per leaf of the query's filters, in the order [`SplitFilter::leaves`]
 /// yields them.
 ///
-/// An identifier this broker holds no Temporal Evolution of has no row. No leaf
-/// reads the instances `replaced` names, each a row of the `write_id` and the
+/// An identifier this broker holds no such part of has no row. No leaf reads the instances `replaced` names, each a row of the `write_id` and the
 /// `write_ordinal` it was recorded by.
 ///
 /// # Errors
@@ -80,7 +82,7 @@ pub fn build_filter_leaf_truths(
         };
         select.expr_as(holds, Alias::new(format!("leaf_{position}")));
     }
-    select.and_where(is_any_of(SeaExpr::col((E, Entities::Id)), entity_ids.iter().map(Identifier::to_string)));
+    select.cond_where(selected_part_of(compiled, &names.types, entity_ids));
     Ok(select.take())
 }
 
@@ -90,6 +92,7 @@ mod tests {
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat, time::date_time::NgsiLdDateTime, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
+        entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
         geo::compiled_geo_query::CompiledGeoQuery,
@@ -102,11 +105,13 @@ mod tests {
             representation::Representation,
             window::{TemporalWindow, TimeInterval},
         },
+        type_selection::TypeSelection,
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey, resolved_names::ResolvedNames};
+    use iri_rs::IriBuf;
     use sea_query::{Expr as SeaExpr, Query};
 
     fn compiled(q: &str, geo: Option<CompiledGeoQuery>, scope: Option<&str>) -> CompiledTemporalQuery {
@@ -224,6 +229,21 @@ mod tests {
         let replaced = Query::select().expr(SeaExpr::val("w")).expr(SeaExpr::val(3)).take();
         let statement = build_filter_leaf_truths(&HistoryBranch::live_recorded(), &compiled, &ids(), &speed_known(), Some(&replaced)).expect("renders");
         assert_statement_snapshot!("split-filter-leaves-a-leaf-reads-no-instance-another-part-replaces", statement);
+    }
+
+    /// Clause 5.7.4.4 puts an Entity together from the local Entities whose types
+    /// match, so a part recorded under another type decides no leaf.
+    #[test]
+    fn a_part_of_another_type_decides_no_leaf() {
+        let mut compiled = compiled("\"https://example.com/speed\">50", None, Some("/Madrid"));
+        let vehicle = TypeSelection::single(IriBuf::new("https://example.com/Vehicle").expect("an IRI").into());
+        compiled.entities.selectors = vec![EntityConstraint::builder().type_selection(Some(vehicle)).build()];
+        let names = QueryNames {
+            types: ResolvedNames::from_pairs([("https://example.com/Vehicle".parse().expect("a type name"), EntityTypeNameKey::from(3))]),
+            ..speed_known()
+        };
+        let statement = build_filter_leaf_truths(&HistoryBranch::live_recorded(), &compiled, &ids(), &names, None).expect("renders");
+        assert_statement_snapshot!("split-filter-leaves-a-part-of-another-type-decides-no-leaf", statement);
     }
 
     /// Clause 5.7.4.4: the leaves of a split query judge the part held here,

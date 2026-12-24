@@ -3,10 +3,13 @@
 //!
 //! The value or the Scope in effect at an instant is a fact of the entity,
 //! whichever part holds it, so a part the selection leaves out of the merged
-//! entity still keys the aggregates of the others. Where the response shows the
-//! key attribute too, the instances of such a part would be shown with it, so of
-//! those inside the window it then keys nothing. No aggregated representation
-//! shows the Scope (clause 4.5.19.0), so its history always keys whole.
+//! entity still keys the aggregates of the others, unless it is recorded under a
+//! type the request does not name: clause 5.7.4.4 puts an entity together from the
+//! parts whose type matches, and asks a source for no other. Where the response
+//! shows the key attribute too, the instances of such a part would be shown with
+//! it, so of those inside the window it then keys nothing. No aggregated
+//! representation shows the Scope (clause 4.5.19.0), so its history always keys
+//! whole.
 
 use crate::{error::TemporalError, history_projection::HistoryProjection, service::TemporalService};
 use andromeda_jsonld::context_spec::ContextSpec;

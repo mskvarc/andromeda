@@ -11,9 +11,12 @@ use async_trait::async_trait;
 /// Which of the instances held here another holder's version is settled by.
 #[derive(Debug, Clone, Copy)]
 pub enum SettlingVersions<'q> {
-    /// Every one placed in the window: the query has no filter, or reads its filters
-    /// over the merged entity.
+    /// Every one placed in the window: the query has no filter, and the entities
+    /// looked for are ones it selected a part of here.
     InWindow(TemporalWindow),
+    /// Every one placed in the window of the query, of the entities whose part here
+    /// a selector of it admits. The filters are read over the merged entity.
+    OfSelectedParts(&'q CompiledTemporalQuery),
     /// Of those placed in the window of the query, the ones its filters keep and the
     /// ones of a dataset it does not name. Each holder reads the filters over its own
     /// part, and a version they leave out here displaces none of another holder's.

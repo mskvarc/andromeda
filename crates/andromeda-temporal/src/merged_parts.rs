@@ -15,7 +15,7 @@ use std::collections::HashSet;
 pub enum LocalPart {
     /// The local instances of the entity are aggregated with the answered ones.
     Included,
-    /// The local selection did not keep the entity, so its local instances are not aggregated; those of the attributes its aggregates are grouped by the value of still key the answered ones, and so does its Scope history where they are grouped by it.
+    /// The local selection did not keep the entity, so its local instances are not aggregated; those of the attributes its aggregates are grouped by the value of still key the answered ones, and so does its Scope history where they are grouped by it. A local part no selector of the request admits keys nothing and is [`LocalPart::Excluded`].
     KeysAlone(KeyInstances),
     /// The local instances are left out: the local selection did not keep the entity, so only the answered parts make it.
     Excluded,

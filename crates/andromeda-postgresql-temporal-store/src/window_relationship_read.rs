@@ -16,7 +16,7 @@ use std::collections::HashMap;
 impl TemporalRepository {
     /// The instances inside the window of the Relationships the first hop of
     /// every Query Term crosses, in the part of each of `entity_ids` this
-    /// store holds; an entity holding none is absent.
+    /// store holds and the query selects; an entity holding none is absent.
     ///
     /// # Errors
     ///
@@ -41,7 +41,7 @@ impl TemporalRepository {
         if keys.is_empty() {
             return Ok(instances);
         }
-        let statement = build_window_relationship_instances(branch, compiled, entity_ids, &keys);
+        let statement = build_window_relationship_instances(branch, compiled, entity_ids, &keys, &names.types);
         let rows = self
             .execute_temporal_query(ObservedStatement::TemporalSourceWindowRelationships, &statement, StatementPlanning::Cached)
             .await?;

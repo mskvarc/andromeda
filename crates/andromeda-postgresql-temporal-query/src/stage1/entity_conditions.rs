@@ -44,28 +44,7 @@ pub(super) fn build_entity_conditions_for_temporal(
     pattern_test: PatternTest,
     reading: ReferenceReading,
 ) -> Result<Condition, RenderError> {
-    let mut condition = Condition::all();
-
-    // Entity selectors, unioned (clause 5.2.33): `(sel1) OR (sel2) OR ...`,
-    // each reached through the `e` alias stage 1 selects the Evolutions
-    // under. Rendered only when every selector constrains, the reading
-    // `EntitySelection::selectors_constrain` shares with the entity path, and
-    // a walk that selected the types leaves only a lone selector's pattern,
-    // which the walk's candidates may answer too.
-    let selectors = &compiled.entities.selectors;
-    let untested_pattern = pattern_test == PatternTest::Answered || selectors.iter().all(|selector| selector.id_pattern.is_none());
-    let nothing_left = type_test == TypeTest::Walked && untested_pattern;
-    if compiled.entities.selectors_constrain() && !nothing_left {
-        // A selector left with nothing to test admits every Evolution the
-        // walk yields, and so does the union holding it.
-        let tests: Option<Vec<Condition>> = selectors
-            .iter()
-            .map(|selector| Some(temporal_selector_condition(selector, &names.types, type_test, pattern_test)).filter(|test| !test.is_empty()))
-            .collect();
-        if let Some(tests) = tests {
-            condition = condition.add(tests.into_iter().fold(Condition::any(), Condition::add));
-        }
-    }
+    let mut condition = Condition::all().add_option(selector_union(compiled, &names.types, type_test, pattern_test));
 
     // Clause 5.5.14: "An EntityMap fixes the Entities to be considered." A
     // request narrowed to no entity at all cannot say so through a selector's
@@ -90,6 +69,41 @@ pub(super) fn build_entity_conditions_for_temporal(
     }
 
     Ok(condition)
+}
+
+/// Whether a selector of `compiled` selects the Evolution under `e` by its
+/// identifier and its types; `None` when the selectors constrain neither.
+pub(crate) fn selected_by_a_selector(compiled: &CompiledTemporalQuery, types: &ResolvedNames<EntityTypeName>) -> Option<Condition> {
+    selector_union(compiled, types, TypeTest::TypeKeys, PatternTest::Tested)
+}
+
+/// The entity selectors of `compiled`, unioned (clause 5.2.33): `(sel1) OR (sel2)
+/// OR ...`, each reached through the `e` alias stage 1 selects the Evolutions
+/// under; `None` when they leave nothing to test.
+///
+/// Rendered only when every selector constrains, the reading
+/// `EntitySelection::selectors_constrain` shares with the entity path, and a walk
+/// that selected the types leaves only a lone selector's pattern, which the walk's
+/// candidates may answer too.
+fn selector_union(
+    compiled: &CompiledTemporalQuery,
+    types: &ResolvedNames<EntityTypeName>,
+    type_test: TypeTest,
+    pattern_test: PatternTest,
+) -> Option<Condition> {
+    let selectors = &compiled.entities.selectors;
+    let untested_pattern = pattern_test == PatternTest::Answered || selectors.iter().all(|selector| selector.id_pattern.is_none());
+    let nothing_left = type_test == TypeTest::Walked && untested_pattern;
+    if !compiled.entities.selectors_constrain() || nothing_left {
+        return None;
+    }
+    // A selector left with nothing to test admits every Evolution the walk
+    // yields, and so does the union holding it.
+    let tests: Vec<Condition> = selectors
+        .iter()
+        .map(|selector| Some(temporal_selector_condition(selector, types, type_test, pattern_test)).filter(|test| !test.is_empty()))
+        .collect::<Option<_>>()?;
+    Some(tests.into_iter().fold(Condition::any(), Condition::add))
 }
 
 /// Render one selector's identifier, pattern and type predicates against the

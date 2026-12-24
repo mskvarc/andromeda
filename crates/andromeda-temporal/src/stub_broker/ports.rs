@@ -282,7 +282,7 @@ impl HeldVersionReader for StubBroker {
     ) -> Result<Vec<HeldVersion>, TemporalError> {
         self.version_reads.fetch_add(1, Ordering::Relaxed);
         Ok(match settling {
-            SettlingVersions::InWindow(_) => self.held_versions.clone(),
+            SettlingVersions::InWindow(_) | SettlingVersions::OfSelectedParts(_) => self.held_versions.clone(),
             SettlingVersions::KeptHere(_) => Vec::new(),
         })
     }
