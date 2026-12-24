@@ -3,9 +3,14 @@
 //! The addressed streams are found through the temporal catalogue alone, never
 //! through current state, so an attribute whose entity was deleted (clause
 //! 5.6.6) still has its history removable.
+//!
+//! The Entity is locked before its streams, as every mutation of a history does.
+//! One that changes an instance holds the Entity while it waits for the stream,
+//! so a deletion that took the stream first would deadlock against it.
 
 use crate::{
     error::TemporalStoreError,
+    history_lock::LockedHistory,
     history_removal::remove_stream_history,
     repo::TemporalRepository,
     stream_census::counted_stream_removal,
@@ -58,14 +63,18 @@ impl TemporalRepository {
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
             return Ok(0);
         };
-        let select = select_attribute_streams_query(schema_iden(target).as_ref(), entity_id.as_str(), attribute, dataset_selector);
+        let schema = schema_iden(target);
         let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
+        if LockedHistory::of(&mut tx, schema.as_ref(), entity_id).await?.is_none() {
+            tx.rollback().await?;
+            return Ok(0);
+        }
+        let select = select_attribute_streams_query(schema.as_ref(), entity_id.as_str(), attribute, dataset_selector);
         let stream_keys: Vec<i64> = select.to_query_scalar().fetch_all(&mut *tx).await?;
         if stream_keys.is_empty() {
             tx.rollback().await?;
             return Ok(0);
         }
-        let schema = schema_iden(target);
         remove_stream_history(&mut tx, schema.as_ref(), &stream_keys).await?;
         let streams: i64 = counted_stream_removal(schema.as_ref(), delete_streams_query(schema.as_ref(), &stream_keys))
             .map_err(TemporalStoreError::StatementBuild)?

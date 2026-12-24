@@ -48,7 +48,7 @@ use andromeda_postgresql_seaquery::{
 use andromeda_postgresql_stored_form::entity_sides::holds_evolution;
 use andromeda_postgresql_temporal_query::alias::{Ah, S};
 use chrono::{DateTime, TimeDelta, Utc};
-use sea_query::{Condition, DeleteStatement, Expr, ExprTrait, Iden, LockType, Query, SelectStatement};
+use sea_query::{Condition, DeleteStatement, Expr, ExprTrait, Iden, LockType, Order, Query, SelectStatement};
 use thiserror::Error;
 
 /// The `scope_history` alias inside a garbage-collection subquery.
@@ -217,9 +217,7 @@ impl TemporalRepository {
     async fn vacate_empty_evolutions(&self) -> Result<u64, TemporalStoreError> {
         let mut transaction = self.pool.begin().await?;
         allow_unbounded_statements(&mut transaction).await?;
-        let mut candidates = empty_evolutions();
-        candidates.lock(LockType::Update);
-        let keys: Vec<i64> = candidates.to_query_scalar().fetch_all(&mut *transaction).await?;
+        let keys: Vec<i64> = empty_evolutions_lock_statement().to_query_scalar().fetch_all(&mut *transaction).await?;
         if keys.is_empty() {
             transaction.commit().await?;
             return Ok(0);
@@ -374,6 +372,13 @@ fn empty_evolutions() -> SelectStatement {
         .to_owned()
 }
 
+/// [`empty_evolutions`], locked for update in identifier order, the order every
+/// transaction writing several Entities locks them in: two that hold a row each
+/// and wait for the other's would deadlock.
+fn empty_evolutions_lock_statement() -> SelectStatement {
+    empty_evolutions().order_by(Entities::Id, Order::Asc).lock(LockType::Update).take()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::retention_sweep::{
@@ -383,6 +388,7 @@ mod tests {
         collect_empty_streams,
         departed_stream_buckets,
         empty_evolutions,
+        empty_evolutions_lock_statement,
         streamless_scope_events,
         superseded_scope_events,
     };
@@ -505,6 +511,15 @@ mod tests {
         assert!(entities.contains(r#""s"."entity_key" = "entities"."entity_key""#), "{entities}");
         assert!(entities.contains(r#""sh"."entity_key" = "entities"."entity_key""#), "{entities}");
         assert_eq!(entities.matches("NOT EXISTS").count(), 2, "{entities}");
+    }
+
+    /// A commit writing several Entities locks them in identifier order, and the
+    /// sweep waits for the same rows.
+    #[test]
+    fn empty_evolutions_are_locked_in_identifier_order() {
+        let sql = empty_evolutions_lock_statement().to_string(PostgresQueryBuilder);
+        assert!(sql.starts_with(&empty_evolutions().to_string(PostgresQueryBuilder)), "{sql}");
+        assert!(sql.ends_with(r#" ORDER BY "id" ASC FOR UPDATE"#), "{sql}");
     }
 
     #[test]

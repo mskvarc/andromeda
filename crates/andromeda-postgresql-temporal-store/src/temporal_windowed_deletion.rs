@@ -55,7 +55,7 @@ use andromeda_postgresql_seaquery::{
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
 use andromeda_postgresql_temporal_query::alias::{Ah, S, Te};
 use iri_rs::IriBuf;
-use sea_query::{Condition, DeleteStatement, DynIden, Expr, ExprTrait, Iden, LockType, Query, SelectStatement};
+use sea_query::{Condition, DeleteStatement, DynIden, Expr, ExprTrait, Iden, LockType, Order, Query, SelectStatement};
 use sqlx::{PgConnection, Row};
 
 /// The count of history instances the window and scope select.
@@ -152,12 +152,15 @@ impl TemporalRepository {
 }
 
 /// Lock the identity rows of the addressed Entities before any history is
-/// removed.
+/// removed, in identifier order, the order every transaction writing several
+/// Entities locks them in: two that hold a row each and wait for the other's
+/// would deadlock.
 fn lock_entities_statement(schema: Option<&DynIden>, entity_ids: &[Identifier]) -> SelectStatement {
     Query::select()
         .column(Entities::EntityKey)
         .from(qualified(schema, Entities::Table))
         .and_where(is_any_of(Expr::col(Entities::Id), entity_ids.iter().map(Identifier::to_string)))
+        .order_by(Entities::Id, Order::Asc)
         .lock(LockType::Update)
         .to_owned()
 }
@@ -286,7 +289,13 @@ fn empty_stream_cleanup_statement(schema: Option<&DynIden>, stream_keys: &[i64])
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal_windowed_deletion::{empty_stream_cleanup_statement, matching_streams_query, windowed_count_statement, windowed_delete_statement};
+    use crate::temporal_windowed_deletion::{
+        empty_stream_cleanup_statement,
+        lock_entities_statement,
+        matching_streams_query,
+        windowed_count_statement,
+        windowed_delete_statement,
+    };
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTime, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
         dataset_selector::DatasetFilter,
@@ -307,6 +316,16 @@ mod tests {
 
     fn ids() -> Vec<Identifier> {
         vec!["urn:ngsi-ld:Vehicle:1".parse().expect("valid URI")]
+    }
+
+    /// A commit and the history drain lock their Entities in identifier order,
+    /// whatever order a request names them in.
+    #[test]
+    fn the_addressed_entities_are_locked_in_identifier_order() {
+        assert_eq!(
+            lock_entities_statement(None, &ids()).to_string(PostgresQueryBuilder),
+            r#"SELECT "entity_key" FROM "entities" WHERE "id" = 'urn:ngsi-ld:Vehicle:1' ORDER BY "id" ASC FOR UPDATE"#
+        );
     }
 
     fn iri(value: &str) -> IriBuf {
