@@ -8,7 +8,9 @@
 //! held in several parts, so that event is the latest across all of them. An
 //! event is placed at its instant on the window's Temporal Property and a
 //! removal carrying none there at the instant it was deleted (clause 4.5.7).
-//! A removal at the winning placement leaves no Scope in force.
+//! Of the events at one instant of `createdAt` or `modifiedAt`, which one write
+//! gives all of its events, the one observed last is in force. A removal at the
+//! winning placement leaves no Scope in force.
 //!
 //! The filters that read attribute instances (`q` and the geo-query) read the
 //! instances inside the window alone (clause 5.7.4.4 steps S2 and S3), so this
@@ -27,12 +29,11 @@ use andromeda_ngsi_ld_lexicon::{
 };
 use andromeda_ngsi_ld_model::{
     entity_system_times::EntitySystemTimes,
-    temporal::temporal_document::{MergeMode, TemporalDocument, scope_history::scope_instant},
+    temporal::temporal_document::{MergeMode, TemporalDocument, scope_history::ScopePlace},
 };
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_query_evaluation::queried_entity::{attribute_reading::QueriedEntity, located_entity::LocatedEntity, scoped_entity::ScopedEntity};
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
-use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use std::iter;
 
@@ -49,19 +50,18 @@ pub(crate) struct InEffectScope<'a> {
     types: &'a [EntityTypeName],
 }
 
-/// The latest Scope events placed before the start among the parts read so
-/// far.
+/// The last Scope events placed before the start among the parts read so far.
 #[derive(Debug)]
 struct Latest<'a> {
-    /// The placement they share.
-    placed: DateTime<Utc>,
+    /// The place they share.
+    placed: ScopePlace,
     /// Every event at that placement.
     instances: Vec<&'a InstanceDocument>,
 }
 
 impl<'a> Latest<'a> {
     /// The latest of one event placed at `placed`.
-    fn of(placed: DateTime<Utc>, instance: &'a InstanceDocument) -> Latest<'a> {
+    fn of(placed: ScopePlace, instance: &'a InstanceDocument) -> Latest<'a> {
         Latest {
             placed,
             instances: vec![instance],
@@ -69,7 +69,7 @@ impl<'a> Latest<'a> {
     }
 
     /// Take `instance`, placed at `placed`, into account.
-    fn offer(&mut self, placed: DateTime<Utc>, instance: &'a InstanceDocument) {
+    fn offer(&mut self, placed: ScopePlace, instance: &'a InstanceDocument) {
         if placed > self.placed {
             *self = Latest::of(placed, instance);
         } else if placed == self.placed {
@@ -92,7 +92,7 @@ impl<'a> InEffectScope<'a> {
                 .into_iter()
                 .flat_map(AttributeMember::instances);
             for instance in instances {
-                let Some(placed) = scope_instant(instance, window.timeproperty).filter(|placed| *placed < start) else {
+                let Some(placed) = ScopePlace::of(instance, window.timeproperty).filter(|placed| placed.at < start) else {
                     continue;
                 };
                 match &mut scope {
@@ -315,5 +315,32 @@ mod tests {
         assert!(filter.holds(&leaf_truths(&filter, &observed, NoLinkedEntities)));
         let modified = InEffectScope::merged(&[&older, &newer], on(TimeProp::Modified)).expect("a window with a start");
         assert!(!filter.holds(&leaf_truths(&filter, &modified, NoLinkedEntities)));
+    }
+
+    /// Clause 4.18: of the Scopes one write stated, which share their `createdAt`,
+    /// the one observed last is in force as the window opens, and none is where that
+    /// is a removal.
+    #[tokio::test]
+    async fn of_the_scopes_of_one_write_the_one_observed_last_is_in_force() {
+        let event = |value: &str, observed: &str| json!({"type": "Property", "value": value, "observedAt": observed, "createdAt": "2020-08-01T11:00:00Z"});
+        let (early, late) = ("2020-08-01T07:00:00Z", "2020-08-01T09:00:00Z");
+        let window = TemporalWindow::builder()
+            .timeproperty(TimeProp::Created)
+            .interval(TimeInterval::After(
+                "2020-08-01T12:00:00Z".parse::<NgsiLdDateTime>().expect("a valid instant").get(),
+            ))
+            .build();
+        let selection = madrid();
+        let filter = SplitFilter::of(&selection);
+        for (events, in_madrid) in [
+            ([event("/Madrid", early), event("/Spain", late)], false),
+            ([event("/Madrid", late), event("/Spain", early)], true),
+            ([event("/Madrid", early), event("urn:ngsi-ld:null", late)], false),
+            ([event("/Madrid", late), event("urn:ngsi-ld:null", early)], true),
+        ] {
+            let vehicle = scoped(&json!(events)).await;
+            let in_force = InEffectScope::merged(&[&vehicle], window).expect("a window with a start");
+            pretty_assertions::assert_eq!(filter.holds(&leaf_truths(&filter, &in_force, NoLinkedEntities)), in_madrid, "{events:?}");
+        }
     }
 }

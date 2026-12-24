@@ -13,6 +13,7 @@ use andromeda_ngsi_ld_entity::document::{attribute_member::AttributeMember, inst
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time::date_time::NgsiLdDateTime, time_prop::TimeProp};
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use chrono::{DateTime, Utc};
+use std::collections::HashMap;
 
 impl TemporalDocument {
     /// Every attribute whose instances the time axis places, the Scope aside,
@@ -61,25 +62,63 @@ impl TemporalDocument {
     }
 }
 
-/// Keep of the Scope events `events`, answered for `window`, those whose span
-/// overlaps it: the ones placed inside it, and the one in force when it opens,
-/// which is the latest placed by then (annex C, clause C.5.16). An event with no
-/// place on the window's Temporal Property opens no span there.
+/// Where a Scope event stands among the others of its history on one Temporal
+/// Property: at its instant there, and among the events at that instant by when it
+/// was observed. One write may state several, which share their `createdAt` and
+/// their `modifiedAt`, and the one observed last is in force from there on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ScopePlace {
+    /// Its instant on the Temporal Property.
+    pub at: DateTime<Utc>,
+    /// When it was observed, `None` coming before every instant.
+    observed: Option<DateTime<Utc>>,
+}
+
+impl ScopePlace {
+    /// Where `event` stands on `timeproperty`; `None` when it has no instant there.
+    #[must_use]
+    pub fn of(event: &InstanceDocument, timeproperty: TimeProp) -> Option<ScopePlace> {
+        Some(ScopePlace {
+            at: scope_instant(event, timeproperty)?,
+            observed: scope_instant(event, TimeProp::Observed),
+        })
+    }
+}
+
+/// The events of `events` that are in force for some time on `timeproperty`: every
+/// one but those another at the same instant there takes the place of. An event
+/// without an instant there is among them.
+pub fn lasting_events(events: &[InstanceDocument], timeproperty: TimeProp) -> impl Iterator<Item = &InstanceDocument> {
+    let place = move |event: &InstanceDocument| ScopePlace::of(event, timeproperty);
+    let mut last: HashMap<DateTime<Utc>, ScopePlace> = HashMap::new();
+    for placed in events.iter().filter_map(place) {
+        last.entry(placed.at).and_modify(|held| *held = placed.max(*held)).or_insert(placed);
+    }
+    let last = last;
+    events
+        .iter()
+        .filter(move |event| place(event).is_none_or(|placed| last.get(&placed.at) == Some(&placed)))
+}
+
+/// Keep of the Scope events `events`, answered for `window`, those the
+/// representation of it holds: the ones placed inside it, and the one in force
+/// when it opens, which is the last placed by then (annex C, clause C.5.16). An
+/// event with no place on the window's Temporal Property opens no span there.
 ///
 /// A removal is dated by the time its broker recorded it (clause 4.8), which
 /// lies past the window it took effect in where a client dated it back. Its
 /// holder answered it for the window, so it stays, and says nothing of which
 /// Scope it ended.
 pub(super) fn retain_valid_events(events: &mut Vec<InstanceDocument>, window: TemporalWindow) {
-    let placed = |event: &InstanceDocument| scope_instant(event, window.timeproperty);
+    let placed = |event: &InstanceDocument| ScopePlace::of(event, window.timeproperty);
     let in_force = window
         .interval
         .opening()
-        .and_then(|opening| events.iter().filter_map(placed).filter(|instant| instant <= opening).max());
+        .and_then(|opening| events.iter().filter_map(placed).filter(|place| place.at <= *opening).max());
     let recorded_later = |event: &InstanceDocument, instant: DateTime<Utc>| {
         event.instant_on(window.timeproperty).is_none() && window.interval.closing().is_some_and(|closing| *closing <= instant)
     };
-    events.retain(|event| placed(event).is_some_and(|instant| window.interval.holds(instant) || Some(instant) == in_force || recorded_later(event, instant)));
+    events.retain(|event| placed(event).is_some_and(|place| window.interval.holds(place.at) || Some(place) == in_force || recorded_later(event, place.at)));
 }
 
 /// Where the Scope event `event` stands on `timeproperty`: at its instant
@@ -97,7 +136,12 @@ mod tests {
         temporal::temporal_document::{MergeMode, TemporalDocument},
     };
     use andromeda_ngsi_ld_entity::document::{EntityDocument, attribute_member::AttributeMember, instance_document::InstanceDocument, slot::Slot};
-    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::AttributeType, time::date_time::NgsiLdDateTime, time_prop::TimeProp};
+    use andromeda_ngsi_ld_lexicon::{
+        attribute_name::AttributeName,
+        attribute_type::AttributeType,
+        time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
+        time_prop::TimeProp,
+    };
     use andromeda_ngsi_ld_query::temporal::window::{TemporalWindow, TimeInterval};
     use andromeda_ngsi_ld_vocabulary::expanded::properties;
     use chrono::{DateTime, Datelike, Utc};
@@ -224,6 +268,29 @@ mod tests {
             let mut scoped = zone(&[2, 6], events());
             scoped.retain_valid_scope(window);
             assert_eq!(held(&scoped), (vec![2, 6], expected), "{interval:?}");
+        }
+    }
+
+    /// One write gives all of its events one `createdAt`, though the Zone was in one
+    /// Scope after the other. A window that holds them keeps them all, and one that
+    /// opens later the one observed last, in whatever order they come.
+    #[test]
+    fn of_the_events_of_one_write_the_one_observed_last_is_in_force() {
+        let created = |day: u32| {
+            InstanceDocument::builder()
+                .family(Some(AttributeType::Property))
+                .observed_at(Some(Slot::Set(stamp(day))))
+                .created_at(Some(SystemInstant::new(at(10))))
+                .build()
+        };
+        for (opening, expected) in [(9, vec![3, 7, 5]), (10, vec![3, 7, 5]), (11, vec![7])] {
+            let window = TemporalWindow::builder()
+                .timeproperty(TimeProp::Created)
+                .interval(TimeInterval::After(at(opening)))
+                .build();
+            let mut document = zone(&[], vec![created(3), created(7), created(5)]);
+            document.retain_valid_scope(window);
+            assert_eq!(held(&document).1, expected, "from day {opening}");
         }
     }
 

@@ -104,6 +104,37 @@ WITH
         "sh"."created_at" IS NOT NULL
         AND ("sh"."scope_path" ~ ($10::lquery))
         AND "sh"."created_at" < $9
+        AND (
+          NOT EXISTS (
+            SELECT
+              $11
+            FROM
+              (
+                SELECT
+                  "rsh"."entity_key" AS "entity_key",
+                  "rsh"."recorded_at",
+                  "rsh"."write_id",
+                  "rsh"."write_ordinal",
+                  "rsh"."value_kind",
+                  "rsh"."observed_at",
+                  "rsh"."created_at",
+                  "rsh"."modified_at",
+                  "rsh"."deleted_at",
+                  "rsh"."scope_path",
+                  "rsh"."verbatim_scope_path"
+                FROM
+                  "scope_history" AS "rsh"
+                WHERE
+                  "rsh"."entity_key" = "sh"."entity_key"
+              ) AS "sh_next"
+            WHERE
+              "sh_next"."created_at" = "sh"."created_at"
+              AND COALESCE("sh_next"."observed_at", "sh_next"."deleted_at") > COALESCE(
+                COALESCE("sh"."observed_at", "sh"."deleted_at"),
+                '-infinity'::timestamptz
+              )
+          )
+        )
       LIMIT
         1
     ) IS NOT NULL AS "matched"
@@ -209,7 +240,7 @@ FROM
                     "counted"
                   FROM
                     "short_walk_count"
-                ) >= $11
+                ) >= $12
               ) THEN TRUE
               WHEN (
                 (
@@ -217,27 +248,27 @@ FROM
                     "counted"
                   FROM
                     "short_walk_count"
-                ) < $12
+                ) < $13
               ) THEN (
                 SELECT
                   "counted"
                 FROM
                   "candidates_count"
-              ) > $13
+              ) > $14
               WHEN (
                 (
                   SELECT
                     "counted"
                   FROM
                     "continued_walk_count"
-                ) >= $11
+                ) >= $12
               ) THEN TRUE
               ELSE (
                 SELECT
                   "counted"
                 FROM
                   "candidates_count"
-              ) > $13
+              ) > $14
             END
           )
         LIMIT
@@ -349,7 +380,7 @@ UNION ALL
         )
         AND EXISTS (
           SELECT
-            $14
+            $11
           FROM
             (
               SELECT
@@ -373,6 +404,37 @@ UNION ALL
             "sh"."created_at" IS NOT NULL
             AND ("sh"."scope_path" ~ ($10::lquery))
             AND "sh"."created_at" < $9
+            AND (
+              NOT EXISTS (
+                SELECT
+                  $11
+                FROM
+                  (
+                    SELECT
+                      "rsh"."entity_key" AS "entity_key",
+                      "rsh"."recorded_at",
+                      "rsh"."write_id",
+                      "rsh"."write_ordinal",
+                      "rsh"."value_kind",
+                      "rsh"."observed_at",
+                      "rsh"."created_at",
+                      "rsh"."modified_at",
+                      "rsh"."deleted_at",
+                      "rsh"."scope_path",
+                      "rsh"."verbatim_scope_path"
+                    FROM
+                      "scope_history" AS "rsh"
+                    WHERE
+                      "rsh"."entity_key" = "sh"."entity_key"
+                  ) AS "sh_next"
+                WHERE
+                  "sh_next"."created_at" = "sh"."created_at"
+                  AND COALESCE("sh_next"."observed_at", "sh_next"."deleted_at") > COALESCE(
+                    COALESCE("sh"."observed_at", "sh"."deleted_at"),
+                    '-infinity'::timestamptz
+                  )
+              )
+            )
         )
         AND (
           CASE
@@ -382,7 +444,7 @@ UNION ALL
                   "counted"
                 FROM
                   "short_walk_count"
-              ) >= $11
+              ) >= $12
             ) THEN FALSE
             WHEN (
               (
@@ -390,27 +452,27 @@ UNION ALL
                   "counted"
                 FROM
                   "short_walk_count"
-              ) < $12
+              ) < $13
             ) THEN (
               SELECT
                 "counted"
               FROM
                 "candidates_count"
-            ) <= $13
+            ) <= $14
             WHEN (
               (
                 SELECT
                   "counted"
                 FROM
                   "continued_walk_count"
-              ) >= $11
+              ) >= $12
             ) THEN FALSE
             ELSE (
               SELECT
                 "counted"
               FROM
                 "candidates_count"
-            ) <= $13
+            ) <= $14
           END
         )
       ORDER BY
@@ -429,7 +491,7 @@ UNION ALL
 8: Double 2000
 9: ChronoDateTimeUtc '2030-01-01 00:00:00.000000 +00:00'
 10: String 'city.moved1'
-11: BigUnsigned 20
-12: BigUnsigned 4
-13: BigUnsigned 10000
-14: Int 1
+11: Int 1
+12: BigUnsigned 20
+13: BigUnsigned 4
+14: BigUnsigned 10000

@@ -1,0 +1,73 @@
+---
+source: crates/andromeda-postgresql-query/src/scope_validity.rs
+---
+SELECT
+  $1
+FROM
+  "scope_history" AS "sh"
+WHERE
+  "sh"."created_at" < $2
+  AND (
+    NOT EXISTS (
+      SELECT
+        $1
+      FROM
+        (
+          SELECT
+            "re"."id" AS "entity_id",
+            "rsh"."recorded_at",
+            "rsh"."write_id",
+            "rsh"."write_ordinal",
+            "rsh"."value_kind",
+            "rsh"."observed_at",
+            "rsh"."created_at",
+            "rsh"."modified_at",
+            "rsh"."deleted_at",
+            "rsh"."scope_path",
+            "rsh"."verbatim_scope_path"
+          FROM
+            "scope_history" AS "rsh"
+            JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+          WHERE
+            "re"."id" = "sh"."entity_id"
+        ) AS "sh_next"
+      WHERE
+        "sh_next"."created_at" > "sh"."created_at"
+        AND "sh_next"."created_at" <= $3
+    )
+  )
+  AND (
+    NOT EXISTS (
+      SELECT
+        $1
+      FROM
+        (
+          SELECT
+            "re"."id" AS "entity_id",
+            "rsh"."recorded_at",
+            "rsh"."write_id",
+            "rsh"."write_ordinal",
+            "rsh"."value_kind",
+            "rsh"."observed_at",
+            "rsh"."created_at",
+            "rsh"."modified_at",
+            "rsh"."deleted_at",
+            "rsh"."scope_path",
+            "rsh"."verbatim_scope_path"
+          FROM
+            "scope_history" AS "rsh"
+            JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
+          WHERE
+            "re"."id" = "sh"."entity_id"
+        ) AS "sh_next"
+      WHERE
+        "sh_next"."created_at" = "sh"."created_at"
+        AND COALESCE("sh_next"."observed_at", "sh_next"."deleted_at") > COALESCE(
+          COALESCE("sh"."observed_at", "sh"."deleted_at"),
+          '-infinity'::timestamptz
+        )
+    )
+  )
+1: Int 1
+2: ChronoDateTimeUtc '2018-08-01 13:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2018-08-01 12:00:00.000000 +00:00'

@@ -32,8 +32,7 @@ use andromeda_postgresql_query::{
         entity_rows::entity_rows,
         scope_rows::scope_rows,
     },
-    scope_validity::{ScopeEvent, overlaps_window, positioned_on_axis, scope_history_axis},
-    window_reach::WindowReach,
+    scope_validity::{ScopeEvent, listed_in_window, positioned_on_axis, scope_history_axis},
 };
 use andromeda_postgresql_schema::current::{E, Entities};
 use andromeda_postgresql_seaquery::pg_array::is_any_of;
@@ -60,7 +59,7 @@ pub fn build_in_effect_scope(branch: &HistoryBranch, compiled: &CompiledTemporal
         .from(scope_rows(branch, &of, ScopeEvent))
         .and_where(positioned_on_axis(axis))
         .and_where(SeaExpr::col((ScopeEvent, axis)).lt(start))
-        .cond_where(overlaps_window(axis, TimeInterval::After(start), WindowReach::InsideAndInEffect, branch, &of));
+        .cond_where(listed_in_window(compiled.window.timeproperty, TimeInterval::After(start), branch, &of));
     let mut select = Query::select();
     project_scope_event(&mut select, axis);
     select

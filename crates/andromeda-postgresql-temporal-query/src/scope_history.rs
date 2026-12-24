@@ -23,8 +23,7 @@ use andromeda_ngsi_ld_query::{projection::expanded_projection_term::ExpandedProj
 use andromeda_ngsi_ld_vocabulary::expanded::properties as expanded_properties;
 use andromeda_postgresql_query::{
     history_source::{HistoryBranch, scope_rows::scope_rows},
-    scope_validity::{ScopeEvent, overlaps_window, positioned_on_axis, scope_history_axis},
-    window_reach::WindowReach,
+    scope_validity::{ScopeEvent, listed_in_window, positioned_on_axis, scope_history_axis},
 };
 use andromeda_postgresql_schema::temporal::ScopeHistory;
 use andromeda_postgresql_seaquery::unnest::UnnestAliased;
@@ -90,7 +89,7 @@ pub fn build_scope_history_query(branch: &HistoryBranch, entity_ids: &[Identifie
             .column((ScopeEvent, Asterisk))
             .from(scope_rows(branch, of, ScopeEvent))
             .cond_where(positioned_on_axis(axis))
-            .cond_where(overlaps_window(axis, compiled.window.interval, WindowReach::InsideAndInEffect, branch, of));
+            .cond_where(listed_in_window(compiled.window.timeproperty, compiled.window.interval, branch, of));
         events.take()
     });
     project_scope_event(&mut select, axis);

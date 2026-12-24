@@ -22,8 +22,7 @@ use andromeda_postgresql_query::{
     geo_reference::ReferenceReading,
     history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows, scope_rows::scope_rows},
     query_names::QueryNames,
-    scope_validity::{ScopeEvent, overlaps_window, positioned_on_axis, scope_history_axis},
-    window_reach::WindowReach,
+    scope_validity::{ScopeEvent, listed_in_window, positioned_on_axis, scope_history_axis},
 };
 use andromeda_postgresql_schema::current::{E, Entities};
 use andromeda_postgresql_seaquery::{
@@ -94,10 +93,9 @@ fn represented_scope(branch: &HistoryBranch, compiled: &CompiledTemporalQuery) -
         .expr(int_literal(1))
         .from(scope_rows(branch, &of_selected_entity(), ScopeEvent))
         .cond_where(positioned_on_axis(axis))
-        .cond_where(overlaps_window(
-            axis,
+        .cond_where(listed_in_window(
+            compiled.window.timeproperty,
             compiled.window.interval,
-            WindowReach::InsideAndInEffect,
             branch,
             &of_selected_entity(),
         ));

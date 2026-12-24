@@ -58,6 +58,37 @@ WITH
               AND "sh_next"."modified_at" <= $3
           )
         )
+        AND (
+          NOT EXISTS (
+            SELECT
+              $2
+            FROM
+              (
+                SELECT
+                  "rsh"."entity_key" AS "entity_key",
+                  "rsh"."recorded_at",
+                  "rsh"."write_id",
+                  "rsh"."write_ordinal",
+                  "rsh"."value_kind",
+                  "rsh"."observed_at",
+                  "rsh"."created_at",
+                  "rsh"."modified_at",
+                  "rsh"."deleted_at",
+                  "rsh"."scope_path",
+                  "rsh"."verbatim_scope_path"
+                FROM
+                  "scope_history" AS "rsh"
+                WHERE
+                  "rsh"."entity_key" = "sh"."entity_key"
+              ) AS "sh_next"
+            WHERE
+              "sh_next"."modified_at" = "sh"."modified_at"
+              AND COALESCE("sh_next"."observed_at", "sh_next"."deleted_at") > COALESCE(
+                COALESCE("sh"."observed_at", "sh"."deleted_at"),
+                '-infinity'::timestamptz
+              )
+          )
+        )
       LIMIT
         1
     ) IS NOT NULL
@@ -329,6 +360,37 @@ UNION ALL
                 WHERE
                   "sh_next"."modified_at" > "sh"."modified_at"
                   AND "sh_next"."modified_at" <= $3
+              )
+            )
+            AND (
+              NOT EXISTS (
+                SELECT
+                  $2
+                FROM
+                  (
+                    SELECT
+                      "rsh"."entity_key" AS "entity_key",
+                      "rsh"."recorded_at",
+                      "rsh"."write_id",
+                      "rsh"."write_ordinal",
+                      "rsh"."value_kind",
+                      "rsh"."observed_at",
+                      "rsh"."created_at",
+                      "rsh"."modified_at",
+                      "rsh"."deleted_at",
+                      "rsh"."scope_path",
+                      "rsh"."verbatim_scope_path"
+                    FROM
+                      "scope_history" AS "rsh"
+                    WHERE
+                      "rsh"."entity_key" = "sh"."entity_key"
+                  ) AS "sh_next"
+                WHERE
+                  "sh_next"."modified_at" = "sh"."modified_at"
+                  AND COALESCE("sh_next"."observed_at", "sh_next"."deleted_at") > COALESCE(
+                    COALESCE("sh"."observed_at", "sh"."deleted_at"),
+                    '-infinity'::timestamptz
+                  )
               )
             )
         )

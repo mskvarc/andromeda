@@ -487,10 +487,10 @@ WHERE
       ) AS "sh"
     WHERE
       "sh"."observed_at" IS NOT NULL
-      AND (
-        NOT EXISTS (
+      AND "sh"."observed_at" >= COALESCE(
+        (
           SELECT
-            $2
+            MAX("sh_next"."observed_at")
           FROM
             (
               SELECT
@@ -509,7 +509,7 @@ WHERE
                 "scope_history" AS "rsh"
                 JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
               WHERE
-                "re"."id" = "sh"."entity_id"
+                "re"."id" = "e"."id"
               UNION ALL
               (
                 SELECT
@@ -743,14 +743,13 @@ WHERE
                       )
                     )
                   )
-                  AND "pe"."entity_id" = "sh"."entity_id"
+                  AND "pe"."entity_id" = "e"."id"
               )
             ) AS "sh_next"
           WHERE
-            "sh_next"."observed_at" > "sh"."observed_at"
-            AND "sh_next"."observed_at" <= $1
-        )
+            "sh_next"."observed_at" <= $1
+        ),
+        $1
       )
   )
 1: ChronoDateTimeUtc '2024-01-01 00:00:00.000000 +00:00'
-2: Int 1

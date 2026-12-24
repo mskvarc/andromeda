@@ -19,12 +19,13 @@
 //! with no instant on the window's axis counts: this broker dates such a Scope
 //! at the write that states it (clause 4.18 makes it valid from the time it
 //! has been set), and the instant a source set it at is not in its answer.
+//! One that another took the place of at its own instant was in force at no time.
 
 use crate::reified_scope::reified_paths;
 use andromeda_ngsi_ld_entity::document::{EntityDocument, instance_document::InstanceDocument};
 use andromeda_ngsi_ld_geometry::form::GeometryForm;
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, scope::path::ScopePath};
-use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
+use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, scope_history::lasting_events};
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_ngsi_ld_query_evaluation::queried_entity::{
     attribute_reading::{QueriedEntity, QueriedInstance, ValuePresence},
@@ -49,10 +50,10 @@ impl<'a> AnsweredEvolution<'a> {
     /// The part `answer` is, read over `window`.
     pub(crate) fn of(answer: &'a TemporalDocument, window: TemporalWindow) -> AnsweredEvolution<'a> {
         let document = answer.entity();
-        let scopes = document
-            .attributes()
-            .get(expanded_properties::SCOPE.as_str())
-            .map_or_default(|scope| reified_paths(scope.instances().iter().filter(|instance| counts_in(instance, window))));
+        let scopes = document.attributes().get(expanded_properties::SCOPE.as_str()).map_or_default(|scope| {
+            let lasting = lasting_events(scope.instances(), window.timeproperty);
+            reified_paths(lasting.filter(|instance| counts_in(instance, window)))
+        });
         AnsweredEvolution { document, scopes, window }
     }
 }
@@ -260,6 +261,31 @@ mod tests {
         assert!(!SplitFilter::of(&exists).holds(&truths_over(&exists, &answer, deleted)));
         let unequal = selection(Some("\"https://example.com/speed\"!=50"), None);
         assert!(!SplitFilter::of(&unequal).holds(&truths_over(&unequal, &answer, deleted)));
+    }
+
+    /// Clause 4.18 has a Scope be valid until the next one is set. The Scopes one
+    /// request states share their `createdAt`, so all but the one observed last are
+    /// valid at no time there.
+    #[tokio::test]
+    async fn a_scope_superseded_at_its_own_instant_is_queried_by_nothing() {
+        let created = "2020-08-02T00:00:00Z";
+        let set =
+            |scope: &str, hour: u32| json!({"type": "Property", "value": scope, "createdAt": created, "observedAt": format!("2020-08-01T{hour:02}:00:00Z")});
+        let removal = json!({"type": "Property", "value": "urn:ngsi-ld:null", "deletedAt": created, "observedAt": "2020-08-01T09:00:00Z"});
+        for (timeproperty, history, valid) in [
+            (TimeProp::Created, json!([set("/a", 7), set("/b", 9)]), vec!["/b"]),
+            (TimeProp::Created, json!([set("/b", 9), set("/a", 7)]), vec!["/b"]),
+            (TimeProp::Created, json!([set("/a", 7), removal.clone()]), vec![]),
+            (TimeProp::Observed, json!([set("/a", 7), set("/b", 9)]), vec!["/a", "/b"]),
+            (TimeProp::Observed, json!([set("/a", 7), removal]), vec!["/a"]),
+        ] {
+            let answer = answered(&json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "scope": history})).await;
+            for scope in ["/a", "/b"] {
+                let queried = selection(None, Some(scope));
+                let holds = SplitFilter::of(&queried).holds(&truths_over(&queried, &answer, observed_on(timeproperty)));
+                pretty_assertions::assert_eq!(holds, valid.contains(&scope), "{scope} on {timeproperty:?}: {history}");
+            }
+        }
     }
 
     /// Clause 4.18: a Scope a source states with no instant is valid from a

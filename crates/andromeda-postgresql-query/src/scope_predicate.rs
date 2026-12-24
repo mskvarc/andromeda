@@ -13,7 +13,7 @@
 use crate::{
     history_source::{HistoryBranch, HistoryOf, scope_rows::scope_rows},
     ltree::pattern_to_lquery,
-    scope_validity::{ScopeEvent, overlaps_window, positioned_on_axis, scope_history_axis},
+    scope_validity::{ScopeEvent, positioned_on_axis, scope_history_axis, valid_in_window},
     window_reach::WindowReach,
 };
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
@@ -42,7 +42,7 @@ pub enum ScopeTarget {
     /// A temporal query asks which entities were *in* a scope during the
     /// window, not which are in it now, so a scope set before the window and
     /// never removed matches, and a scope that had already been superseded when
-    /// the window opened does not.
+    /// the window opened, or at the very instant it was set at, does not.
     ///
     /// Scope history hangs off the temporal catalogue rather than off current
     /// entity state, so the probe correlates on the Temporal Evolution, which
@@ -132,7 +132,7 @@ pub fn pattern_condition(pattern: &ScopePattern, target: &ScopeTarget) -> Simple
                 &lquery,
                 of,
                 axis,
-                overlaps_window(axis, *interval, *reach, branch, of),
+                valid_in_window(*timeproperty, *interval, *reach, branch, of),
                 branch,
             ))
         }

@@ -29,7 +29,7 @@ use crate::{
 use andromeda_ngsi_ld_query::temporal::window::TemporalWindow;
 use andromeda_postgresql_query::{
     history_source::{HistoryBranch, HistoryOf, scope_rows::scope_rows},
-    scope_validity::{ScopeEvent, scope_history_axis},
+    scope_validity::{ScopeEvent, observed_instant, scope_history_axis},
 };
 use andromeda_postgresql_schema::temporal::ScopeHistory;
 use andromeda_postgresql_seaquery::{
@@ -107,7 +107,7 @@ fn placed_events(branch: &HistoryBranch, of: &HistoryOf, window: TemporalWindow)
     let mut latest_first = WindowStatement::new();
     latest_first
         .add_partition_by(placed())
-        .order_by_expr_with_nulls(placed_on(ScopeEvent, ScopeHistory::ObservedAt), Order::Desc, NullOrdering::Last);
+        .order_by_expr_with_nulls(observed_instant(ScopeEvent), Order::Desc, NullOrdering::Last);
     let mut events = Query::select();
     events
         .expr_as(placed(), OpensAt)

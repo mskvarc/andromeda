@@ -278,10 +278,10 @@ JOIN LATERAL (
   WHERE
     "sh"."observed_at" IS NOT NULL
     AND "sh"."observed_at" < $2
-    AND (
-      NOT EXISTS (
+    AND "sh"."observed_at" >= COALESCE(
+      (
         SELECT
-          $3
+          MAX("sh_next"."observed_at")
         FROM
           (
             SELECT
@@ -300,7 +300,7 @@ JOIN LATERAL (
               "scope_history" AS "rsh"
               JOIN "entities" AS "re" ON "re"."entity_key" = "rsh"."entity_key"
             WHERE
-              "re"."id" = "sh"."entity_id"
+              "re"."id" = "read_entity"."read_entity"
             UNION ALL
             (
               SELECT
@@ -534,13 +534,13 @@ JOIN LATERAL (
                     )
                   )
                 )
-                AND "pe"."entity_id" = "sh"."entity_id"
+                AND "pe"."entity_id" = "read_entity"."read_entity"
             )
           ) AS "sh_next"
         WHERE
-          "sh_next"."observed_at" > "sh"."observed_at"
-          AND "sh_next"."observed_at" <= $4
-      )
+          "sh_next"."observed_at" <= $3
+      ),
+      $3
     ) OFFSET 0
 ) AS "sh" ON TRUE
 ORDER BY
@@ -552,5 +552,4 @@ ORDER BY
   "sh"."write_ordinal" ASC
 1: String 'urn:ngsi-ld:Vehicle:B9211'
 2: ChronoDateTimeUtc '2018-08-01 13:00:00.000000 +00:00'
-3: Int 1
-4: ChronoDateTimeUtc '2018-08-01 12:00:00.000000 +00:00'
+3: ChronoDateTimeUtc '2018-08-01 12:00:00.000000 +00:00'
