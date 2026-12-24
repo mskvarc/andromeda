@@ -4,6 +4,7 @@ use andromeda_ngsi_ld_lexicon::aggr_method::AggrMethod;
 use andromeda_ngsi_ld_query::{
     comma_separated_list::{CommaSeparatedListError, ListedMemberKind, listed_members},
     defined_token::{UndefinedToken, parse_token},
+    temporal::owed_instances::{NoOwedInstances, OwedInstances},
 };
 use serde::{Deserialize, Deserializer, de::Error};
 use thiserror::Error;
@@ -22,6 +23,24 @@ where
     let raw: Option<String> = Option::deserialize(deserializer)?;
     raw.map(|value| aggregation_methods(&value).map_err(Error::custom)).transpose()
 }
+
+/// Deserialize a `pageLastN` value into the instances each Attribute it names is owed.
+///
+/// # Errors
+///
+/// Returns the deserialiser's error for a value that is no such list.
+pub(crate) fn deserialize_optional_owed_instances<'de, D>(deserializer: D) -> Result<Option<OwedInstances>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let raw: Option<String> = Option::deserialize(deserializer)?;
+    raw.map(|value| value.parse().map_err(|error| Error::custom(PageLastNError(error)))).transpose()
+}
+
+/// Why a `pageLastN` value is no list of what a page is owed.
+#[derive(Debug, Error)]
+#[error("pageLastN: {0}")]
+struct PageLastNError(#[source] NoOwedInstances);
 
 /// Why an `aggrMethods` list names no aggregation the clause defines.
 #[derive(Debug, Error)]

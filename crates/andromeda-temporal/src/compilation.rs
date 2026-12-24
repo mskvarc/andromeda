@@ -97,8 +97,8 @@ impl TemporalService {
         let geo = self.compile_geo_query(params, &prepared_context).await?;
 
         let format = params.parse_format()?;
-        let page = compile_instance_page(params.last_n, format, params.aggr_period_duration, self.limits.instance_limits);
         let grouping = compile_grouping(params, format, &opt_ins.json_keys, language_targeting.matching(), &expander).await?;
+        let representation = compile_representation(params, format, grouping);
 
         Ok(CompiledTemporalQuery::builder()
             .entities(
@@ -122,10 +122,12 @@ impl TemporalService {
                 InstanceSelection::builder()
                     .attr_filter(attr_filter)
                     .dataset_id_filter(dataset_id_filter)
-                    .page(page)
+                    .page(self.instance_page(params.last_n, &representation))
+                    // clone: the compiled selection outlives the borrowed request, which may be reused.
+                    .owed(params.page_last_n.clone().filter(|_| params.last_n.is_some()))
                     .build(),
             )
-            .representation(compile_representation(params, format, grouping))
+            .representation(representation)
             .projection(projection)
             // Clause 5.7.4.5: "If Entity ordering is specified (see clause
             // 4.23), then the JSON-LD array returned shall be ordered according
@@ -134,6 +136,12 @@ impl TemporalService {
             // names no term.
             .ordering(TemporalEntityOrdering::of_parameters(&params.ordering).map_err(QueryError::from)?)
             .build())
+    }
+
+    /// The page a read of `last_n` in `representation` keeps of every attribute
+    /// stream.
+    pub(crate) const fn instance_page(&self, last_n: Option<NonZeroU32>, representation: &Representation) -> InstancePage {
+        compile_instance_page(last_n, representation.format, representation.aggr_period_duration, self.limits.instance_limits)
     }
 
     /// Expand a request's `attrs` names against `context`, as `admission` reads

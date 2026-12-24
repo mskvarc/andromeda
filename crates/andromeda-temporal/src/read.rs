@@ -152,11 +152,14 @@ impl TemporalService {
 
             // Clause 6.3.10: a page that left instances out is a 206 carrying the
             // `Content-Range` its client resumes from.
-            let range = rendered.cut.map(|cut| cut.range(compiled.window.interval, rendered.time_range));
+            let range = rendered
+                .cut
+                .map(|cut| cut.range_owing(compiled.window.interval, rendered.time_range, rendered.owed.as_ref()));
 
             Ok(part(TemporalReadResult {
                 history: rendered.history,
                 range,
+                owed: rendered.owed,
                 projection: compiled.projection,
             }))
         }
@@ -349,6 +352,8 @@ mod cut_page;
 mod edge_settlement;
 /// Rendering the contributed entities of a split query over their merged instances.
 pub(crate) mod merged_rendering;
+/// What a page read backwards leaves each attribute stream owed of its `lastN`.
+mod owed_streams;
 /// Query Temporal Evolution of Entities (clause 5.7.4).
 pub(crate) mod query;
 /// Rendering the temporal evolution of one entity over a compiled window.

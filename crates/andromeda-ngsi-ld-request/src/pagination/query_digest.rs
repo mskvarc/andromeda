@@ -192,6 +192,7 @@ const fn role(parameter: QueryParameter) -> ParameterRole {
         | QueryParameter::DryRun
         | QueryParameter::ObservedAt
         | QueryParameter::LastN
+        | QueryParameter::PageLastN
         | QueryParameter::AggrMethods
         | QueryParameter::AggrPeriodDuration
         | QueryParameter::AggrGroupBy

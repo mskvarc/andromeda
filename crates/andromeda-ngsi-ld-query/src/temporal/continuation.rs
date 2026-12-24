@@ -18,10 +18,10 @@
 //! calendar page on such a boundary only. An exact grid laid from any of its
 //! boundaries is the same grid.
 //!
-//! A backward page answers a `lastN` the broker's maximum narrowed, and the
-//! continuation asks for the rest of it: the client's `lastN` less the fewest
-//! instances any attribute stream received. A stream that received more is
-//! served past its `lastN` by at most that difference.
+//! A backward page answers a `lastN` it stops short of, and the continuation asks
+//! for the most instances any attribute is still owed of it. What each of them is
+//! owed goes with the request ([`crate::temporal::owed_instances`]), so the pages
+//! together serve no attribute more than its `lastN`.
 
 use crate::temporal::{instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, TimeDelta, Utc};
@@ -75,11 +75,10 @@ impl TemporalContinuation {
     /// The continuation of a page of `interval` paged in `direction` and
     /// ending on `edge`, or `None` when nothing of the request remains.
     ///
-    /// `fewest_served` is the fewest instances any attribute stream of the
-    /// response received; a backward page whose count is unknown has no
-    /// continuation, since the rest of its `lastN` cannot be stated.
+    /// `owed` is the most instances any attribute is still owed past a backward
+    /// page, `None` when that is none or isn't known; a forward page owes no count.
     #[must_use]
-    pub fn following(interval: TimeInterval, direction: PageDirection, edge: PageEdge, fewest_served: Option<u64>) -> Option<TemporalContinuation> {
+    pub fn following(interval: TimeInterval, direction: PageDirection, edge: PageEdge, owed: Option<NonZeroU32>) -> Option<TemporalContinuation> {
         match direction {
             PageDirection::Forward => {
                 let opening = edge.forward_opening()?;
@@ -90,14 +89,10 @@ impl TemporalContinuation {
                 };
                 Some(TemporalContinuation { interval, last_n: None })
             }
-            PageDirection::Backward { requested } => {
-                let remaining = u64::from(requested.get()).checked_sub(fewest_served?)?;
-                let last_n = NonZeroU32::new(u32::try_from(remaining).ok()?)?;
-                Some(TemporalContinuation {
-                    interval: interval.preceding(edge.instant())?,
-                    last_n: Some(last_n),
-                })
-            }
+            PageDirection::Backward { .. } => Some(TemporalContinuation {
+                last_n: Some(owed?),
+                interval: interval.preceding(edge.instant())?,
+            }),
         }
     }
 }
@@ -122,13 +117,12 @@ mod tests {
         TemporalContinuation::following(interval, PageDirection::Forward, edge, None)
     }
 
-    /// A backward page of a `lastN` of 5000 whose sparsest stream received
-    /// `fewest` instances.
-    fn backward(interval: TimeInterval, edge: PageEdge, fewest: Option<u64>) -> Option<TemporalContinuation> {
+    /// A backward page of a `lastN` of 5000 that still owes `owed` instances.
+    fn backward(interval: TimeInterval, edge: PageEdge, owed: u32) -> Option<TemporalContinuation> {
         let direction = PageDirection::Backward {
             requested: NonZeroU32::new(5000).expect("a positive lastN"),
         };
-        TemporalContinuation::following(interval, direction, edge, fewest)
+        TemporalContinuation::following(interval, direction, edge, NonZeroU32::new(owed))
     }
 
     fn edge_0119() -> PageEdge {
@@ -234,11 +228,10 @@ mod tests {
         );
     }
 
-    /// 5000 requested, the sparsest stream received 1000, so 4000 remain.
     #[test]
     fn a_backward_before_page_continues_before_its_edge_with_the_rest_of_its_last_n() {
         assert_eq!(
-            backward(TimeInterval::Before(at("2020-01-01T02:00:00Z")), edge_0101(), Some(1000)),
+            backward(TimeInterval::Before(at("2020-01-01T02:00:00Z")), edge_0101(), 4000),
             Some(TemporalContinuation {
                 interval: TimeInterval::Before(at("2020-01-01T01:01:00Z")),
                 last_n: last_n(4000),
@@ -253,7 +246,7 @@ mod tests {
             to: at("2020-01-01T02:00:00Z"),
         };
         assert_eq!(
-            backward(interval, edge_0101(), Some(1000)),
+            backward(interval, edge_0101(), 4000),
             Some(TemporalContinuation {
                 interval: TimeInterval::Between {
                     from: at("2020-01-01T00:00:00Z"),
@@ -267,7 +260,7 @@ mod tests {
     #[test]
     fn a_backward_after_page_continues_as_a_between_window() {
         assert_eq!(
-            backward(TimeInterval::After(at("2020-01-01T00:00:00Z")), edge_0101(), Some(1000)),
+            backward(TimeInterval::After(at("2020-01-01T00:00:00Z")), edge_0101(), 4000),
             Some(TemporalContinuation {
                 interval: TimeInterval::Between {
                     from: at("2020-01-01T00:00:00Z"),
@@ -281,7 +274,7 @@ mod tests {
     #[test]
     fn a_backward_unbounded_page_continues_as_a_before_window() {
         assert_eq!(
-            backward(TimeInterval::Unbounded, edge_0101(), Some(1000)),
+            backward(TimeInterval::Unbounded, edge_0101(), 4000),
             Some(TemporalContinuation {
                 interval: TimeInterval::Before(at("2020-01-01T01:01:00Z")),
                 last_n: last_n(4000),
@@ -289,24 +282,9 @@ mod tests {
         );
     }
 
-    /// A stream the page served nothing of still owes the whole `lastN`.
     #[test]
-    fn a_backward_page_leaving_a_stream_empty_continues_with_the_whole_last_n() {
-        assert_eq!(
-            backward(TimeInterval::Unbounded, edge_0101(), Some(0)).and_then(|next| next.last_n),
-            last_n(5000)
-        );
-    }
-
-    #[test]
-    fn a_backward_page_serving_every_stream_its_whole_last_n_has_no_continuation() {
-        assert_eq!(backward(TimeInterval::Unbounded, edge_0101(), Some(5000)), None);
-        assert_eq!(backward(TimeInterval::Unbounded, edge_0101(), Some(7000)), None);
-    }
-
-    #[test]
-    fn a_backward_page_whose_fewest_served_is_unknown_has_no_continuation() {
-        assert_eq!(backward(TimeInterval::Unbounded, edge_0101(), None), None);
+    fn a_backward_page_that_owes_nothing_has_no_continuation() {
+        assert_eq!(backward(TimeInterval::Unbounded, edge_0101(), 0), None);
     }
 
     /// The oldest kept period starts on the boundary, which an exclusive
@@ -320,7 +298,7 @@ mod tests {
                 PageEdge::PeriodBoundary {
                     boundary: at("2020-01-01T10:00:00Z"),
                 },
-                Some(1000)
+                4000
             ),
             Some(TemporalContinuation {
                 interval: TimeInterval::Before(at("2020-01-01T10:00:00Z")),
@@ -337,6 +315,6 @@ mod tests {
     /// The window opens at the edge, so nothing of it lies before the edge.
     #[test]
     fn a_backward_page_ending_on_the_opening_instant_has_no_continuation() {
-        assert_eq!(backward(TimeInterval::After(at("2020-01-01T01:01:00Z")), edge_0101(), Some(1000)), None);
+        assert_eq!(backward(TimeInterval::After(at("2020-01-01T01:01:00Z")), edge_0101(), 4000), None);
     }
 }

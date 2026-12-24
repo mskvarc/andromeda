@@ -16,7 +16,8 @@ use crate::{
     error::TemporalError,
     port::{history_reader::TemporalHistoryOutcome, read_scope::TemporalReadScope},
     read::{
-        aggregated_page::{AggregationRendering, render_aggregation_page, settle_aggregation_pages},
+        aggregated_page::{AggregationRendering, common_period_cut, render_aggregation_page, settle_periods},
+        owed_streams::{owed_past_instances, owed_past_periods, owed_rows},
         response_cut::ResponseCut,
         unread_entity::UnreadEntity,
     },
@@ -31,7 +32,7 @@ use andromeda_ngsi_ld_model::temporal::{
     temporal_document::window_standing::{AttributeData, WindowStanding},
     temporal_history::TemporalHistory,
 };
-use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, window::TemporalWindow};
+use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, owed_instances::OwedInstances, window::TemporalWindow};
 use andromeda_ngsi_ld_render::temporal::{
     entity::TemporalEntityRenderer,
     history_row::TimeRange,
@@ -62,6 +63,9 @@ pub(crate) struct RenderedTemporalEntity {
     pub(crate) cut: Option<ResponseCut>,
     /// The earliest and latest instants the history actually carries.
     pub(crate) time_range: Option<TimeRange>,
+    /// What the pages after this one owe its streams of a `lastN`, on a page cut on
+    /// its own; a page cut with others leaves it to them.
+    pub(crate) owed: Option<OwedInstances>,
 }
 
 /// One entity's history as its page read it, before the response's common cut
@@ -152,9 +156,15 @@ impl TemporalService {
         if compiled.representation.format.is_aggregated() {
             return self.render_aggregated_entity(scope, entity_id, entity_types, compiled, compactor).await;
         }
-        let page = self.read_history_page(scope, entity_id, compiled).await?;
+        let mut page = self.read_history_page(scope, entity_id, compiled).await?;
+        if let Some(owed) = &compiled.instances.owed {
+            page.rows = owed_rows(page.rows, owed);
+        }
+        let page = page;
         let cut = self.common_page_cut(compiled, slice::from_ref(&page))?;
-        render_history_page(page, entity_types, compiled, cut)
+        let owed = cut.and_then(|cut| owed_past_instances(&page.rows, cut.cut, compiled));
+        let rendered = render_history_page(page, entity_types, compiled, cut)?;
+        Ok(RenderedTemporalEntity { owed, ..rendered })
     }
 
     /// Read the page of one entity's history the compiled query selects.
@@ -253,10 +263,12 @@ impl TemporalService {
         compactor: &EntityCompactor<'_>,
     ) -> Result<RenderedTemporalEntity, TemporalError> {
         let names = compactor.names().await?;
-        let mut pages = [self.read_aggregation_page(scope, entity_id, compiled, names).await?];
-        let cut = settle_aggregation_pages(compiled, &mut pages)?;
+        let mut pages = [self.read_owed_aggregation_page(scope, entity_id, compiled, names).await?];
+        let cut = common_period_cut(compiled, &pages)?;
+        let owed = cut.and_then(|cut| pages.iter().find_map(|page| owed_past_periods(&page.rows, cut.cut, compiled)));
+        settle_periods(compiled, &mut pages, cut);
         let [page] = pages;
-        render_aggregation_page(
+        let rendered = render_aggregation_page(
             page,
             entity_types,
             AggregationRendering {
@@ -265,7 +277,8 @@ impl TemporalService {
                 max_groups: self.limits.aggregation_grouping_max_groups,
                 cut,
             },
-        )
+        )?;
+        Ok(RenderedTemporalEntity { owed, ..rendered })
     }
 }
 
@@ -313,6 +326,7 @@ pub(crate) fn render_history_page(
         standing,
         cut,
         time_range: built.time_range,
+        owed: None,
     })
 }
 

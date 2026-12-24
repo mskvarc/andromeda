@@ -33,8 +33,8 @@ use ngsi_ld::{
 /// page ends at the end of the last period it serves
 /// Recorded: clause 6.3.10 defines no request that continues a partial response; Andromeda points a partial
 /// retrieve at one with a rel="next" Link typed as the response, which opens one microsecond past a forward page's
-/// last instant and asks a backward page's continuation for the client's `lastN` less the fewest instances any
-/// attribute received
+/// last instant and asks a backward page's continuation for the most instances any attribute is still owed of the
+/// client's `lastN`
 #[gtest]
 #[tokio::test]
 async fn o_tmp_agg_9035_following_the_next_link_walks_aggregated_periods_on_their_boundary() -> Result<()> {

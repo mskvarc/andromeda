@@ -108,9 +108,10 @@ async fn a_forward_cut_retrieve_continues_one_microsecond_past_its_edge() {
 
 /// A `lastN` of 50 over a maximum of 19 pages backwards: `speed` was cut at
 /// 01:02, `fuelLevel` received its 6 instances whole, so the continuation
-/// asks for the 44 the sparser stream is still owed, before 01:02.
+/// asks for the 31 `speed` is still owed, before 01:02, and for nothing of
+/// `fuelLevel`.
 #[tokio::test]
-async fn a_backward_cut_retrieve_continues_with_the_last_n_its_sparsest_stream_is_owed() {
+async fn a_backward_cut_retrieve_continues_for_what_the_streams_that_go_on_are_owed() {
     let mut rows = observed("speed", 2..=20, StreamExtent::Cut);
     rows.extend(observed("fuelLevel", 15..=20, StreamExtent::Whole));
     let service = paging_service(rows);
@@ -132,7 +133,9 @@ async fn a_backward_cut_retrieve_continues_with_the_last_n_its_sparsest_stream_i
                 from: "2020-01-01T00:00:00Z".parse().expect("a valid instant"),
                 to: minute(2),
             },
-            last_n: NonZeroU32::new(44),
+            last_n: NonZeroU32::new(31),
         })
     );
+    let owed = result.owed.map(|owed| owed.to_string());
+    pretty_assertions::assert_eq!(owed.as_deref(), Some("31 https://example.com/speed @none"));
 }

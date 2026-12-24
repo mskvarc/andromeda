@@ -41,6 +41,7 @@ pub fn classify_parameter_error(error: &ParameterError) -> ClassifiedReport {
         | ParameterError::CursorWithOffset
         | ParameterError::CursorWithOrdering
         | ParameterError::PageContextChanged
+        | ParameterError::PageLastNMisfit
         | ParameterError::CursorQueryChanged
         | ParameterError::ProjectionLinkedTermsWithoutJoin
         | ParameterError::ProjectionDepthExceedsJoinLevel { .. }

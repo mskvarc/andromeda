@@ -12,6 +12,7 @@ pub mod instance_page;
 pub mod instance_restriction;
 pub mod instance_selection;
 pub mod ordering;
+pub mod owed_instances;
 pub mod period_budget;
 pub mod period_grid;
 pub mod representation;

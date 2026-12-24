@@ -21,7 +21,7 @@ use crate::{
         collect_temporal_warnings,
         local_map_entities::LocalHistoryEntities,
         retrieve_aggregation::{RetrievalAggregation, RetrievalRound},
-        retrieved_rest::stopping_short,
+        retrieved_rest::PastThePage,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -43,10 +43,11 @@ use andromeda_federation::{
 use andromeda_http_extraction::follow_up_context::under_follow_up_context;
 use andromeda_http_headers::{ngsild_entity_map::NgsiLdEntityMap, ngsild_warning::NgsiLdWarning};
 use andromeda_http_response::declined_representation::single_source_declined;
+use andromeda_ngsi_ld_lexicon::aggr_method::AggrMethod;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{
     projection::{attrs_selection::AttrsAdmission, expanded_projection::ExpandedProjection},
-    temporal::source_answers::SourceAnswers,
+    temporal::{owed_instances::OwedInstances, source_answers::SourceAnswers},
 };
 use andromeda_ngsi_ld_request::{follow_up_inputs::FollowUpInputs, query::temporal::admitted::AdmittedTemporalRequest};
 use andromeda_temporal::{
@@ -65,6 +66,9 @@ pub(crate) struct RetrievedHistory {
     /// Range metadata of the merged history, present when the local read or
     /// a source cut it short.
     pub(crate) range: Option<TemporalRange>,
+    /// What the pages after this one owe each Attribute of a `lastN`, by its
+    /// expanded name, when that is known.
+    pub(crate) owed: Option<OwedInstances>,
     /// The clause 6.3.17 warnings the forwarding produced.
     pub(crate) warnings: Vec<NgsiLdWarning>,
     /// The request's clause 4.21 projection, which narrows the members the
@@ -81,6 +85,7 @@ impl RetrievedHistory {
         RetrievedHistory {
             history: result.history,
             range: result.range,
+            owed: result.owed,
             warnings: Vec::new(),
             projection: result.projection,
             entity_map_uri: None,
@@ -180,6 +185,11 @@ pub(crate) async fn distributed_retrieval(
         triggering,
         map_use,
     } = sources;
+    // The part held here is paged by what each stream of it is owed. A source knows
+    // one `lastN` for all it is asked for.
+    let counting = params.counts_for_its_pages();
+    let held_here = params.counted_for_pages();
+    let params = &asked_of_sources(service, &held_here, context, instance).await?;
     let aggregation = RetrievalAggregation::of(params, forwarding.aggregation_gathering());
     let gathered = InstanceBudget::new(forwarding.max_query_instances());
     let round = RetrievalRound {
@@ -220,18 +230,17 @@ pub(crate) async fn distributed_retrieval(
         (false, true) => SourceAnswers::Absent,
         (false, false) => SourceAnswers::Silent,
     };
-    let local = round.local_history(params, source_answers).await?;
+    let local = round.local_history(&held_here, source_answers).await?;
     let local_id = (local.part.membership() == LocalPart::Included).then(|| id.clone()); // clone: `id` is used again afterwards, so this Option takes its own copy
     let window = params.window().map_err(|error| temporal_problem(&TemporalError::from(error), instance))?;
     let sources = forwarded.sources;
     let failing = &sources.failing;
     let mut parts = Box::pin(round.anchored(aggregation, local, forwarded.results, &sources)).await?;
     let local_projection = parts.local.projection.take();
-    let stopping = stopping_short(&parts.answered);
-    let assembled = Box::pin(round.put_together(aggregation, parts, window, &failing)).await?;
-    warnings.extend(assembled.warnings);
-    contributions.extend(assembled.contributions);
-    let mut completeness = assembled.completeness;
+    let past = PastThePage::of(&parts.answered, parts.local.owed.take());
+    let mut assembled = Box::pin(round.put_together(aggregation, parts, window, failing)).await?;
+    warnings.append(&mut assembled.warnings);
+    contributions.append(&mut assembled.contributions);
 
     // The local read compiled the request's projection already; a history only
     // a source holds still answers under it.
@@ -242,40 +251,61 @@ pub(crate) async fn distributed_retrieval(
             .await
             .map_err(|error| temporal_problem(&error, instance))?,
     };
-    let merged = reduced_history(service, assembled.history, id, &projection, context)
+    let merged = reduced_history(service, assembled.history.take(), id, &projection, context)
         .await
         .map_err(|error| temporal_problem(&error, instance))?;
     let answered = match merged {
         Ok(mut history) => {
             // Clause 5.7.3.4: `lastN` bounds the instances of the merged
             // history, so it is applied once more over the aggregation.
-            if let (true, Some(last_n)) = (had_remote_history, params.last_n) {
-                history.keep_last(window.timeproperty, last_n);
+            if had_remote_history {
+                round.keep_last_n(&mut history);
             }
-            let mut page = [history];
-            warnings.extend(completeness.trim(&mut page, window.timeproperty));
-            let rest = round.count_in_the_rest(&mut completeness, &stopping, &projection, &page);
-            warnings.extend(Box::pin(rest).await?);
-            let closing = round.close_to_one_period(&assembled.computed_there, (window.interval, assembled.cut.as_ref()), &failing, &mut page);
-            warnings.extend(Box::pin(closing).await?);
-            let range = completeness.range(&page, window.timeproperty);
-            let [history] = page;
-            Ok((history, range))
+            Ok(Box::pin(round.answered_page(history, assembled, past, &projection, failing)).await?)
         }
         Err(reason) => Err(reason),
     };
     let entity_map_uri = record_retrieve_map(entity_maps, map_use, contributions, local_id, instance).await?;
-    let (history, range) = match answered {
-        Ok(answered) => answered,
+    let mut page = match answered {
+        Ok(page) => page,
         Err(reason) => return Err(temporal_problem(&TemporalError::NotFound(reason), instance).with_warnings(warnings)),
     };
+    warnings.append(&mut page.warnings);
+    match &mut page.history {
+        TemporalHistory::Aggregates(aggregates) if counting => aggregates.remove_method(AggrMethod::TotalCount),
+        TemporalHistory::Aggregates(_) | TemporalHistory::Instances(_) => {}
+    }
     Ok(RetrievedHistory {
-        history,
-        range,
+        history: page.history,
+        range: page.range,
+        owed: page.owed,
         warnings,
         projection,
         entity_map_uri,
     })
+}
+
+/// The retrieval of `held_here` as the sources are asked for it: a page that follows
+/// another one names the Attributes the ones before left owed alone, in the spelling of
+/// `context`.
+///
+/// # Errors
+///
+/// The classified failure of naming them.
+async fn asked_of_sources(
+    service: &TemporalService,
+    held_here: &AdmittedTemporalRequest,
+    context: &ContextSpec,
+    instance: &RequestUri,
+) -> Result<AdmittedTemporalRequest, ProblemResponse> {
+    // clone: the part held here is read by the expanded names, and with the lists of the client
+    match held_here.page_last_n.clone() {
+        Some(owed) => {
+            let written = service.written_owed(owed, context).await.with_instance(instance)?;
+            Ok(held_here.narrowed_to_owed(&written))
+        }
+        None => Ok(held_here.clone()),
+    }
 }
 
 /// What `projection` leaves of `history`, the entity `id` put together from every

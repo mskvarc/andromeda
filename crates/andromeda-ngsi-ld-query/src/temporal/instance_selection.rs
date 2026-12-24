@@ -1,6 +1,9 @@
 //! Which attribute instances a temporal query returns for a qualifying entity.
 
-use crate::{dataset_selector::DatasetSelector, temporal::instance_page::InstancePage};
+use crate::{
+    dataset_selector::DatasetSelector,
+    temporal::{instance_page::InstancePage, owed_instances::OwedInstances},
+};
 use iri_rs::IriBuf;
 use typed_builder::TypedBuilder;
 
@@ -22,4 +25,8 @@ pub struct InstanceSelection {
     /// Which instances of every attribute stream are kept, and whether the
     /// ones left out make the response partial (clause 6.3.10).
     pub page: InstancePage,
+    /// The only attributes read, each up to the instances the earlier pages of the
+    /// request's `lastN` left it owed; `None` on a first page, which counts the
+    /// `lastN` of `page` for every one of them.
+    pub owed: Option<OwedInstances>,
 }

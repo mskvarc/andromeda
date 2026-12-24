@@ -9,6 +9,7 @@ use andromeda_ngsi_ld_compaction::compaction_error::CompactionError;
 use andromeda_ngsi_ld_lexicon::{reference::NgsiLdReferenceError, time::date_time::NgsiLdDateTimeError};
 use andromeda_ngsi_ld_render::temporal::history_row::HistoryRowRenderError;
 use andromeda_ngsi_ld_request::query::filter_not_admitted::FilterNotAdmitted;
+use iri_rs::InvalidIri;
 use thiserror::Error;
 
 /// A temporal policy invariant that did not hold.
@@ -29,6 +30,9 @@ pub enum TemporalInvariant {
     /// An attribute IRI the JSON-LD engine expanded is not an attribute name.
     #[error("an expanded attribute IRI is not an attribute name: {0}")]
     ExpandedAttributeName(#[source] NgsiLdReferenceError),
+    /// An expanded attribute name is not an IRI.
+    #[error("an expanded attribute name is not an IRI: {0}")]
+    AttributeNameIri(#[source] InvalidIri<String>),
     /// An entity operation a temporal operation depends on failed.
     #[error("an entity operation a temporal operation depends on failed")]
     EntityOperation,

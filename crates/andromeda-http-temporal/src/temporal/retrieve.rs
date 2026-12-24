@@ -71,9 +71,14 @@ pub(crate) async fn get(
     // read path before anything is forwarded or expanded against it.
     let context = admit_request_context(service.engine(), SubmittedContext::from(context), &uri).await?;
     params.lang = params.lang.take().or(protocol.language_filter);
-    let params = params
+    let mut params = params
         .admit(TemporalQueryOperation::Retrieve, service.linked_retrieval(), service.filter_admission())
         .with_instance(&uri)?;
+    // clone: the parameters are still read while the names the list spells are expanded
+    if let Some(owed) = params.page_last_n.clone() {
+        params.set_owed(service.expanded_owed(owed, params.attrs.as_deref(), &context).await.with_instance(&uri)?);
+    }
+    let params = params;
 
     // Clause 5.7.3.4: a local retrieval contacts no source and uses no map.
     let is_local = !target.permits_federation() || params.is_local();
@@ -92,7 +97,7 @@ pub(crate) async fn get(
             via: incoming_via.as_ref(),
             headers: Some(&headers),
         };
-        distributed_retrieval(
+        Box::pin(distributed_retrieval(
             RetrievalSources {
                 service,
                 forwarding: &state.forwarding,
@@ -105,12 +110,13 @@ pub(crate) async fn get(
             &params,
             &context,
             &uri,
-        )
+        ))
         .await?
     };
     let RetrievedHistory {
         history,
         range,
+        owed,
         warnings,
         projection,
         entity_map_uri,
@@ -168,7 +174,12 @@ pub(crate) async fn get(
         rendered,
     );
     if let Some(next) = next {
-        append_continuation_link(&mut response, &PointedRequest::new(api_root.into_url(), uri), &next, accept.media_type());
+        let owed = match owed {
+            Some(owed) => Some(service.written_owed(owed, &context).await.with_instance(&uri)?),
+            None => None,
+        };
+        let request = PointedRequest::new(api_root.into_url(), uri);
+        append_continuation_link(&mut response, &request, &next, owed.as_ref(), accept.media_type());
     }
     Ok(response)
 }

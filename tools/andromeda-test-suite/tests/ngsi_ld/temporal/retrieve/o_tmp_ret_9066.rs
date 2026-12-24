@@ -34,7 +34,7 @@ use std::ops::RangeInclusive;
 /// lastN and with lastN (clause 6.3.10 leaves both to the implementation)
 /// Recorded: clause 6.3.10 defines no request that continues a partial response; Andromeda points a partial retrieve at
 /// one with a rel="next" Link typed as the response, which opens one microsecond past a forward page's last instant and
-/// asks a backward page's continuation for the client's lastN less the fewest instances any attribute received
+/// asks a backward page's continuation for the most instances any attribute is still owed of the client's lastN
 #[gtest]
 #[tokio::test]
 async fn o_tmp_ret_9066_following_next_links_walks_a_forward_history_serving_every_instance_once() -> Result<()> {

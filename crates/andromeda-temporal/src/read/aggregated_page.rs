@@ -20,7 +20,7 @@ use crate::{
     group_naming::GroupNaming,
     grouping_depth::grouping_depth,
     port::{history_reader::TemporalAggregationOutcome, read_scope::TemporalReadScope},
-    read::{rendered_entity::RenderedTemporalEntity, response_cut::ResponseCut, unread_entity::UnreadEntity},
+    read::{owed_streams::owed_apart, rendered_entity::RenderedTemporalEntity, response_cut::ResponseCut, unread_entity::UnreadEntity},
     result_bound::ResultBound,
     service::TemporalService,
 };
@@ -67,6 +67,13 @@ impl EntityAggregationPage {
         }
     }
 
+    /// This page and `other`, the page of other streams of the same entity, whose
+    /// periods lie on the same grid.
+    fn beside(mut self, other: EntityAggregationPage) -> EntityAggregationPage {
+        self.rows.extend(other.rows);
+        EntityAggregationPage::read(self.entity_id, self.rows, self.origin.or(other.origin))
+    }
+
     /// What the periods have of the window.
     pub(crate) const fn standing(&self) -> WindowStanding {
         self.standing
@@ -93,6 +100,39 @@ impl TemporalService {
             .query_entities_aggregation(scope, slice::from_ref(entity_id), compiled, GroupNaming::of(names, compiled))
             .await?;
         aggregation_page(entity_id.clone(), read.remove(entity_id)).map_err(|unread| *unread.error)
+    }
+
+    /// Read the page of one entity's aggregated periods as
+    /// [`TemporalService::read_aggregation_page`] does, the streams owed different
+    /// numbers of instances each aggregated over their own.
+    ///
+    /// # Errors
+    ///
+    /// As for [`TemporalService::read_aggregation_page`], and an owed Attribute whose
+    /// name is no IRI.
+    pub(crate) async fn read_owed_aggregation_page(
+        &self,
+        scope: &TemporalReadScope<'_>,
+        entity_id: &Identifier,
+        compiled: &CompiledTemporalQuery,
+        names: &NameCompaction,
+    ) -> Result<EntityAggregationPage, TemporalError> {
+        let mut read: Option<EntityAggregationPage> = None;
+        for (owed, instances) in owed_apart(&compiled.instances)? {
+            // clone: every part is read under the filters and the representation of the whole
+            let mut part = compiled.clone();
+            part.instances = instances;
+            part.instances.page = self.instance_page(Some(owed), &part.representation);
+            let part = self.read_aggregation_page(scope, entity_id, &part, names).await?;
+            read = Some(match read {
+                None => part,
+                Some(held) => held.beside(part),
+            });
+        }
+        match read {
+            Some(page) => Ok(page),
+            None => self.read_aggregation_page(scope, entity_id, compiled, names).await,
+        }
     }
 
     /// Read the page of aggregated periods of each of `entity_ids` the
@@ -155,6 +195,18 @@ fn aggregation_page(entity_id: Identifier, answer: Option<Result<TemporalAggrega
 /// periods exceeds the budget, or when a page of whole months has no period end
 /// that lays its grid within the budget.
 pub(crate) fn settle_aggregation_pages(compiled: &CompiledTemporalQuery, pages: &mut [EntityAggregationPage]) -> Result<Option<ResponseCut>, TemporalError> {
+    let cut = common_period_cut(compiled, pages)?;
+    settle_periods(compiled, pages, cut);
+    Ok(cut)
+}
+
+/// The one period boundary every page of a response is cut at, as
+/// [`settle_aggregation_pages`] cuts them.
+///
+/// # Errors
+///
+/// As for [`settle_aggregation_pages`].
+pub(crate) fn common_period_cut(compiled: &CompiledTemporalQuery, pages: &[EntityAggregationPage]) -> Result<Option<ResponseCut>, TemporalError> {
     let period = compiled.representation.aggr_period_duration;
     if period.is_some_and(|period| period.grid() == PeriodGrid::Calendar && !period.is_whole_months()) {
         refuse_over_budget(compiled, pages)?;
@@ -173,19 +225,23 @@ pub(crate) fn settle_aggregation_pages(compiled: &CompiledTemporalQuery, pages: 
         }
         (cut, _) => cut,
     };
-    let cut = cut.map(|cut| ResponseCut::of_periods(cut, pages));
+    Ok(cut.map(|cut| ResponseCut::of_periods(cut, pages)))
+}
+
+/// Leave out of `pages` the periods past `cut`, the cut [`common_period_cut`] makes
+/// of them, and report the whole-range period every stream of the response shares.
+pub(crate) fn settle_periods(compiled: &CompiledTemporalQuery, pages: &mut [EntityAggregationPage], cut: Option<ResponseCut>) {
     if let Some(ResponseCut { cut, .. }) = cut {
         for page in pages.iter_mut() {
             page.rows.retain(|row| cut.keeps_period(row));
         }
     }
-    if period.is_none() && compiled.contributed.source_answers() != SourceAnswers::Held {
+    if compiled.representation.aggr_period_duration.is_none() && compiled.contributed.source_answers() != SourceAnswers::Held {
         let range = WholeRange::of_response(pages.iter().flat_map(|page| page.rows.iter()));
         for row in pages.iter_mut().flat_map(|page| page.rows.iter_mut()) {
             range.close(row);
         }
     }
-    Ok(cut)
 }
 
 /// The periods one page may hold per attribute stream, when the request pages
@@ -301,6 +357,7 @@ pub(crate) fn render_aggregation_page(
         standing,
         cut: rendering.cut,
         time_range,
+        owed: None,
     })
 }
 

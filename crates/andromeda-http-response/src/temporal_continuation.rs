@@ -5,34 +5,49 @@
 //! the standard temporal parameters, the window and `lastN` of the
 //! continuation replacing the request's own, and every other parameter kept,
 //! so a client following it asks the same question of the rest of the
-//! history. The `@context` and the `NGSILD-EntityMap` of the request travel in
+//! history. The standard has one `lastN` for every Attribute, so what each of them is
+//! still owed travels in `pageLastN`, a parameter of this broker's own. The `@context` and the `NGSILD-EntityMap` of the request travel in
 //! headers, which the client sends again.
 
 use crate::link_target::{PointedRequest, append_typed_links, rebuilt_target};
 use andromeda_http_headers::{link::relation_type::RelationType, media_type::ResponseMediaType};
 use andromeda_ngsi_ld_lexicon::time::rendering::instant_text;
-use andromeda_ngsi_ld_query::temporal::continuation::TemporalContinuation;
+use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, owed_instances::OwedInstances};
 use axum::response::Response;
 
 /// The query parameters a continuation replaces (clause 6.3.10 and Table
 /// 6.19.3.1-1).
-const CONTINUATION_PARAMETERS: [&str; 4] = ["timerel", "timeAt", "endTimeAt", "lastN"];
+const CONTINUATION_PARAMETERS: [&str; 5] = ["timerel", "timeAt", "endTimeAt", "lastN", "pageLastN"];
 
 /// Append the `rel="next"` pointer at the request `next` describes to
 /// `response`, a partial answer to `request`, typed as the response's
-/// `media_type` (clause 6.3.10).
+/// `media_type` (clause 6.3.10). `owed` is what the pages so far leave each
+/// Attribute of a `lastN`, when that is known.
 ///
 /// Instants are written at the microsecond, as the `Content-Range` writes
 /// them, so the continuation opens exactly where the page left off.
-pub fn append_continuation_link(response: &mut Response, request: &PointedRequest, next: &TemporalContinuation, media_type: ResponseMediaType) {
+pub fn append_continuation_link(
+    response: &mut Response,
+    request: &PointedRequest,
+    next: &TemporalContinuation,
+    owed: Option<&OwedInstances>,
+    media_type: ResponseMediaType,
+) {
     let (timerel, time_at, end_time_at) = next.interval.parts();
     let timerel = timerel.map(|relation| relation.to_string());
     let time_at = time_at.map(instant_text);
     let end_time_at = end_time_at.map(instant_text);
     let last_n = next.last_n.map(|last_n| last_n.to_string());
+    let owed = owed.map(ToString::to_string);
     let set: Vec<(&str, &str)> = CONTINUATION_PARAMETERS
         .into_iter()
-        .zip([timerel.as_deref(), time_at.as_deref(), end_time_at.as_deref(), last_n.as_deref()])
+        .zip([
+            timerel.as_deref(),
+            time_at.as_deref(),
+            end_time_at.as_deref(),
+            last_n.as_deref(),
+            owed.as_deref(),
+        ])
         .filter_map(|(name, value)| value.map(|value| (name, value)))
         .collect();
     let target = rebuilt_target(request, &CONTINUATION_PARAMETERS, &set);
@@ -44,7 +59,7 @@ mod tests {
     use crate::{link_target::PointedRequest, temporal_continuation::append_continuation_link};
     use andromeda_http_headers::media_type::ResponseMediaType;
     use andromeda_ngsi_ld_lexicon::time::date_time::NgsiLdDateTime;
-    use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, window::TimeInterval};
+    use andromeda_ngsi_ld_query::temporal::{continuation::TemporalContinuation, owed_instances::OwedInstances, window::TimeInterval};
     use axum::{
         http::{HeaderValue, StatusCode, header::LINK},
         response::{IntoResponse, Response},
@@ -96,7 +111,7 @@ mod tests {
 
     fn continued(request: &str, next: &TemporalContinuation, media_type: ResponseMediaType) -> Response {
         let mut response = StatusCode::PARTIAL_CONTENT.into_response();
-        append_continuation_link(&mut response, &pointed(request), next, media_type);
+        append_continuation_link(&mut response, &pointed(request), next, None, media_type);
         response
     }
 
@@ -163,6 +178,24 @@ mod tests {
         );
     }
 
+    /// What the page before left owed gives way to what this one does, or to nothing.
+    #[test]
+    fn a_backward_continuation_replaces_what_each_attribute_is_owed() {
+        let next = TemporalContinuation {
+            interval: TimeInterval::Before(at("2020-01-01T01:01:00Z")),
+            last_n: NonZeroU32::new(15),
+        };
+        let owed: OwedInstances = "5 speed|15 fuel @none".parse().expect("a list of owed instances");
+        let request = "/t?lastN=20&pageLastN=20+speed&timerel=before&timeAt=2020-01-01T02:00:00Z";
+        let kept = [("timerel", "before"), ("timeAt", "2020-01-01T01:01:00Z"), ("lastN", "15")];
+        for (owed, listed) in [(Some(&owed), Some(("pageLastN", "5 speed|15 fuel @none"))), (None, None)] {
+            let mut response = StatusCode::PARTIAL_CONTENT.into_response();
+            append_continuation_link(&mut response, &pointed(request), &next, owed, ResponseMediaType::Json);
+            let expected: Vec<(&str, &str)> = kept.into_iter().chain(listed).collect();
+            pretty_assertions::assert_eq!(next_parameters(&response), owned(&expected));
+        }
+    }
+
     /// Clause 6.3.10: the pointer's `type` is the response's media type.
     #[test]
     fn the_pointer_is_typed_as_the_response() {
@@ -196,6 +229,7 @@ mod tests {
             &mut response,
             &pointed("/t?timerel=after&timeAt=2020-01-01T00:00:00Z"),
             &forward(TimeInterval::After(at("2020-01-02T00:00:00Z"))),
+            None,
             ResponseMediaType::Json,
         );
         let values: Vec<&str> = response.headers().get_all(LINK).iter().filter_map(|value| value.to_str().ok()).collect();
@@ -219,6 +253,7 @@ mod tests {
             &mut response,
             &request,
             &forward(TimeInterval::After(at("2020-01-02T00:00:00Z"))),
+            None,
             ResponseMediaType::Json,
         );
         let target = next_target(&response);

@@ -38,7 +38,7 @@ use wiremock::{
 /// page would otherwise hold none
 /// Recorded: clause 6.3.10 defines no request that continues a partial response; Andromeda points a partial retrieve at
 /// one with a rel="next" Link typed as the response, which opens one microsecond past a forward page's last instant and
-/// asks a backward page's continuation for the client's `lastN` less the fewest instances any attribute received
+/// asks a backward page's continuation for the most instances any attribute is still owed of the client's `lastN`
 #[gtest]
 #[tokio::test]
 async fn o_fed_tmp_9020_a_source_cut_inside_an_instant_is_continued_past_the_last_instant_before_it() -> Result<()> {

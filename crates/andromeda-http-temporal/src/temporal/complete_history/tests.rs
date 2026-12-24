@@ -37,7 +37,7 @@ use andromeda_temporal::service::TemporalRange;
 use chrono::{DateTime, Duration, Utc};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
-use std::{collections::HashSet, num::NonZeroU32, slice};
+use std::{num::NonZeroU32, slice};
 
 fn at(raw: &str) -> DateTime<Utc> {
     raw.parse::<NgsiLdDateTime>().expect("a valid instant").get()
@@ -281,6 +281,9 @@ async fn a_page_holding_nothing_before_a_source_stop_ends_just_short_of_it() {
         let warnings = completeness.trim(&mut page, TimeProp::Observed);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(page[0].instance_count(), 0, "{:?}", page[0]);
+        if last_n.is_some() {
+            completeness.owe(last_n);
+        }
         let reported = completeness.range(&page, TimeProp::Observed).expect("a partial response");
         assert_eq!(reported.observed, Some((at(end), at(end))));
         assert_eq!(reported.next, Some(TemporalContinuation { interval: next, last_n }));
@@ -315,6 +318,7 @@ async fn backwards_a_source_stop_after_the_local_one_is_an_exclusive_bound() {
     let warnings = completeness.trim(&mut page, TimeProp::Observed);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(page[0].instance_count(), 1, "{:?}", page[0]);
+    completeness.owe(NonZeroU32::new(49));
     let reported = completeness.range(&page, TimeProp::Observed).expect("a partial response");
     assert_eq!(reported.observed, Some((at("2020-01-01T01:15:00Z"), at("2020-01-01T01:15:00Z"))));
     assert_eq!(
@@ -327,29 +331,6 @@ async fn backwards_a_source_stop_after_the_local_one_is_an_exclusive_bound() {
             last_n: NonZeroU32::new(49),
         })
     );
-}
-
-/// The `speed` stream of dataset `old` lies wholly past the bound, so it was
-/// served nothing and the continuation asks for the whole `lastN` again.
-#[tokio::test]
-async fn a_dataset_stream_the_bound_leaves_empty_counts_as_served_nothing() {
-    let sources = [source(&[range("2020-01-01T02:00:00Z", "2020-01-01T01:10:00Z")]).await];
-    let mut completeness = HistoryCompleteness::of(&params(NonZeroU32::new(50)), None, &sources).expect("a readable window");
-    let mut page = vec![
-        held_history(json!({
-            "id": "urn:ngsi-ld:Vehicle:1",
-            "type": "Vehicle",
-            "https://example.com/speed": [
-                speed("2020-01-01T01:15:00Z"),
-                speed("2020-01-01T01:16:00Z"),
-                {"type": "Property", "value": 2, "observedAt": "2020-01-01T01:05:00Z", "datasetId": "urn:ngsi-ld:Dataset:old"}
-            ]
-        }))
-        .await,
-    ];
-    completeness.trim(&mut page, TimeProp::Observed);
-    let reported = completeness.range(&page, TimeProp::Observed).expect("a partial response");
-    assert_eq!(reported.next.and_then(|next| next.last_n), NonZeroU32::new(50));
 }
 
 /// The instances past the bound are left out, and the range the response
@@ -585,43 +566,20 @@ async fn a_merge_gathering_nothing_whole_keeps_its_completeness() {
     assert!(matches!(completeness, HistoryCompleteness::Local(Some(_))));
 }
 
-/// A source that stops short under `lastN` need not name an attribute whose
-/// instances all lie past its page. The next page asks for as many instances as
-/// the sparsest attribute is owed, all of one the page gives nothing of, and there
-/// is no next page when nothing asked for is left.
+/// The next page is asked for as many instances as the attribute owed the most is, and
+/// a page that owes none ends the history wherever a source stopped.
 #[tokio::test]
-async fn a_page_under_last_n_owes_every_instance_of_an_attribute_it_does_not_name() {
-    let last_n = NonZeroU32::new(50);
+async fn a_page_under_last_n_goes_on_for_what_it_owes() {
     let stop = [source(&[range("2020-01-01T02:00:00Z", "2020-01-01T01:00:00Z")]).await];
-    let (speed, fuel): (AttributeName, AttributeName) = (
-        "https://example.com/speed".parse().expect("a valid name"),
-        "https://example.com/fuel".parse().expect("a valid name"),
-    );
-    let instants = ["2020-01-01T01:05:00Z", "2020-01-01T01:15:00Z"];
-    for (page, past, owed) in [
-        (merged(&instants).await, Some(vec![&speed]), Some(48)),
-        (merged(&instants).await, Some(Vec::new()), Some(48)),
-        (merged(&instants).await, Some(vec![&speed, &fuel]), Some(50)),
-        (merged(&instants).await, None, Some(50)),
-        (
-            vec![held_history(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"})).await],
-            Some(vec![&fuel]),
-            Some(50),
-        ),
-        (
-            vec![held_history(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"})).await],
-            Some(Vec::new()),
-            None,
-        ),
-    ] {
-        let mut completeness = HistoryCompleteness::of(&params(last_n), None, &stop).expect("a readable window");
-        let mut page = page;
+    for owed in [NonZeroU32::new(48), None] {
+        let mut completeness = HistoryCompleteness::of(&params(NonZeroU32::new(50)), None, &stop).expect("a readable window");
+        let mut page = merged(&["2020-01-01T01:05:00Z", "2020-01-01T01:15:00Z"]).await;
         completeness.trim(&mut page, TimeProp::Observed);
-        assert!(completeness.rest_of_last_n(&page, TimeProp::Observed).is_some());
-        let past: Option<HashSet<AttributeName>> = past.map(|names| names.into_iter().cloned().collect());
-        completeness.count_in(past.as_ref(), &page);
-        let next = completeness.range(&page, TimeProp::Observed).and_then(|range| range.next);
-        assert_eq!(next.and_then(|next| next.last_n).map(NonZeroU32::get), owed, "{past:?}");
+        assert!(completeness.bound_of_last_n().is_some());
+        completeness.owe(owed);
+        let range = completeness.range(&page, TimeProp::Observed);
+        assert_eq!(range.is_some(), owed.is_some());
+        assert_eq!(range.and_then(|range| range.next).and_then(|next| next.last_n), owed);
     }
 }
 

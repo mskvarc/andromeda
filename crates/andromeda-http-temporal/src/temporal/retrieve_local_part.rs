@@ -1,13 +1,16 @@
 //! What this broker holds of the entity a distributed retrieval names (clause
 //! 5.7.3.4).
 
-use crate::temporal::{ProblemResponse, ResultInstanceExt, TemporalQueryParameters, retrieve_aggregation::RetrievalRound};
+use crate::temporal::{ProblemResponse, ResultInstanceExt, TemporalQueryParameters, retrieve_aggregation::RetrievalRound, whole_range_cut::WholeRangeCut};
 use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_ngsi_ld_model::temporal::{
     temporal_document::{TemporalDocument, held_versions::HeldVersions},
     temporal_history::TemporalHistory,
 };
-use andromeda_ngsi_ld_query::{projection::expanded_projection::ExpandedProjection, temporal::source_answers::SourceAnswers};
+use andromeda_ngsi_ld_query::{
+    projection::expanded_projection::ExpandedProjection,
+    temporal::{owed_instances::OwedInstances, source_answers::SourceAnswers},
+};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
     error::TemporalError,
@@ -61,6 +64,8 @@ pub(crate) struct LocalHistory {
     pub(crate) scope_in_force: Option<TemporalDocument>,
     /// The range of the page it was read on, when that stops short of the window (clause 6.3.10).
     pub(crate) range: Option<TemporalRange>,
+    /// What that page leaves owed of a `lastN` of the part.
+    pub(crate) owed: Option<OwedInstances>,
     /// The projection the request was read under, when the part was read.
     pub(crate) projection: Option<ExpandedProjection>,
 }
@@ -72,6 +77,7 @@ impl LocalHistory {
             part: RetrievedLocalPart::Held(Box::new(result.history)),
             scope_in_force: None,
             range: result.range,
+            owed: result.owed,
             projection: Some(result.projection),
         }
     }
@@ -82,6 +88,7 @@ impl LocalHistory {
             part,
             scope_in_force: None,
             range: None,
+            owed: None,
             projection: None,
         }
     }
@@ -98,6 +105,22 @@ fn may_be_judged_with_others(params: &TemporalQueryParameters, source_answers: S
 }
 
 impl RetrievalRound<'_> {
+    /// `local`, read again over the part of the window the page `cut` is of where its
+    /// aggregates reach past it: the next page counts what lies past the end of this
+    /// one alone.
+    ///
+    /// # Errors
+    ///
+    /// The failures of [`RetrievalRound::local_history`].
+    pub(super) async fn over_the_page(self, local: RetrievedLocalPart, cut: Option<&WholeRangeCut>) -> Result<RetrievedLocalPart, ProblemResponse> {
+        match (local, cut) {
+            (RetrievedLocalPart::Held(history), Some(cut)) if cut.is_passed_by(&history) => {
+                Ok(self.local_history(cut.params(), SourceAnswers::Held).await?.part)
+            }
+            (local, _) => Ok(local),
+        }
+    }
+
     /// The versions held here of the instances `answered`, what the sources answered, where the local part is in the entity as `local` says and may lack one.
     ///
     /// # Errors

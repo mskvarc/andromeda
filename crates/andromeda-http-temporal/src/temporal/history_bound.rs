@@ -5,6 +5,7 @@ use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, TimeDelta, Utc};
+use std::num::NonZeroU32;
 
 /// Whether the instances at a stop's instant are on the complete side of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,9 +66,9 @@ pub(super) struct HistoryBound {
     /// The registrations of the sources whose exclusive stop is the bound,
     /// which are reported when the stop has to be taken inclusively.
     pub(super) cut_short: Vec<Identifier>,
-    /// The fewest instances the bound admits of any attribute stream of the
-    /// merged history, counted by [`HistoryCompleteness::trim`].
-    pub(super) fewest_served: Option<u64>,
+    /// The most instances any attribute is still owed past a page read backwards,
+    /// once that is settled.
+    pub(super) owed: Option<NonZeroU32>,
 }
 
 impl HistoryBound {

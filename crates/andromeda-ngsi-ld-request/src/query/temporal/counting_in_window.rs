@@ -37,6 +37,7 @@ impl TemporalQueryParameters {
         counting.aggr_group_by = None;
         counting.dataset_id = None;
         counting.last_n = None;
+        counting.page_last_n = None;
         counting
     }
 

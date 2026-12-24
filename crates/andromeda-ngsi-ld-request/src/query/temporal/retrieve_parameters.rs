@@ -9,7 +9,9 @@
 //! `entityMap` flag and its suggested lifetime, which the table leaves out.
 //! The `temporal_linked_retrieval` and `temporal_aggregation_grouping` extensions
 //! add `join`, `joinLevel`, `containedBy` and `aggrGroupBy`, which the
-//! binding's extension gate refuses while they are off. One entity's history
+//! binding's extension gate refuses while they are off. `pageLastN` is no
+//! parameter a client writes: the `next` link of a page under `lastN` carries it.
+//! One entity's history
 //! is no collection clause 4.12 pages, and the operation selects no entity, so
 //! every other parameter of Query Temporal Evolution of Entities is one it does
 //! not define (clause 6.3.20).
@@ -26,7 +28,10 @@ use crate::{
             deserialize_optional_projection_terms,
             deserialize_optional_uri_csv,
         },
-        temporal::{TemporalQueryParameters, deserialization::deserialize_optional_aggr_methods},
+        temporal::{
+            TemporalQueryParameters,
+            deserialization::{deserialize_optional_aggr_methods, deserialize_optional_owed_instances},
+        },
     },
     query_parameter::{QueryParameter, QueryParameterSet},
     query_parameter_set,
@@ -48,7 +53,10 @@ use andromeda_ngsi_ld_query::{
     defined_token::deserialize_optional_token,
     projection::written_projection_term::WrittenProjectionTerm,
     query_flag::deserialize_optional_flag,
-    temporal::aggregation_period::{AggregationPeriod, optional},
+    temporal::{
+        aggregation_period::{AggregationPeriod, optional},
+        owed_instances::OwedInstances,
+    },
 };
 use andromeda_ngsi_ld_representation::join_mode::JoinMode;
 use chrono::{DateTime, Utc};
@@ -75,6 +83,10 @@ pub struct TemporalRetrieveParameters {
     /// How many instances per attribute the response carries (`lastN`).
     #[serde(rename = "lastN", default, deserialize_with = "deserialize_optional_positive_integer")]
     pub last_n: Option<NonZeroU32>,
+    /// The Attributes the earlier pages of a `lastN` still owe instances, each with
+    /// how many, as the `next` link of the page before spells them (`pageLastN`).
+    #[serde(rename = "pageLastN", default, deserialize_with = "deserialize_optional_owed_instances")]
+    pub page_last_n: Option<OwedInstances>,
     /// Attributes the response is narrowed to, comma-separated (`attrs`).
     #[serde(default, deserialize_with = "deserialize_optional_attribute_names")]
     pub attrs: Option<Vec<AttributeName>>,
@@ -140,6 +152,7 @@ query_parameter_set!(TemporalRetrieveParameters {
     EndTimeAt,
     Timeproperty,
     LastN,
+    PageLastN,
     Attrs,
     Pick,
     Omit,
@@ -168,6 +181,7 @@ impl From<TemporalRetrieveParameters> for TemporalQueryParameters {
             .end_time_at(retrieve.end_time_at)
             .timeproperty(retrieve.timeproperty)
             .last_n(retrieve.last_n)
+            .page_last_n(retrieve.page_last_n)
             .attrs(retrieve.attrs)
             .pick(retrieve.pick)
             .omit(retrieve.omit)
@@ -237,6 +251,33 @@ mod tests {
             .admit(TemporalQueryOperation::Retrieve, TemporalJoin::Spec, PERMISSIVE)
             .expect_err("no aggregated values named");
         assert!(matches!(error, ParameterError::AggregationWithoutAggregatedValues), "{error:?}");
+    }
+
+    /// The list the `next` link of a page carries reaches the query model, and a
+    /// value that is no such list is refused.
+    #[test]
+    fn what_the_pages_before_left_owed_is_read() {
+        let query = TemporalQueryParameters::from(params("lastN=15&pageLastN=5+speed%7C15+fuel+@none"));
+        assert_eq!(query.page_last_n.map(|owed| owed.to_string()).as_deref(), Some("5 speed|15 fuel @none"));
+        let refused = serde_urlencoded::from_str::<TemporalRetrieveParameters>("lastN=15&pageLastN=speed").expect_err("no list of counts");
+        assert!(refused.to_string().contains("pageLastN"), "{refused}");
+    }
+
+    /// Only the link of a page writes the list, with the most any Attribute is owed as
+    /// its `lastN`. One a client adds to another request is refused and never passed
+    /// over.
+    #[test]
+    fn a_list_beside_another_last_n_is_refused() {
+        for (query, admitted) in [
+            ("lastN=15&pageLastN=5+speed%7C15+fuel", true),
+            ("lastN=20&pageLastN=5+speed%7C15+fuel", false),
+            ("pageLastN=15+fuel", false),
+        ] {
+            let query = format!("timerel=before&timeAt=2024-01-01T00:00:00Z&{query}");
+            let read = TemporalQueryParameters::from(params(&query)).admit(TemporalQueryOperation::Retrieve, TemporalJoin::Spec, PERMISSIVE);
+            assert_eq!(read.is_ok(), admitted, "{query}");
+            assert!(read.is_ok() || matches!(read, Err(ParameterError::PageLastNMisfit)), "{query}");
+        }
     }
 
     /// The extension members are read here and refused by the binding's gate

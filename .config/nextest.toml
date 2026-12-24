@@ -201,7 +201,10 @@ package(andromeda-test-suite) & binary(~distributed_) & (
   | test(/(^|::)(n_map_qen_9315|n_map_qen_9316|n_map_qen_9317|n_map_qen_9397|n_map_qte_9312|n_map_qte_9313|n_map_qte_9314|n_map_qte_9315)_/)
   | test(/(^|::)(n_map_qte_9397|n_ntf_dlv_7600|n_ntf_trg_6800|n_snp_qry_6402|n_sub_cre_6814|n_sub_upd_6811|n_ten_hdr_7200|n_ten_iso_6001|o_fed_dsc_7400)_/)
   | test(/(^|::)(o_fed_dsc_7401|o_fed_dsc_7402|o_fed_dsc_7403|o_snp_qry_6403)_/)
-  | test(/(^|::)(n_css_qry_7600|n_sub_cre_6811|n_sub_cre_8001|n_sub_qry_9119)_/)
+  | test(/(^|::)(n_css_qry_7600|n_sub_cre_6811|n_sub_cre_7660|n_sub_cre_8001|n_sub_qry_9119)_/)
+  | test(/(^|::)(n_fed_mod_9865|n_fed_mod_9871|n_fed_tmp_7543|n_fed_tmp_7546|n_fed_tmp_7547|n_fed_tmp_7548|n_fed_tmp_7549|n_fed_tmp_7552)_/)
+  | test(/(^|::)(n_fed_tmp_7553|n_fed_tmp_7554|n_fed_tmp_7680|n_fed_tmp_7682|n_fed_tmp_7700|n_fed_tmp_7701|n_fed_tmp_7702|n_fed_tmp_7703)_/)
+  | test(/(^|::)(n_fed_tmp_7704|n_fed_tmp_7706)_/)
 )'''
 test-group = 'private-tenants'
 

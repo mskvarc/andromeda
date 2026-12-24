@@ -89,6 +89,8 @@ pub mod merged_parts;
 /// Reading one written attribute instance as the observation a history row records.
 pub mod observed_instance;
 pub mod outcome;
+/// The names of the Attributes the pages of a `lastN` still owe instances.
+pub mod owed_names;
 pub mod port;
 /// How the text of one temporal request is read.
 pub mod query_reading;

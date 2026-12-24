@@ -168,6 +168,11 @@ impl TemporalQueryParameters {
         // define is refused here rather than during deserialisation, where the
         // error type would have been lost.
         self.parse_format()?;
+        // The link of a page writes the most instances any Attribute is owed as its
+        // `lastN`, so a list beside another one is no such link's.
+        if self.page_last_n.as_ref().is_some_and(|owed| self.last_n != Some(owed.most())) {
+            return Err(ParameterError::PageLastNMisfit);
+        }
         // Table 6.18.3.2-1: with `type=*`, "local is implicitly set to true and
         // shall not be explicitly set to false".
         require_wildcard_locality(self.local, self.entity_type.as_ref(), &self.entity_selectors)?;

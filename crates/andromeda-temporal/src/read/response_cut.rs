@@ -3,9 +3,10 @@
 //!
 //! The cut fixes where the response's `Content-Range` ends. The continuation
 //! also needs what the cut left each attribute stream: a backward page asks
-//! the next one for the rest of the client's `lastN`, which is counted from
-//! the sparsest stream. That count is taken over the pages before the cut
-//! drops anything, since a stream the cut emptied leaves the page entirely.
+//! the next one for the rest of the client's `lastN`. A retrieval says what
+//! every stream is owed; a query, whose pages no request continues, counts the
+//! sparsest one. Either count is taken over the pages before the cut drops
+//! anything, since a stream the cut emptied leaves the page entirely.
 
 use crate::{
     read::{aggregated_page::EntityAggregationPage, rendered_entity::EntityHistoryPage},
@@ -14,9 +15,12 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
 use andromeda_ngsi_ld_query::temporal::{
     continuation::{PageEdge, TemporalContinuation},
+    instance_page::PageDirection,
+    owed_instances::OwedInstances,
     window::TimeInterval,
 };
 use andromeda_ngsi_ld_render::temporal::{history_row::TimeRange, page_cut::PageCut};
+use std::num::NonZeroU32;
 
 /// The cut every entity of a partial response is made at, with what it
 /// served.
@@ -71,13 +75,33 @@ impl ResponseCut {
     }
 
     /// The range a response of `interval` carrying `observed` reports under
-    /// this cut, with the request that continues it.
+    /// this cut, with the request that continues it for what the sparsest stream is
+    /// still owed.
     pub(crate) fn range(self, interval: TimeInterval, observed: Option<TimeRange>) -> TemporalRange {
+        let owed = match self.cut.direction {
+            PageDirection::Forward => None,
+            PageDirection::Backward { requested } => self
+                .fewest_served
+                .and_then(|served| u64::from(requested.get()).checked_sub(served))
+                .and_then(|left| NonZeroU32::new(u32::try_from(left).ok()?)),
+        };
+        self.continued(interval, observed, owed)
+    }
+
+    /// The range a response of `interval` carrying `observed` reports under
+    /// this cut, with the request that continues it for what `owed` lists.
+    pub(crate) fn range_owing(self, interval: TimeInterval, observed: Option<TimeRange>, owed: Option<&OwedInstances>) -> TemporalRange {
+        self.continued(interval, observed, owed.map(OwedInstances::most))
+    }
+
+    /// The range of a response, continued by the request for the `owed` instances of
+    /// a backward page.
+    fn continued(self, interval: TimeInterval, observed: Option<TimeRange>, owed: Option<NonZeroU32>) -> TemporalRange {
         TemporalRange {
             interval,
             observed,
             direction: self.cut.direction,
-            next: TemporalContinuation::following(interval, self.cut.direction, self.edge, self.fewest_served),
+            next: TemporalContinuation::following(interval, self.cut.direction, self.edge, owed),
         }
     }
 }

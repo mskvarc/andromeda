@@ -61,7 +61,7 @@ impl TemporalDocument {
     /// Keep, of every attribute the time axis places, as many of its most recent
     /// instances on `timeproperty` as `room` gives for it, in ascending order of
     /// it.
-    fn keep_most_recent(&mut self, timeproperty: TimeProp, room: impl Fn(&AttributeName) -> usize) {
+    pub fn keep_most_recent(&mut self, timeproperty: TimeProp, room: impl Fn(&AttributeName) -> usize) {
         self.reshape_axis_instances(|name, instances| {
             instances.retain(|instance| instance.instant_on(timeproperty).is_some());
             instances.sort_by_key(|instance| Reverse(instance.instant_on(timeproperty)));

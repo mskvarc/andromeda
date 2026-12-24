@@ -11,7 +11,7 @@ use crate::temporal::{
     aggregated_entity::AggregatedTemporalEntity,
     temporal_document::{MergeMode, TemporalDocument, held_versions::HeldVersions},
 };
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_query::temporal::{aggregation_period::AggregationPeriod, window::TemporalWindow};
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
@@ -163,6 +163,16 @@ impl TemporalHistory {
     pub fn keep_last(&mut self, timeproperty: TimeProp, last_n: NonZeroU32) {
         match self {
             TemporalHistory::Instances(document) => document.keep_last(timeproperty, last_n),
+            TemporalHistory::Aggregates(_) => {}
+        }
+    }
+
+    /// Keep, for every attribute, as many of the instances with the most recent
+    /// instant on `timeproperty` as `room` gives for it. An aggregate has no instance
+    /// to keep.
+    pub fn keep_most_recent(&mut self, timeproperty: TimeProp, room: impl Fn(&AttributeName) -> usize) {
+        match self {
+            TemporalHistory::Instances(document) => document.keep_most_recent(timeproperty, room),
             TemporalHistory::Aggregates(_) => {}
         }
     }

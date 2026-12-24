@@ -49,6 +49,7 @@ use andromeda_ngsi_ld_query::{
     scope::scope_query::ScopeQuery,
     temporal::{
         aggregation_period::{AggregationPeriod, optional},
+        owed_instances::OwedInstances,
         window::TimeInterval,
     },
     type_selection::TypeSelection,
@@ -88,6 +89,8 @@ pub mod latest_before;
 pub mod latest_in_window;
 /// The operations a temporal query parameter set is read for.
 pub mod operation;
+/// The retrieval a page of a `lastN` is gathered with.
+pub mod paged_last_n;
 /// The URL parameters the POST binding carries beside its clause 5.2.23 body.
 pub mod post_parameters;
 /// The parameters of the single-entity temporal retrieval.
@@ -150,6 +153,11 @@ pub struct TemporalQueryParameters {
     /// "Positive integer", so `lastN=0` fails to decode as `BadRequestData`.
     #[serde(rename = "lastN", default, deserialize_with = "deserialize_optional_positive_integer")]
     pub last_n: Option<NonZeroU32>,
+    /// The Attributes the earlier pages of a retrieval's `lastN` still owe instances,
+    /// each with how many. No query is paged so, and serde skips it: the retrieval's
+    /// own parameters carry it here.
+    #[serde(skip)]
+    pub page_last_n: Option<OwedInstances>,
     /// The representation the response uses (clause 4.5.1 `format`).
     pub format: Option<WrittenValue<TemporalFormat>>,
     /// Typed temporal representation and system-attribute options (`options`).

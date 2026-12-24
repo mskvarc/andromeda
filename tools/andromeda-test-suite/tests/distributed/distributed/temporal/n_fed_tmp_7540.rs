@@ -22,7 +22,7 @@ const SOURCE_PATH: &str = "/a/ngsi-ld/v1/temporal/entities";
 /// Query and Retrieve Temporal Evolution under lastN=50, which the source answers 206 down to 12:00, answer 206 with both
 /// Rooms, a count of 2 and the humidity of Room 1 without a value. Without lastN, where the source answers 200, they answer
 /// 200 with Room 1 alone, a count of 1 and no humidity. Each sends the source one request, with and without
-/// `splitEntities`
+/// `splitEntities`, and the Retrieve that is answered 206 one more, which the source finds nothing for
 /// Clause: 5.7.4.4, 5.7.3.4, 6.3.10, 6.3.13
 /// Recorded: an entity whose time series "does not include data corresponding to the temporal query interval [...] shall not
 /// appear in the final result set". An answer that is whole says so of one it gives no instance of, and one that stops
@@ -79,7 +79,9 @@ async fn n_fed_tmp_7540_a_source_names_what_lies_past_its_page_and_not_what_it_h
         }
         let asking = [WINDOW.as_slice(), last_n].concat();
         let answer = raw_temporal::retrieve(&broker, &rooms[0].id, &asking).await?;
-        asked.1 += 1;
+        // An answer that stops short need not name everything that lies past it, so the source is asked for the latest
+        // instances there.
+        asked.1 += if status == StatusCode::PARTIAL_CONTENT { 2 } else { 1 };
         expect_that!(answer.status(), eq(status), "{asking:?}");
         if held == 2 {
             expect_that!(answer.body(), json_exists("$.humidity"), "{asking:?}");

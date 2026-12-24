@@ -159,7 +159,7 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     };
     let sources = TemporalForwarding::new(&state.forwarding, &admitted, &headers, split, shape.reach(read_scope));
     let gathering = GatheringRequest::new(&target, &params, &context, admitted.language.targeting, &uri);
-    let mut forwarded = first_answers(service, sources, shape, scope, gathering).await?;
+    let mut forwarded = Box::pin(first_answers(service, sources, shape, scope, gathering)).await?;
     refuse_unrecorded(service, sources, gathering, forwarded.as_mut()).await?;
     let forwarded = forwarded;
     let in_effect = gather_in_effect(sources, service, gathering, filtering, forwarded.as_ref()).await?;

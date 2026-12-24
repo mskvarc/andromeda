@@ -38,8 +38,8 @@ use crate::temporal::{
 };
 use andromeda_federation::{incomplete_answer::history_cut_short, outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_http_headers::{ngsild_content_range::NgsiLdContentRange, ngsild_warning::NgsiLdWarning};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
+use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::temporal::{
     continuation::{PageEdge, TemporalContinuation},
     contributed_entities::ContributedEntities,
@@ -49,7 +49,7 @@ use andromeda_ngsi_ld_query::temporal::{
 use andromeda_ngsi_ld_render::temporal::page_cut::PageCut;
 use andromeda_temporal::{error::TemporalError, service::TemporalRange};
 use chrono::{DateTime, Utc};
-use std::collections::HashSet;
+use std::num::NonZeroU32;
 
 /// How complete the history a federated temporal read answers with is.
 #[derive(Debug)]
@@ -145,7 +145,7 @@ impl HistoryCompleteness {
             direction,
             stop,
             cut_short,
-            fewest_served: None,
+            owed: None,
         }))
     }
 
@@ -207,15 +207,20 @@ impl HistoryCompleteness {
     /// Leave out of every merged entity the instances past the bound the
     /// history is complete up to, and return the clause 6.3.17 warnings of
     /// the sources whose stop had to be taken inclusively.
-    ///
-    /// The bound is settled here, against the histories it trims: an
-    /// aggregated merge takes every stop inclusively, unless it is where the
-    /// window opens, which ends no period and leaves the merge whole. An exclusive
-    /// stop that
-    /// would leave no instance is taken inclusively unless there is none at it
-    /// and the page advances without one, and the fewest instances it admits of
-    /// any stream are counted before anything is left out.
     pub(crate) fn trim(&mut self, entities: &mut [TemporalHistory], timeproperty: TimeProp) -> Vec<NgsiLdWarning> {
+        let warnings = self.settle(entities, timeproperty);
+        self.cut(entities, timeproperty);
+        warnings
+    }
+
+    /// Settle the bound against `entities`, the histories it trims, and return the
+    /// clause 6.3.17 warnings of the sources whose stop had to be taken inclusively.
+    ///
+    /// An aggregated merge takes every stop inclusively, unless it is where the
+    /// window opens, which ends no period and leaves the merge whole. An exclusive
+    /// stop that would leave no instance is taken inclusively unless there is none
+    /// at it and the page advances without one.
+    pub(crate) fn settle(&mut self, entities: &[TemporalHistory], timeproperty: TimeProp) -> Vec<NgsiLdWarning> {
         let HistoryCompleteness::UpTo(bound) = self else {
             return Vec::new();
         };
@@ -239,49 +244,38 @@ impl HistoryCompleteness {
             }
             (MergedForm::Instances, StopSide::Exclusive) | (MergedForm::Instances | MergedForm::Periods, StopSide::Inclusive) => {}
         }
-        bound.fewest_served = entities
-            .iter()
-            .filter_map(|entity| entity.fewest_stream_instances(timeproperty, |instant| bound.admits(instant)))
-            .min()
-            .map(|fewest| u64::try_from(fewest).unwrap_or(u64::MAX));
-        for entity in entities {
-            entity.retain_instants(timeproperty, |instant| bound.admits(instant));
-        }
         warnings
     }
 
-    /// The part of the window a `page` read backwards leaves to the next one, and
-    /// `None` where it leaves none, is read forwards, or gives each attribute it
-    /// names nothing already.
-    pub(crate) fn rest_of_last_n(&self, page: &[TemporalHistory], timeproperty: TimeProp) -> Option<TimeInterval> {
-        match self {
-            HistoryCompleteness::UpTo(bound) if bound.fewest_served != Some(0) => match bound.direction {
-                PageDirection::Forward => None,
-                PageDirection::Backward { .. } => bound.interval.preceding(bound.served_span(page, timeproperty).0),
-            },
-            HistoryCompleteness::Local(_) | HistoryCompleteness::Complete | HistoryCompleteness::UpTo(_) => None,
+    /// Leave out of `entities` the instances past the settled bound.
+    pub(crate) fn cut(&self, entities: &mut [TemporalHistory], timeproperty: TimeProp) {
+        if let HistoryCompleteness::UpTo(bound) = self {
+            for entity in entities {
+                entity.retain_instants(timeproperty, |instant| bound.admits(instant));
+            }
         }
     }
 
-    /// Count in the attributes `past` that hold an instance in the rest of the
-    /// window, `None` where that isn't known. One the `page` doesn't name received
-    /// nothing, and a page that names none has all there is when nothing is past it.
-    ///
-    /// Clause 6.3.10 has a page say how far into the history it reaches, and
-    /// nothing of an attribute it gives no instance of.
-    pub(crate) fn count_in(&mut self, past: Option<&HashSet<AttributeName>>, page: &[TemporalHistory]) {
-        let HistoryCompleteness::UpTo(bound) = self else {
-            return;
-        };
-        let named: HashSet<&AttributeName> = page
-            .iter()
-            .filter_map(TemporalHistory::instances)
-            .flat_map(TemporalDocument::named_attributes)
-            .collect();
-        match past {
-            Some(past) if past.is_empty() && named.is_empty() => *self = HistoryCompleteness::Complete,
-            Some(past) if past.iter().all(|name| named.contains(name)) => {}
-            Some(_) | None => bound.fewest_served = Some(0),
+    /// The bound of a page read backwards, whose `lastN` the pages after it go on
+    /// with; `None` for any other history.
+    pub(super) const fn bound_of_last_n(&self) -> Option<&HistoryBound> {
+        match self {
+            HistoryCompleteness::UpTo(bound) => match bound.direction {
+                PageDirection::Backward { .. } => Some(bound),
+                PageDirection::Forward => None,
+            },
+            HistoryCompleteness::Local(_) | HistoryCompleteness::Complete => None,
+        }
+    }
+
+    /// Continue the page with a request for the `owed` instances of the attribute
+    /// that is owed the most, or with none where nothing is owed: the page then ends
+    /// the history.
+    pub(super) fn owe(&mut self, owed: Option<NonZeroU32>) {
+        match (self, owed) {
+            (HistoryCompleteness::UpTo(bound), Some(owed)) => bound.owed = Some(owed),
+            (completeness @ HistoryCompleteness::UpTo(_), None) => *completeness = HistoryCompleteness::Complete,
+            (HistoryCompleteness::Local(_) | HistoryCompleteness::Complete, _) => {}
         }
     }
 
@@ -299,7 +293,7 @@ impl HistoryCompleteness {
                     PageDirection::Forward => most,
                     PageDirection::Backward { .. } => least,
                 };
-                let next = TemporalContinuation::following(bound.interval, bound.direction, form.edge(edge), bound.fewest_served);
+                let next = TemporalContinuation::following(bound.interval, bound.direction, form.edge(edge), bound.owed);
                 Some(TemporalRange {
                     interval: bound.interval,
                     observed: Some((least, most)),
@@ -335,7 +329,7 @@ fn bounded_at(interval: TimeInterval, stop: Option<(PageDirection, Stop)>) -> Hi
             direction,
             stop,
             cut_short: Vec::new(),
-            fewest_served: None,
+            owed: None,
         })
     })
 }

@@ -30,6 +30,7 @@ use andromeda_ngsi_ld_query::{
     temporal::{
         continuation::TemporalContinuation,
         instance_page::{InstancePage, PageDirection},
+        owed_instances::OwedInstances,
         window::TimeInterval,
     },
 };
@@ -98,6 +99,9 @@ pub struct TemporalReadResult {
     pub history: TemporalHistory,
     /// Range metadata, present when the response is a partial page.
     pub range: Option<TemporalRange>,
+    /// What the pages that follow this one owe each attribute of a `lastN`, by its
+    /// expanded name; `None` when they owe none.
+    pub owed: Option<OwedInstances>,
     /// The request's clause 4.21 projection, expanded, which narrows the
     /// members the response writes of the entity.
     pub projection: ExpandedProjection,

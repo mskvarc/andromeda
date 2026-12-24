@@ -100,6 +100,10 @@ pub enum ParameterError {
     /// pagination, and an attempt to use a different one is a `BadRequestData`.
     #[error("the page pointer belongs to a walk under another @context; follow it with the @context the walk started with")]
     PageContextChanged,
+    /// `pageLastN` was sent beside another `lastN` than the `next` link of a page
+    /// writes with it, or lists an Attribute the request's `attrs` leaves out.
+    #[error("pageLastN is part of the next link of a page and does not fit the lastN and attrs of the request")]
+    PageLastNMisfit,
     /// A continued `cursor` was requested over another query than the one its
     /// pointer was issued for, or without the digest of that query: the
     /// position belongs to another walk's result, and following it here would
