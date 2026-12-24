@@ -103,6 +103,7 @@ pub(super) async fn with_unaggregated_parts(
         }
         // The latest instances are of every dataset, so an answer is silent of an attribute only past its cut.
         let open = undecided_entities(service, (sources.split, DatasetKeeping::Sources), request, &latest).await?;
+        Box::pin(history.evidence.note_latest(service, sources.split, query, &latest.sources)).await?;
         join_latest(&mut history, latest, query.params);
         let joined = unaggregated_entities(&history.sources).filter(|entity_id| open.contains(*entity_id));
         history.undecided.extend(joined.cloned()); // clone: the set outlives the answers it is read from

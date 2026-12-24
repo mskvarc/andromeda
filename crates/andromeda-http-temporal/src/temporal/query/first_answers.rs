@@ -16,6 +16,7 @@ use crate::temporal::{
     query::{
         forwarding::{ForwardedHistory, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
+        part_evidence::PartEvidence,
         selecting_instances::{join_selecting_instances, set_selecting_instances_apart},
         split_contribution::ContributionShape,
         unaggregated_parts::with_unaggregated_parts,
@@ -49,6 +50,7 @@ pub(crate) async fn first_answers(
             let answered = forward_temporal_history(sources, scope, target, &asked, query.context, query.instance).await?;
             match answered {
                 Some(mut history) => {
+                    history.evidence = PartEvidence::of(&history.sources, &asked);
                     history.unjudged = match AggregateGap::of(query.params, sources.split) {
                         AggregateGap::Closed | AggregateGap::Refusal => Vec::new(),
                         AggregateGap::Omission => {
@@ -78,7 +80,7 @@ pub(crate) async fn first_answers(
             answered
         }
     };
-    let mut answered = with_unaggregated_parts(service, sources, request, (shape, keeping), answered).await?;
+    let mut answered = Box::pin(with_unaggregated_parts(service, sources, request, (shape, keeping), answered)).await?;
     if let Some(history) = &mut answered {
         if let (ContributionShape::HubAggregated(AggregationGathering::OverlapsAgain), DatasetKeeping::SourcesBesideSelection) = (shape, keeping) {
             set_selecting_instances_apart(service, request, history).await?;

@@ -3,22 +3,15 @@ use crate::{
         TemporalQueryParameters,
         query::{
             forwarding::ForwardedHistory,
-            hub_aggregation::{
-                HubAggregates,
-                asked_documents,
-                entities_asked_again,
-                overlapping_entities,
-                parts_by_entity,
-                parts_past_the_cut,
-                with_local_parts,
-            },
+            hub_aggregation::{HubAggregates, name_by_every_part, parts_past_the_cut, with_local_parts},
             key_instances::GatheredKeys,
             merged_history::MergedTemporalHistory,
+            second_round::SecondRound,
         },
     },
     test_history::{held_aggregates, held_history},
 };
-use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
+use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage, split_entities::SplitEntities, temporal_result::SourceNarrowing};
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
@@ -67,41 +60,6 @@ fn ids_of(entities: &[TemporalHistory]) -> Vec<String> {
     entities.iter().filter_map(|entity| entity.id().map(ToString::to_string)).collect()
 }
 
-/// Clause 5.7.4.4 merges every part into one entity before aggregating it: an
-/// entity held locally and by a source, or by two sources, is held in more
-/// than one part, and one only the local read or only one source holds is not.
-#[tokio::test]
-async fn an_entity_two_parts_hold_overlaps_and_one_a_single_part_holds_does_not() {
-    let local = HashSet::from([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")]);
-    let sources = vec![
-        answered(vec![vehicle(2, &[3]).await, vehicle(3, &[4]).await]),
-        answered(vec![vehicle(3, &[5]).await, vehicle(4, &[6]).await]),
-    ];
-    pretty_assertions::assert_eq!(
-        overlapping_entities(&local, &sources),
-        vec![id("urn:ngsi-ld:Vehicle:2"), id("urn:ngsi-ld:Vehicle:3")]
-    );
-}
-
-/// A part is a holder, not an answered element: one source naming an entity
-/// twice still holds one part of it.
-#[tokio::test]
-async fn one_source_naming_an_entity_twice_holds_one_part_of_it() {
-    let sources = vec![answered(vec![vehicle(5, &[1]).await, vehicle(5, &[2]).await])];
-    pretty_assertions::assert_eq!(overlapping_entities(&HashSet::new(), &sources), Vec::<Identifier>::new());
-}
-
-/// Three sources holding the same entity make it one overlap, named once.
-#[tokio::test]
-async fn an_entity_three_sources_hold_is_named_once() {
-    let sources = vec![
-        answered(vec![vehicle(6, &[1]).await]),
-        answered(vec![vehicle(6, &[2]).await]),
-        answered(vec![vehicle(6, &[3]).await]),
-    ];
-    pretty_assertions::assert_eq!(overlapping_entities(&HashSet::new(), &sources), vec![id("urn:ngsi-ld:Vehicle:6")]);
-}
-
 /// The aggregates of the vehicle `number`, as a source answers them.
 fn aggregated_vehicle(number: u32) -> TemporalHistory {
     held_aggregates(&json!({
@@ -115,31 +73,6 @@ fn aggregated_vehicle(number: u32) -> TemporalHistory {
 /// none of it.
 fn vehicle_without_an_aggregate(number: u32) -> TemporalHistory {
     held_aggregates(&json!({"id": format!("urn:ngsi-ld:Vehicle:{number}"), "type": "Vehicle"}))
-}
-
-/// A source's aggregates are the entity's while no other part exists, none at
-/// all included; an entity its source did not aggregate is asked for its
-/// instances like one several parts hold, one whose requested Attribute its
-/// aggregates leave unjudged too, and named once when it is several of them.
-#[tokio::test]
-async fn an_entity_its_source_did_not_aggregate_or_judge_is_asked_again_beside_the_overlapping_ones() {
-    let local = HashSet::from([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:3")]);
-    let sources = vec![answered(vec![
-        aggregated_vehicle(1),
-        aggregated_vehicle(2),
-        vehicle(3, &[1]).await,
-        vehicle(4, &[1]).await,
-        aggregated_vehicle(5),
-        vehicle_without_an_aggregate(6),
-    ])];
-    let answered = ForwardedHistory {
-        unjudged: vec![id("urn:ngsi-ld:Vehicle:5"), id("urn:ngsi-ld:Vehicle:1")],
-        ..ForwardedHistory::answered_by(sources)
-    };
-    pretty_assertions::assert_eq!(
-        entities_asked_again(&local, &answered, &TemporalQueryParameters::default()),
-        [1, 3, 4, 5].map(|number| id(&format!("urn:ngsi-ld:Vehicle:{number}")))
-    );
 }
 
 /// The latest instance that selects an entity its aggregates say nothing of
@@ -173,7 +106,8 @@ async fn an_instance_of_a_named_dataset_alone_is_aggregated_past_a_cut_or_asked_
         };
         let parts = parts_past_the_cut(&answered, &params, |_| false);
         pretty_assertions::assert_eq!(parts.into_iter().map(|(entity_id, _)| entity_id).collect::<Vec<_>>(), vehicles(&past_the_cut));
-        pretty_assertions::assert_eq!(entities_asked_again(&HashSet::new(), &answered, &params), vehicles(&asked_again));
+        let asked: HashSet<Identifier> = vehicles(&asked_again).into_iter().collect();
+        pretty_assertions::assert_eq!(SecondRound::of(&HashSet::new(), HashSet::new(), &answered, &params).into_entities(), asked);
     }
 }
 
@@ -196,7 +130,10 @@ async fn an_entity_without_an_aggregate_is_aggregated_over_what_it_holds_past_th
         parts.into_iter().map(|(entity_id, _)| entity_id).collect::<Vec<_>>(),
         vec![id("urn:ngsi-ld:Vehicle:2")]
     );
-    pretty_assertions::assert_eq!(entities_asked_again(&HashSet::new(), &history, &params), Vec::<Identifier>::new());
+    pretty_assertions::assert_eq!(
+        SecondRound::of(&HashSet::new(), HashSet::new(), &history, &params).into_entities(),
+        HashSet::new()
+    );
 }
 
 /// The instances that told of an unaggregated entity are no aggregate, and
@@ -224,29 +161,6 @@ async fn an_unaggregated_entity_that_could_not_be_aggregated_here_leaves_the_mer
     pretty_assertions::assert_eq!(
         ids_of(&merged.entities),
         vec!["urn:ngsi-ld:Vehicle:2", "urn:ngsi-ld:Vehicle:3", "urn:ngsi-ld:Vehicle:5"]
-    );
-}
-
-/// Every source's document of an entity joins that entity's part list, in the
-/// order the sources answered, whatever order the entities came in.
-#[tokio::test]
-async fn the_documents_of_each_entity_are_gathered_under_it() {
-    let documents = vec![
-        document(vehicle(2, &[1, 2]).await),
-        document(vehicle(1, &[3]).await),
-        document(vehicle(2, &[4, 5, 6]).await),
-    ];
-    let parts = parts_by_entity(documents.into_iter());
-    let gathered: Vec<(String, Vec<usize>)> = parts
-        .iter()
-        .map(|(entity_id, documents)| (entity_id.to_string(), documents.iter().map(TemporalDocument::instance_count).collect()))
-        .collect();
-    pretty_assertions::assert_eq!(
-        gathered,
-        vec![
-            (String::from("urn:ngsi-ld:Vehicle:1"), vec![1]),
-            (String::from("urn:ngsi-ld:Vehicle:2"), vec![2, 3]),
-        ]
     );
 }
 
@@ -304,14 +218,29 @@ async fn only_an_entity_the_local_read_returned_joins_its_local_part() {
     );
 }
 
-/// A source asked again for the overlapping entities may answer others besides; only the entities asked for are
-/// aggregated here, so none the client's query did not select joins the response.
-#[tokio::test]
-async fn only_the_entities_asked_again_are_taken_from_the_second_round() {
-    let sources = vec![answered(vec![vehicle(1, &[1, 2]).await, vehicle(2, &[3]).await])];
-    let asked_for = id("urn:ngsi-ld:Vehicle:2");
-    let taken: Vec<String> = asked_documents(sources, HashSet::from([&asked_for]))
-        .filter_map(|document| document.id().map(ToString::to_string))
-        .collect();
-    pretty_assertions::assert_eq!(taken, vec![String::from("urn:ngsi-ld:Vehicle:2")]);
+/// Clause 4.16: whatever is given for an id is "part of the same Entity, regardless
+/// of the Entity Type(s) specified". Clause 5.7.4.4 leaves a part without data of
+/// the interval out, and the type it names with it.
+#[test]
+fn an_entity_aggregated_here_is_named_by_the_parts_that_were_not_asked_for() {
+    let typed = |kind: &str, aggregated: bool| {
+        let mut vehicle = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": ["Vehicle", kind]});
+        if aggregated {
+            vehicle["load"] = json!({"type": "Property", "totalCount": [[1, "2024-01-01T00:00:00Z", "2024-01-01T01:00:00Z"]]});
+        }
+        held_aggregates(&vehicle)
+    };
+    let history = ForwardedHistory::answered_by(vec![answered(vec![typed("Lorry", true)]), answered(vec![typed("Ferry", false)])]);
+    let named_under = |raw: &str| {
+        let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+        let mut entities = vec![aggregated_vehicle(1)];
+        let narrowing = SourceNarrowing::of(&params, SplitEntities::Split).expect("the window reads back");
+        name_by_every_part(&mut entities, &history, narrowing);
+        let Some(TemporalHistory::Aggregates(entity)) = entities.pop() else {
+            panic!("the vehicle is aggregated");
+        };
+        entity.type_.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let window = "timerel=after&timeAt=2023-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=totalCount&attrs=speed";
+    pretty_assertions::assert_eq!(named_under(window), ["Vehicle", "Lorry"]);
 }

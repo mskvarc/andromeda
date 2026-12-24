@@ -88,6 +88,7 @@ pub(crate) fn merge_forwarded_history(
         undecided: _,
         past_the_cut: _,
         latest_instants: _,
+        evidence: _,
     } = history;
     let warnings = collect_temporal_warnings(&sources);
     let contributions: Vec<SourceContribution> = temporal_contributions_of(&sources).collect();

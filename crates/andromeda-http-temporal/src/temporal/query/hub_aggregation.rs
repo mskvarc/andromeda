@@ -10,30 +10,31 @@
 //! included, and replaces the merge of its holders' aggregates. The
 //! deployment's [`AggregationGathering`] decides how those entities are found:
 //! every entity a source answered, its instances asked in the one forwarded
-//! round, or only the entities more than one part answered, their instances
-//! asked in a second round. The second round also asks for the entities a
-//! source holds and did not aggregate, and for those whose aggregates say too
-//! little of a requested Attribute to judge it. An entity whose aggregates stop
-//! short of every Attribute the query asks for is aggregated over the latest
-//! instance that showed each, which lies past the page: the response names the
-//! Attribute as the store names one of an entity held here, and the next page
-//! holds its values. The second round asks for the entities of the page the client
-//! asked for alone, so what it gathers grows with that page and not with the
-//! entities a source holds. Where a projection may leave an entity out once it is
-//! aggregated, it asks for all of them, up to the instances one request gathers. One the list selects by an instance of a dataset the query
+//! round, or only the entities more than one part holds something of that the
+//! query reads, their instances asked in a second round. The second round also
+//! asks for the entities a source holds and did not aggregate, and for those whose
+//! aggregates say too little of a requested Attribute to judge it. An entity whose
+//! aggregates stop short of every Attribute the query asks for is aggregated over
+//! the latest instance that showed each, which lies past the page: the response
+//! names the Attribute as the store names one of an entity held here, and the next
+//! page holds its values. The second round asks for the entities of the page the
+//! client asked for alone, so what it gathers grows with that page and not with
+//! the entities a source holds. Where a projection may leave an entity out once it
+//! is aggregated, it asks for all of them, up to the instances one request
+//! gathers. One the list selects by an instance of a dataset the query
 //! does not name has nothing to aggregate.
 
 use crate::temporal::{
     ProblemResponse,
     ResultInstanceExt,
     TemporalQueryParameters,
-    collect_temporal_warnings,
     query::{
-        forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
+        forwarding::{ForwardedHistory, TemporalForwarding},
         hub_aggregates::HubAggregates,
         in_effect_gathering::{GatheringRequest, instance_documents},
         key_instances::GatheredKeys,
         local_parts::LocalParts,
+        second_round::{SecondRound, entities_cut_short, of_named_datasets, parts_by_entity},
         split_contribution::ContributionShape,
         unaggregated_parts::unaggregated_entities,
     },
@@ -41,24 +42,24 @@ use crate::temporal::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{
     aggregation_gathering::AggregationGathering,
-    outcome::ForwardedTemporalEntities,
-    source_reach::SourceReach,
-    split_entities::SplitEntities,
+    temporal_result::{SourceNarrowing, joining_entities},
 };
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::{dataset_selector::DatasetFilter, temporal::scope_standing::ScopeStanding};
+use andromeda_ngsi_ld_model::{
+    entity_type::EntityTypeValue,
+    temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
+};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
-    dataset_narrowing::named_instances,
+    error::TemporalError,
     instance_narrowing::InstanceNarrowing,
     merged_parts::EntityParts,
     query_reading::QueryReading,
     service::TemporalService,
 };
 use axum::http::Uri;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Aggregate here the entities the gathering of `shape` selects (every entity
 /// a source answered, or only those held in more than one part), taking them
@@ -100,9 +101,11 @@ pub(crate) async fn aggregate_at_hub(
             Vec::new(),
         ),
         AggregationGathering::OverlapsAgain => {
-            let mut asked = entities_asked_again(&held, history, request.query.params);
-            local.leave_refused_to_their_page(asked.extract_if(.., |entity_id| off_the_page(entity_id)));
-            regather(sources, &history.failing, request, asked).await?
+            // clone: the round outlives the refused parts it is read from
+            let refused = local.refused.iter().map(|part| part.entity_id.clone()).collect();
+            let mut round = SecondRound::of(&held, refused, history, request.query.params);
+            local.leave_refused_to_their_page(round.leave_out(off_the_page));
+            round.gather(sources, request).await?
         }
     };
     // clone: the set outlives the parts, which the ones past the cut join
@@ -137,9 +140,19 @@ pub(crate) async fn aggregate_at_hub(
         context: query.context,
         language_targeting: query.language_targeting,
     };
-    let (entities, rendering_warnings) =
+    let (mut entities, rendering_warnings) =
         render_merged_instances(service, target, query.params, reading, parts, InstanceNarrowing::ByEachHolder, query.instance).await?;
     warnings.extend(rendering_warnings);
+    match gathering {
+        AggregationGathering::EveryInstance => {}
+        AggregationGathering::OverlapsAgain => {
+            let narrowing = SourceNarrowing::of(query.params, sources.split)
+                .map_err(TemporalError::from)
+                .with_instance(query.instance)?;
+            name_by_every_part(&mut entities, history, narrowing);
+        }
+    }
+    let entities = entities;
     local.entities.retain(|entity| entity.id().is_none_or(|id| !merged.contains(id)));
     Ok(HubAggregates {
         ids: merged,
@@ -212,141 +225,31 @@ fn parts_past_the_cut(
     parts_by_entity(latest.cloned())
 }
 
-/// The entities of `sources` an answer that stopped short of the window holds.
-fn entities_cut_short(sources: &[ForwardedTemporalEntities]) -> HashSet<&Identifier> {
-    sources
-        .iter()
-        .filter(|source| source.stops_short())
-        .flat_map(|source| source.entities.iter().filter_map(TemporalHistory::id))
-        .collect()
-}
-
-/// The documents of `latest` that hold an instance of a dataset `params` names,
-/// or of any when it names none.
-fn of_named_datasets<'h>(latest: &'h [TemporalHistory], params: &TemporalQueryParameters) -> impl Iterator<Item = &'h TemporalDocument> {
-    let datasets = DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default());
-    latest
-        .iter()
-        .filter_map(TemporalHistory::instances)
-        .filter(move |document| named_instances(document, &datasets).next().is_some())
-}
-
-/// The entities whose instances the sources are asked for in a second round:
-/// those more than one part answered, those a source did not aggregate, and
-/// those its aggregates leave a requested Attribute of unjudged, or say nothing
-/// of although the source did not stop short of the instance of a dataset
-/// `params` names that shows it.
-pub(super) fn entities_asked_again(local: &HashSet<Identifier>, answered: &ForwardedHistory, params: &TemporalQueryParameters) -> Vec<Identifier> {
-    let mut asked = overlapping_entities(local, &answered.sources);
-    let cut = entities_cut_short(&answered.sources);
-    let shown_apart = of_named_datasets(&answered.past_the_cut, params)
-        .filter_map(TemporalDocument::id)
-        .filter(|entity_id| !cut.contains(*entity_id));
-    // clone: the second round's query owns the identifiers it names
-    asked.extend(unaggregated_entities(&answered.sources).chain(&answered.unjudged).chain(shown_apart).cloned());
-    asked.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-    asked.dedup();
-    asked
-}
-
-/// The entities more than one part answered: this broker's local read and
-/// each source's answer count as one part each, however many pages they took.
-pub(super) fn overlapping_entities(local: &HashSet<Identifier>, sources: &[ForwardedTemporalEntities]) -> Vec<Identifier> {
-    let local_parts = local.iter().map(|entity_id| (entity_id, 0));
-    let source_parts = sources.iter().enumerate().flat_map(|(position, source)| {
-        source
-            .entities
-            .iter()
-            .filter_map(TemporalHistory::id)
-            .map(move |entity_id| (entity_id, position + 1))
-    });
-    let mut parts: Vec<(&Identifier, usize)> = local_parts.chain(source_parts).collect();
-    parts.sort_unstable_by(|(left, left_part), (right, right_part)| left.as_str().cmp(right.as_str()).then(left_part.cmp(right_part)));
-    parts.dedup();
-    let parts = parts;
-    parts
-        .chunk_by(|(left, _), (right, _)| left == right)
-        .filter(|holders| holders.len() > 1)
-        .filter_map(|holders| holders.first().map(|(entity_id, _)| (*entity_id).clone()))
-        .collect()
-}
-
-/// Ask the sources again for every instance of the window of `asked_again`, and
-/// the clause 6.3.17 warnings of that round. The registrations of `failed`,
-/// whose source already gave no answer, are not asked.
-///
-/// The entities are selected by now, so a split query, which is forwarded
-/// without its `attrs` in any case, is asked without them for the instances of
-/// the datasets it names alone. Any other keeps the list, which its sources
-/// apply.
-///
-/// # Errors
-///
-/// The failures of [`forward_temporal_history`].
-async fn regather(
-    sources: TemporalForwarding<'_>,
-    failed: &[Identifier],
-    request: GatheringRequest<'_>,
-    asked_again: Vec<Identifier>,
-) -> Result<(Vec<(Identifier, Vec<TemporalDocument>)>, Vec<NgsiLdWarning>), ProblemResponse> {
-    if asked_again.is_empty() {
-        return Ok((Vec::new(), Vec::new()));
-    }
-    let GatheringRequest { target, query } = request;
-    // clone: the second round asks the client's query of the overlapping entities alone
-    let mut params = match sources.split {
-        SplitEntities::Split if query.params.names_datasets() => query.params.without_attribute_list(),
-        SplitEntities::Split | SplitEntities::Complete => TemporalQueryParameters::clone(query.params),
-    };
-    params.select_only(asked_again);
-    let params = params;
-    let sources = TemporalForwarding {
-        reach: HistoryReach::Complete(ScopeStanding::LeftOut),
-        round: ForwardingRound::FollowUp {
-            asked: SourceReach::Excluding(failed),
-        },
-        ..sources
-    };
-    let answered = forward_temporal_history(sources, QueryScope::Distributed, target, &params, query.context, query.instance).await?;
-    let Some(answered) = answered else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let warnings = collect_temporal_warnings(&answered.sources);
-    let documents = asked_documents(answered.sources, params.id.iter().flatten().collect());
-    Ok((parts_by_entity(documents), warnings))
-}
-
-/// The instance documents `sources` answered of the entities of `asked_for`. A source may answer entities it was not
-/// asked for; only the entities asked again are aggregated here, so nothing joins the response the
-/// client's own query did not select.
-fn asked_documents(sources: Vec<ForwardedTemporalEntities>, asked_for: HashSet<&Identifier>) -> impl Iterator<Item = TemporalDocument> {
-    sources
-        .into_iter()
-        .flat_map(|source| source.entities)
-        .filter_map(|entity| match entity {
-            TemporalHistory::Instances(document) => Some(document),
-            TemporalHistory::Aggregates(_) => None,
-        })
-        .filter(move |document| document.id().is_some_and(|entity_id| asked_for.contains(entity_id)))
-}
-
-/// The instance documents of `documents` gathered by the entity they belong
-/// to, ordered by identifier, each entity's documents in the order they came.
-fn parts_by_entity(documents: impl Iterator<Item = TemporalDocument>) -> Vec<(Identifier, Vec<TemporalDocument>)> {
-    // clone: the id cannot stay borrowed from the document once the document moves into the tuple
-    let mut named: Vec<(Identifier, TemporalDocument)> = documents
-        .filter_map(|document| document.id().cloned().map(|entity_id| (entity_id, document)))
-        .collect();
-    named.sort_by(|(left, _), (right, _)| left.as_str().cmp(right.as_str()));
-    let named = named;
-    let mut parts: Vec<(Identifier, Vec<TemporalDocument>)> = Vec::new();
-    for (entity_id, document) in named {
-        match parts.last_mut() {
-            Some((held, documents)) if *held == entity_id => documents.push(document),
-            Some(_) | None => parts.push((entity_id, vec![document])),
+/// Give each of `entities`, aggregated here, the types their holders' own aggregates
+/// name in `history`: a part that holds no Attribute the query reads was not
+/// asked for its instances, and names the entity all the same (clause 4.16).
+/// `narrowing` says which parts join.
+fn name_by_every_part(entities: &mut [TemporalHistory], history: &ForwardedHistory, narrowing: SourceNarrowing<'_>) {
+    let mut types: HashMap<&Identifier, Vec<&EntityTypeValue>> = HashMap::new();
+    for source in &history.sources {
+        let joining: HashSet<&Identifier> = joining_entities(source, narrowing).collect();
+        for entity in &source.entities {
+            match entity {
+                TemporalHistory::Aggregates(part) if joining.contains(&part.id) => types.entry(&part.id).or_default().push(&part.type_),
+                TemporalHistory::Aggregates(_) | TemporalHistory::Instances(_) => {}
+            }
         }
     }
-    parts
+    for entity in entities {
+        match entity {
+            TemporalHistory::Aggregates(aggregated) => {
+                for named in types.get(&aggregated.id).into_iter().flatten() {
+                    aggregated.type_.add(EntityTypeValue::clone(named)); // clone: the answers stay with the history the merge reads
+                }
+            }
+            TemporalHistory::Instances(_) => {}
+        }
+    }
 }
 
 #[cfg(test)]

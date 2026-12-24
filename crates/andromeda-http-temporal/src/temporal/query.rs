@@ -89,12 +89,16 @@ pub(crate) mod page;
 mod page_entities;
 /// Where the page several answers make together ends.
 pub(crate) mod page_stop;
+/// What the first answers say of the parts of an entity that need no asking for.
+mod part_evidence;
 /// The query-string binding, and the request both bindings hand the operation.
 pub(crate) mod request;
 /// The `EntityMap` the query runs under.
 mod request_entity_map;
 /// Rendering the collection the query answers with.
 mod response;
+/// What the sources are asked for in a second round, and which entities are aggregated here for it.
+mod second_round;
 /// The latest listed instances the sources are asked for to select the entities by alone.
 mod selecting_instances;
 /// Closing the aggregates a query answers with to one period, those its sources computed among them.

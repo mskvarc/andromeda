@@ -3,9 +3,9 @@
 //!
 //! Whoever computed one computes it again over the part of the range the page is
 //! of: a source is asked once, for all of its entities, and this broker aggregates
-//! what it holds of the entities on the page. An entity more than one part holds
-//! is aggregated here from the instances of that part of the range alone, so no
-//! source is asked for an aggregate of it.
+//! what it holds of the entities on the page. An entity put together here from
+//! several parts is aggregated from the instances of that part of the range alone,
+//! so no source is asked for an aggregate of it.
 
 use crate::temporal::{
     ProblemResponse,
@@ -13,9 +13,10 @@ use crate::temporal::{
     judging_methods::JudgingMethods,
     query::{
         forwarding::{ForwardedHistory, ForwardingRound, QueryScope, TemporalForwarding, forward_temporal_history},
-        hub_aggregation::{entities_asked_again, render_merged_instances},
+        hub_aggregation::render_merged_instances,
         keyed_local_parts::with_streams_past_the_page,
         merged_read::MergedRead,
+        second_round::SecondRound,
     },
     whole_range_cut::WholeRangeCut,
 };
@@ -49,8 +50,7 @@ impl MergedRead<'_> {
         history: &mut ForwardedHistory,
     ) -> Result<(), ProblemResponse> {
         let query = self.gathering.query;
-        // clone: the set outlives the answers it is read from
-        let gathered: HashSet<Identifier> = entities_asked_again(held_here, history, query.params).into_iter().collect();
+        let gathered = SecondRound::of(held_here, HashSet::new(), history, query.params).into_entities();
         let computed_there = |entity: &TemporalHistory| cut.is_passed_by(entity) && entity.id().is_some_and(|id| !gathered.contains(id));
         let asked: Vec<Identifier> = history
             .sources

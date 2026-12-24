@@ -9,7 +9,7 @@ use crate::temporal::{
     ProblemResponse,
     TemporalQueryParameters,
     aggregate_gap::AggregateGap,
-    query::{admission::AdmittedQuery, source_periods::LatestAnswers},
+    query::{admission::AdmittedQuery, part_evidence::PartEvidence, source_periods::LatestAnswers},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity_map::reuse::EntityMapUse;
@@ -190,6 +190,8 @@ pub(crate) struct ForwardedHistory {
     /// What asking for the latest instances said of the aggregates; `None`
     /// where they weren't asked for.
     pub(crate) latest_instants: Option<LatestAnswers>,
+    /// What the answers say of the parts that need no asking for.
+    pub(crate) evidence: PartEvidence,
 }
 
 impl ForwardedHistory {
@@ -309,6 +311,7 @@ pub(crate) async fn forward_temporal_history(
             undecided: HashSet::new(),
             past_the_cut: Vec::new(),
             latest_instants: None,
+            evidence: PartEvidence::default(),
         })),
     }
 }
@@ -351,7 +354,10 @@ pub(crate) fn forwarding_outcome(
 
 #[cfg(test)]
 mod tests {
-    use crate::temporal::query::forwarding::{ForwardedHistory, QueryScope, forwarding_outcome};
+    use crate::temporal::query::{
+        forwarding::{ForwardedHistory, QueryScope, forwarding_outcome},
+        part_evidence::PartEvidence,
+    };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_federation::{
         outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
@@ -384,6 +390,7 @@ mod tests {
                 undecided: HashSet::new(),
                 past_the_cut: Vec::new(),
                 latest_instants: None,
+                evidence: PartEvidence::default(),
             }
         }
     }
