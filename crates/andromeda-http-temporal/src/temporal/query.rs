@@ -101,6 +101,8 @@ pub(crate) mod request;
 mod request_entity_map;
 /// Rendering the collection the query answers with.
 mod response;
+/// The Scopes held here of the entities only a source has data of.
+mod scopes_held_here;
 /// What the sources are asked for in a second round, and which entities are aggregated here for it.
 mod second_round;
 /// The latest listed instances the sources are asked for to select the entities by alone.

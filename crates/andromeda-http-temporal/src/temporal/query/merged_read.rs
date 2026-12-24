@@ -6,7 +6,8 @@
 //! The `attrs` list selects with the filters (S5 to S7), over the instances of
 //! every dataset; the `datasetId`s keep theirs afterwards (S8), and clause
 //! 5.7.4.5 reduces the members last. `lastN`, the page and the count read what
-//! is left.
+//! is left. The Scope this broker holds of an entity only a source has data of joins
+//! the entities of the page.
 //!
 //! What a merged entity holds is not always what selected it. A page may be cut
 //! before the first instance of a listed attribute, `q` and the geo-query keep
@@ -33,6 +34,7 @@ use crate::temporal::{
         merged_page::{CutPage, MergedPageCut, cut_merged_page},
         page::LocalRead,
         page_entities::{PageSelection, stand_in_for_missing},
+        scopes_held_here::{ScopeJoining, join_scopes_held_here},
         source_periods::SourcePeriods,
         split_contribution::{ContributionMerge, ContributionShape, merge_with_contributions},
         undecided_parts::join_listed_past_the_cut,
@@ -122,7 +124,12 @@ impl MergedRead<'_> {
             held_here: &held_here,
             cut,
         };
-        let local = (local_parts, &local_result.projection, self.local.merged);
+        let joining = if answered_parts(answers.0.as_ref()).next().is_some() {
+            ScopeJoining::of(self.service, self.gathering, &local_result.projection).await?
+        } else {
+            ScopeJoining::Nothing
+        };
+        let local = (local_parts, (&local_result.projection, joining), self.local.merged);
         let (mut merged, source_periods, missing) = Box::pin(reduced_merge(self.service, self.sources, self.gathering, merge, local, answers)).await?;
         let completeness = bound_merged_history(&mut merged, completeness, self.contributed, local_result.page, params).with_instance(instance)?;
         let CutPage {
@@ -142,6 +149,9 @@ impl MergedRead<'_> {
             unread,
         );
         entities.retain(|entity| entity.id().is_none_or(|entity_id| !missing.contains(entity_id)));
+        if joining == ScopeJoining::ThePage {
+            join_scopes_held_here(self.service, self.gathering, &held_here, &mut entities).await?;
+        }
         if let Some(cut) = cut {
             let unreadable = Box::pin(self.aggregate_over_the_page(cut, &passing, &local_result.projection, &mut entities)).await?;
             merged.warnings.extend(unreadable);
@@ -172,7 +182,8 @@ impl MergedRead<'_> {
 /// Merge `local` with what the context sources answered for the window and for
 /// the Scopes in effect in it, every part of an entity merged as `merge`
 /// says, the filters decided over them, and what they kept selected by the
-/// request's `attrs`, narrowed to its `datasetId`s and reduced to `projection`,
+/// request's `attrs`, narrowed to its `datasetId`s, given the Scopes held here where
+/// `joining` has every entity take them, and reduced to `projection`,
 /// beside the aggregates the sources computed and the entities of the page that
 /// have nothing to answer, a stand-in for each of which is merged.
 ///
@@ -180,13 +191,13 @@ impl MergedRead<'_> {
 ///
 /// The failures of asking for the instances the aggregates are keyed by and for
 /// those that show a listed attribute past a cut, of aggregating an entity here, of merging what the sources
-/// answered, and of expanding a name of `attrs` or of an aggregated Attribute.
+/// answered, of reading the Scopes held here, and of expanding a name of `attrs` or of an aggregated Attribute.
 async fn reduced_merge(
     service: &TemporalService,
     sources: TemporalForwarding<'_>,
     gathering: GatheringRequest<'_>,
     merge: ContributionMerge<'_>,
-    (mut local, projection, window): (LocalParts, &ExpandedProjection, Option<&PageWindow>),
+    (mut local, (projection, joining), window): (LocalParts, (&ExpandedProjection, ScopeJoining), Option<&PageWindow>),
     (mut forwarded, in_effect): (Option<ForwardedHistory>, Option<InEffectGathering>),
 ) -> Result<(MergedTemporalHistory, SourcePeriods, HashSet<Identifier>), ProblemResponse> {
     let instance = gathering.query.instance;
@@ -248,6 +259,9 @@ async fn reduced_merge(
         .await
         .with_instance(instance)?;
     narrow_to_datasets(&mut merged.entities, merge.params);
+    if joining == ScopeJoining::EveryEntity {
+        join_scopes_held_here(service, gathering, merge.held_here, &mut merged.entities).await?;
+    }
     service
         .project_histories(&mut merged.entities, projection, merge.context)
         .await
