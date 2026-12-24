@@ -42,7 +42,10 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Ident
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, Utc};
-use std::{collections::HashMap, num::NonZeroU32};
+use std::{
+    collections::{HashMap, HashSet},
+    num::NonZeroU32,
+};
 
 /// How much of one attribute of one source entity a pass kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,9 +114,11 @@ pub(crate) struct SourceInstanceWalk {
     resumed_at: Option<DateTime<Utc>>,
     /// What each registration answered.
     answered: HashMap<Identifier, Answered>,
-    /// The registrations whose source repeated a page it had answered. No later
-    /// pass asks them: they disregard what tells one request from the next.
-    repeating: Vec<Identifier>,
+    /// The registrations no later pass asks.
+    stopped: Vec<Identifier>,
+    /// Those of them whose source repeated a page it had answered: they disregard
+    /// what tells one request from the next.
+    repeating: HashSet<Identifier>,
 }
 
 impl SourceInstanceWalk {
@@ -127,7 +132,8 @@ impl SourceInstanceWalk {
             pass_cut: None,
             resumed_at: None,
             answered: HashMap::new(),
-            repeating: Vec::new(),
+            stopped: Vec::new(),
+            repeating: HashSet::new(),
         }
     }
 
@@ -144,13 +150,27 @@ impl SourceInstanceWalk {
     }
 
     /// The registrations asked no further.
-    pub(crate) fn repeating(&self) -> &[Identifier] {
-        &self.repeating
+    pub(crate) fn stopped(&self) -> &[Identifier] {
+        &self.stopped
     }
 
-    /// Ask the registrations `repeating` no further.
+    /// The direction a partial answer runs in.
+    pub(super) const fn direction(&self) -> PageDirection {
+        self.direction
+    }
+
+    /// Ask the registrations `repeating`, whose source repeated a page, no further.
     pub(crate) fn stop_asking(&mut self, repeating: Vec<Identifier>) {
-        self.repeating.extend(repeating);
+        self.repeating.extend(repeating.iter().cloned()); // clone: the registrations are listed with every other stopped one
+        self.stopped.extend(repeating);
+    }
+
+    /// Ask `registrations` no further: `read_out` read them to the end of the
+    /// window.
+    pub(super) fn take_over(&mut self, registrations: &[Identifier], read_out: SourceInstanceWalk) {
+        self.stopped.extend_from_slice(registrations);
+        self.repeating.extend(read_out.repeating);
+        self.answered.extend(read_out.answered);
     }
 
     /// Leave out of `answers` what an earlier page captured of each entity,

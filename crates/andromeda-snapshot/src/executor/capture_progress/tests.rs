@@ -5,6 +5,7 @@ use crate::executor::{
     held_scopes::{HeldScopes, ScopeParts},
     history_fixture::{answer, at, identifier, recorded, vehicle},
     instance_walk::InstanceWalk,
+    left_out_versions::LeftOutVersions,
     merged_page::{OtherPages, PageParts},
     page_fixture::{LEVEL, created, level, modified, named, property, query, reduced, whole_pass},
     source_instance_walk::SourceInstanceWalk,
@@ -18,10 +19,13 @@ use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::Par
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::{time::rendering::instant_text, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::temporal::{
-    emptied_entity::EmptiedEntity,
-    instance_page::PageDirection,
-    window::{TemporalWindow, TimeInterval},
+use andromeda_ngsi_ld_query::{
+    dataset_selector::DatasetFilter,
+    temporal::{
+        emptied_entity::EmptiedEntity,
+        instance_page::PageDirection,
+        window::{TemporalWindow, TimeInterval},
+    },
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
@@ -373,6 +377,10 @@ impl Rig<'_> {
             let answers = sources.iter().enumerate();
             let answers = answers.map(|(number, source)| source.answer_over(number, over(interval), direction_of(params)));
             let mut pass = SourcePass::answering(answers.collect(), 10);
+            if interval == window {
+                let datasets = DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default());
+                progress.left_out = LeftOutVersions::of(pass.answers(), &datasets, over(window));
+            }
             pass.settle(&mut walk);
             let settled = walk.settled();
             if interval == window {
@@ -756,6 +764,42 @@ async fn of_two_instances_held_here_under_one_id_the_more_current_is_stored() {
                     let label = format!("{label}, {timeproperty}, the {recorded_first} recorded first, lastN {last_n:?}");
                     assert_eq!(captured.shared(), [(12, 2)], "{label}");
                     assert_eq!(captured.levels.len(), 7, "{label}");
+                }
+            }
+        }
+    }
+}
+
+/// Clause 5.7.4.4 merges the holders' instances first and keeps the named datasets
+/// afterwards. Of an instance whose more current version is in another dataset the
+/// capture stores none, and of one whose more current version is in the named dataset
+/// that one, on whichever pages the two stand, whatever the pages follow.
+#[tokio::test]
+async fn a_version_in_another_dataset_replaces_an_older_one_of_the_named_dataset() {
+    let within = |mut level: Value, dataset: &str| {
+        level["https://uri.etsi.org/ngsi-ld/datasetId"] = json!([{"@id": format!("urn:ngsi-ld:Dataset:{dataset}")}]);
+        level
+    };
+    let shared = |value: i64, day: u32, recorded: u32, dataset: &str| within(modified(created(named(property(value, day), "x"), recorded), recorded), dataset);
+    let filling = || (4..=11).map(|day| within(modified(created(property(5, day), day), day), "a"));
+    for timeproperty in ["observedAt", "createdAt", "modifiedAt"] {
+        let members = json!({"timeproperty": timeproperty, "datasetId": ["urn:ngsi-ld:Dataset:a"]});
+        // The value, the day observed and the day recorded of the version in each dataset.
+        for (label, here, there, kept) in [
+            ("the other observed later", (1, 3, 3), (2, 12, 12), vec![]),
+            ("the other observed later, recorded before", (1, 3, 12), (2, 12, 3), vec![]),
+            ("the named observed later", (1, 12, 12), (2, 3, 3), vec![(12, 1)]),
+            ("the named observed later, recorded before", (1, 12, 3), (2, 3, 12), vec![(12, 1)]),
+        ] {
+            let mut levels: Vec<Value> = filling().collect();
+            levels.push(shared(here.0, here.1, here.2, "a"));
+            let source = Holder::of(vec![shared(there.0, there.1, there.2, "b")]);
+            for last_n in [None, Some(30)] {
+                for paging in [usize::MAX, 3, 1] {
+                    let captured = captured(&members, last_n, &Holder::of(levels.clone()).paging(paging), slice::from_ref(&source)).await;
+                    let label = format!("{label}, {timeproperty}, lastN {last_n:?}, pages of {paging}");
+                    assert_eq!(captured.shared(), kept, "{label}");
+                    assert_eq!(captured.levels.len(), 8 + kept.len(), "{label}");
                 }
             }
         }

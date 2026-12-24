@@ -7,6 +7,8 @@
 //! its Attributes.
 
 use crate::query::temporal::TemporalQueryParameters;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use std::num::NonZeroU32;
 
 impl TemporalQueryParameters {
@@ -35,6 +37,14 @@ impl TemporalQueryParameters {
         latest.dataset_id = None;
         latest
     }
+
+    /// This query asking for the latest instances of the dataset `dataset` alone.
+    #[must_use]
+    pub fn latest_in_dataset(&self, dataset: Identifier) -> TemporalQueryParameters {
+        let mut latest = self.latest_in_window();
+        latest.dataset_id = Some(vec![DatasetSelector::Id(dataset)]);
+        latest
+    }
 }
 
 #[cfg(test)]
@@ -58,6 +68,15 @@ mod tests {
             pretty_assertions::assert_eq!(latest.last_n, NonZeroU32::new(1), "{representation}");
             assert!(latest.aggr_methods.is_none() && latest.aggr_period_duration.is_none(), "{representation}");
         }
+    }
+
+    #[test]
+    fn the_latest_instances_are_asked_for_in_one_dataset_in_place_of_the_named_ones() {
+        let client = query("type=Room&datasetId=urn:ds:a,@none&attrs=level&timerel=after&timeAt=2026-11-06T00:00:00Z&lastN=5");
+        let latest = client.latest_in_dataset("urn:ds:b".parse().expect("an identifier"));
+        pretty_assertions::assert_eq!(latest.dataset_id, query("datasetId=urn:ds:b").dataset_id);
+        pretty_assertions::assert_eq!(latest.attrs, client.attrs);
+        pretty_assertions::assert_eq!(latest.last_n, NonZeroU32::new(1));
     }
 
     #[test]

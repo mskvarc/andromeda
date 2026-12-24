@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use pretty_assertions::assert_eq;
-use std::num::NonZeroU32;
+use std::{num::NonZeroU32, slice};
 
 const VEHICLE_1: &str = "urn:ngsi-ld:Vehicle:1";
 const VEHICLE_2: &str = "urn:ngsi-ld:Vehicle:2";
@@ -187,6 +187,26 @@ fn an_entity_first_answered_over_the_rest_of_the_window_was_met_late() {
     assert_eq!(walk.met_late().collect::<Vec<_>>(), vec![(&registration, late)]);
     walk.stop_asking(vec![registration]);
     assert_eq!(walk.met_late().count(), 0);
+}
+
+/// A source read to the end of the window apart is asked no further, and the walk
+/// that read it says which entities it answered over the rest of the window alone.
+#[test]
+fn a_walk_takes_over_what_another_read_to_the_end() {
+    let (first, second) = (entity(VEHICLE_1, &[(speed(), &[2])]), entity(VEHICLE_2, &[(speed(), &[4])]));
+    let mut read_out = walk();
+    trim(&mut read_out, &mut [answer(SOURCE_A, vec![first], Some(2))]);
+    read_out.next_pass().expect("a cut to read on from");
+    trim(&mut read_out, &mut [answer(SOURCE_A, vec![second], None)]);
+    let registration: Identifier = SOURCE_A.parse().expect("a valid URI");
+    let mut walk = walk();
+
+    walk.take_over(slice::from_ref(&registration), read_out);
+
+    assert_eq!(walk.stopped(), slice::from_ref(&registration));
+    let late: Vec<Identifier> = vec![VEHICLE_2.parse().expect("an identifier")];
+    assert_eq!(walk.met_late().collect::<Vec<_>>(), vec![(&registration, late)]);
+    assert_eq!(walk.next_pass(), Ok(None));
 }
 
 /// Clauses 5.16.1.4 and 6.3.10: a source answer cut twice is read to the end

@@ -111,6 +111,6 @@ pub const TRAIT_CAPABILITY_BASELINE: &[&str] = &[
     "crates/andromeda-snapshot/src/executor/drain.rs: DrainWorker.jobs: PreparationJobs",
     "crates/andromeda-snapshot/src/executor/lease_renewal.rs: LeaseRenewal.jobs: PreparationJobs",
     "crates/andromeda-snapshot/src/executor/mod.rs: SnapshotExecutor.jobs: PreparationJobs",
-    "crates/andromeda-snapshot/src/executor/mod.rs: SnapshotPreparation.jobs: PreparationJobs",
+    "crates/andromeda-snapshot/src/executor/preparation.rs: SnapshotPreparation.jobs: PreparationJobs",
     "crates/andromeda-subscription/src/subscription_admission.rs: SubscriptionAdmission.variant: SubscriptionVariant",
 ];

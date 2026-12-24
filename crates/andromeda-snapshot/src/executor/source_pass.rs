@@ -57,7 +57,9 @@ use andromeda_ngsi_ld_model::{
     snapshot::ExecutionResultDetails,
     temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
 };
+use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+use indexmap::IndexSet;
 #[cfg(test)]
 use std::num::NonZeroU32;
 use std::{borrow::Cow, collections::HashSet, mem};
@@ -70,6 +72,9 @@ pub(super) struct SourcePass {
     /// them until the pass is settled, then each trimmed of what an earlier page
     /// or pass answered.
     answers: Vec<ForwardedTemporalEntities>,
+    /// The answers of the sources read to the end of the window apart, each entity
+    /// of them trimmed of what an earlier answer of its source held.
+    read_out: Vec<ForwardedTemporalEntities>,
     /// The budget every page of the pass was charged to.
     budget: ResultBudget,
     /// The registrations whose source repeated a page in this pass.
@@ -85,36 +90,69 @@ impl SourcePass {
     pub(super) const fn of_histories(histories: Vec<ForwardedTemporalEntities>, budget: ResultBudget, failing: Vec<Identifier>) -> SourcePass {
         SourcePass {
             answers: histories,
+            read_out: Vec::new(),
             budget,
             repeating: Vec::new(),
             failing,
         }
     }
 
-    /// Whether a source answered an entity on any page of the pass.
-    pub(super) fn holds_entities(&self) -> bool {
-        self.answers.iter().any(|answer| !answer.entities.is_empty())
+    /// Every source's answers.
+    pub(super) fn answers(&self) -> impl Iterator<Item = &ForwardedTemporalEntities> {
+        self.answers.iter().chain(&self.read_out)
     }
 
-    /// Whether a source answered part of the window alone.
+    /// The answers no walk trimmed yet.
+    pub(super) fn fresh_answers(&self) -> &[ForwardedTemporalEntities] {
+        &self.answers
+    }
+
+    /// The answers of the source of `registration`.
+    pub(super) fn answers_of<'p>(&'p self, registration: &'p Identifier) -> impl Iterator<Item = &'p ForwardedTemporalEntities> {
+        self.answers().filter(move |answer| answer.registration_id.as_ref() == Some(registration))
+    }
+
+    /// The registrations whose source cut its answer short, read in `direction`, and
+    /// repeated no page of it.
+    pub(super) fn cut_short(&self, direction: PageDirection) -> Vec<Identifier> {
+        let cut = self.answers.iter().filter(|answer| answer.nearest_range_end(direction).is_some());
+        // clone: the registrations are named in requests of their own
+        let cut: IndexSet<Identifier> = cut.filter_map(|answer| answer.registration_id.clone()).collect();
+        cut.into_iter().filter(|registration| !self.repeating.contains(registration)).collect()
+    }
+
+    /// Take the answers of the sources of `registrations` out of the pass.
+    pub(super) fn take_answers_of(&mut self, registrations: &[Identifier]) -> Vec<ForwardedTemporalEntities> {
+        let of_these =
+            |answer: &mut ForwardedTemporalEntities| answer.registration_id.as_ref().is_some_and(|registration| registrations.contains(registration));
+        self.answers.extract_if(.., of_these).collect()
+    }
+
+    /// Hold `answers`, what sources read to the end of the window apart answered.
+    pub(super) fn hold_read_out(&mut self, answers: Vec<ForwardedTemporalEntities>) {
+        self.read_out.extend(answers);
+    }
+
+    /// Whether a source answered an entity on any page of the pass.
+    pub(super) fn holds_entities(&self) -> bool {
+        self.answers().any(|answer| !answer.entities.is_empty())
+    }
+
+    /// Whether a source answered part of the window alone, and is to be read on.
     pub(super) fn is_partial(&self) -> bool {
         self.answers.iter().any(|answer| !answer.partial_pages.is_empty())
     }
 
     /// The distinct entities the pass answers.
     pub(super) fn identifiers(&self) -> HashSet<&Identifier> {
-        self.answers
-            .iter()
+        self.answers()
             .flat_map(|answer| answer.entities.iter().filter_map(|history| history.id()))
             .collect()
     }
 
     /// The instances of every entity part the pass answers.
     pub(super) fn answered_documents(&self) -> impl Iterator<Item = &TemporalDocument> {
-        self.answers
-            .iter()
-            .flat_map(|answer| answer.entities.iter())
-            .filter_map(TemporalHistory::instances)
+        self.answers().flat_map(|answer| answer.entities.iter()).filter_map(TemporalHistory::instances)
     }
 
     /// The registrations whose source failed the pass or repeated a page of it.
@@ -133,7 +171,8 @@ impl SourcePass {
     }
 
     /// Leave out of every answer what `walk` says an earlier page or pass
-    /// answered. The walk asks the sources that repeated a page no further.
+    /// answered, but for the sources read to the end apart. The walk asks the
+    /// sources that repeated a page no further.
     pub(super) fn settle(&mut self, walk: &mut SourceInstanceWalk) {
         walk.stop_asking(mem::take(&mut self.repeating));
         walk.trim(&mut self.answers);
@@ -146,9 +185,12 @@ impl SourcePass {
         }
     }
 
-    /// Every source's answer on every page, in the order they were asked for.
+    /// Every source's answer on every page, in the order they were asked for, those
+    /// of the sources read to the end apart last.
     pub(super) fn into_answers(self) -> Vec<ForwardedTemporalEntities> {
-        self.answers
+        let mut answers = self.answers;
+        answers.extend(self.read_out);
+        answers
     }
 
     /// The clause 6.3.17 warnings every source answered with.
@@ -158,9 +200,8 @@ impl SourcePass {
 }
 
 impl SnapshotExecutor {
-    /// Ask the sources for `params`, but those of the registrations `stopped`,
-    /// which an earlier pass found repeating a page. A source keeps the
-    /// datasets `params` names itself where [`DatasetKeeping`] says so.
+    /// Ask the sources of `reach` for `params`. A source keeps the datasets
+    /// `params` names itself where [`DatasetKeeping`] says so.
     ///
     /// # Errors
     ///
@@ -169,14 +210,14 @@ impl SnapshotExecutor {
         &self,
         capture: &TemporalCapture<'_>,
         params: &TemporalQueryParameters,
-        stopped: &[Identifier],
+        reach: SourceReach<'_>,
     ) -> Result<SourcePass, ExecutionResultDetails> {
         let asked = DatasetKeeping::of(params, capture.split).asked(Cow::Borrowed(params));
-        self.every_source_page(capture, &asked, capture.split, stopped).await
+        self.every_source_page(capture, &asked, capture.split, reach).await
     }
 
-    /// Ask the sources for every page of `params` under `split` and one budget, but
-    /// those of the registrations `stopped`. After the first page each is asked
+    /// Ask the sources of `reach` for every page of `params` under `split` and one
+    /// budget. After the first page each is asked
     /// for the one it named, or for the next offset where it named none, and those
     /// that hold no more are not asked.
     ///
@@ -191,7 +232,7 @@ impl SnapshotExecutor {
         capture: &TemporalCapture<'_>,
         params: &TemporalQueryParameters,
         split: SplitEntities,
-        stopped: &[Identifier],
+        reach: SourceReach<'_>,
     ) -> Result<SourcePass, ExecutionResultDetails> {
         let budget = ResultBudget::new(self.sources.forwarding.result_limits());
         let mut answers = Vec::new();
@@ -210,10 +251,7 @@ impl SnapshotExecutor {
                 linked: &linked,
                 budget: &budget,
             };
-            let reach = match &asked_on {
-                Some(promising) => SourceReach::Among(promising),
-                None => SourceReach::Excluding(stopped),
-            };
+            let reach = asked_on.as_deref().map_or(reach, SourceReach::Among);
             let forwarded = self
                 .sources
                 .forwarding
@@ -231,6 +269,7 @@ impl SnapshotExecutor {
             if read.promising.is_empty() {
                 return Ok(SourcePass {
                     answers,
+                    read_out: Vec::new(),
                     budget,
                     repeating,
                     failing,
@@ -329,6 +368,7 @@ impl SourcePass {
     pub(super) fn answering(answers: Vec<ForwardedTemporalEntities>, entities: u32) -> SourcePass {
         SourcePass {
             answers,
+            read_out: Vec::new(),
             budget: ResultBudget::new(ResultLimits {
                 distinct_entities: NonZeroU32::new(entities).expect("a positive limit"),
                 source_rows: NonZeroU32::MAX,
@@ -342,7 +382,7 @@ impl SourcePass {
 #[cfg(test)]
 mod tests {
     use crate::executor::{source_instance_walk::SourceInstanceWalk, source_pass::SourcePass, split_verdict::SplitVerdict};
-    use andromeda_federation::{outcome::ForwardedTemporalEntities, result_budget::ResultBudgetExceeded};
+    use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage, result_budget::ResultBudgetExceeded};
     use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
     use andromeda_ngsi_ld_entity::document::EntityDocument;
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
@@ -353,6 +393,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_query::temporal::{
         contributed_entities::{ContributedEntities, ContributedRendering},
+        instance_page::PageDirection,
         window::TimeInterval,
     };
     use andromeda_temporal::split_settlement::SplitSettlement;
@@ -462,8 +503,36 @@ mod tests {
 
         pass.settle(&mut walk);
 
-        pretty_assertions::assert_eq!(walk.repeating(), [identifier(9)]);
+        pretty_assertions::assert_eq!(walk.stopped(), [identifier(9)]);
         pretty_assertions::assert_eq!(held(pass), vec![vec![identifier(1), identifier(2)], vec![identifier(3)]]);
+    }
+
+    /// A source that cut its answer short is told by it, but for one that repeats a
+    /// page. What it answered apart is part of the pass and is trimmed no more.
+    #[test]
+    fn a_pass_holds_what_a_source_answered_apart() {
+        let cut = |number: u32| ForwardedTemporalEntities {
+            registration_id: Some(identifier(number)),
+            partial_pages: vec![PartialPage::Ranged(
+                "DateTime 2024-01-01T00:00:00Z-2024-01-02T00:00:00Z/*".parse().expect("a valid content range"),
+            )],
+            ..answer(&[number])
+        };
+        let mut pass = pass(vec![vec![cut(1), cut(2), answer(&[3])], vec![cut(1)]], 10);
+        pass.repeating = vec![identifier(2)];
+        pretty_assertions::assert_eq!(pass.cut_short(PageDirection::Forward), [identifier(1)]);
+
+        let taken = pass.take_answers_of(&[identifier(1)]);
+        pretty_assertions::assert_eq!((taken.len(), pass.answers_of(&identifier(1)).count()), (2, 0));
+        pass.hold_read_out(taken);
+        let mut walk = SourceInstanceWalk::new(TimeInterval::After(DateTime::UNIX_EPOCH), TimeProp::Observed, None);
+        pass.settle(&mut walk);
+
+        pretty_assertions::assert_eq!(pass.identifiers().len(), 3);
+        pretty_assertions::assert_eq!(
+            held(pass),
+            vec![vec![identifier(2)], vec![identifier(3)], vec![identifier(1)], vec![identifier(1)]]
+        );
     }
 
     /// Clause 5.7.4.4: the filters are judged over every part the sources

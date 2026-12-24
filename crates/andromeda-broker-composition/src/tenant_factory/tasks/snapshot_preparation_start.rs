@@ -11,7 +11,7 @@ use crate::tenant_factory::{error::TenantAssemblyError, tasks::tenant_slots::reg
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_snapshot::{
     error::SnapshotError,
-    executor::{SnapshotPreparation, SnapshotPreparationOutcome},
+    executor::preparation::{SnapshotPreparation, SnapshotPreparationOutcome},
     preparation_start::PreparationStart,
     status_delivery_signal::StatusDeliverySignal,
 };
@@ -98,7 +98,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_snapshot::{
         error::SnapshotError,
-        executor::SnapshotPreparationOutcome,
+        executor::preparation::SnapshotPreparationOutcome,
         preparation_start::PreparationStart,
         status_delivery_signal::StatusDeliverySignal,
     };

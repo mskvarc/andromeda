@@ -7,7 +7,10 @@ use andromeda_context_commit::committer::ContextCommitter;
 use andromeda_entity::configured_policy::payload_budget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_snapshot::{
-    executor::{SnapshotPreparation, SnapshotPreparationConfig, capture_sources::SnapshotCaptureSources},
+    executor::{
+        capture_sources::SnapshotCaptureSources,
+        preparation::{SnapshotPreparation, SnapshotPreparationConfig},
+    },
     service::{SnapshotService, SnapshotServiceConfig},
     status_delivery_signal::StatusDeliverySignal,
 };

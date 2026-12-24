@@ -34,8 +34,8 @@ use andromeda_federation::{
     instance_budget::InstanceBudget,
     linked_pages::LinkedPages,
     outcome::ForwardedTemporalEntities,
+    request::{SourcePage, SourcePaging},
     result_budget::ResultBudget,
-    source_paging::{SourcePage, SourcePaging},
     source_reach::SourceReach,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -180,10 +180,12 @@ impl SnapshotExecutor {
                 .filter(|registration| !walk.stopped().contains(registration))
                 .cloned()
                 .collect();
-            let mut next = self.gather_source_pass(capture, &resumed, SourceReach::Among(&asked)).await?;
-            shortfall.record(next.warnings());
-            charge(next.fresh_answers())?;
+            let promised = LinkedPages::after_a_cut(walk.cut_short().cloned()); // clone: the pass owns the names of the sources it holds to their word
+            let mut next = self.gather_source_pass(capture, &resumed, SourceReach::Among(&asked), promised).await?;
+            // An instance an earlier pass answered is charged with that one.
             next.settle(&mut walk);
+            charge(next.fresh_answers())?;
+            shortfall.record(next.warnings());
             answers.extend(next.into_answers());
         }
         pass.hold_read_out(answers);

@@ -7,6 +7,7 @@ use crate::executor::{
     entity_holders::{EntityHolders, Holder},
     held_scopes::{HeldScopes, ScopeKeeping},
     instance_walk::{InstanceWalk, WalkProgress, WalkRefusal},
+    left_out_versions::LeftOutVersions,
     merged_last_n::MergedLastN,
     merged_page::OtherPages,
     settled_stretch::SettledStretch,
@@ -44,6 +45,9 @@ pub(super) struct CaptureProgress {
     pub(super) entities: StoredEntities,
     /// The Scopes of the entities met.
     pub(super) scopes: ScopeKeeping,
+    /// The versions the sources hold of the instances in other datasets than the
+    /// ones the query names.
+    pub(super) left_out: LeftOutVersions,
     /// The local entities the query was admitted with, where a later pass is
     /// held to the entity limit with them.
     pub(super) admitted: Vec<Identifier>,
@@ -98,6 +102,7 @@ impl CaptureProgress {
             last_n: None,
             entities: StoredEntities::default(),
             scopes: ScopeKeeping::default(),
+            left_out: LeftOutVersions::default(),
             admitted: Vec::new(),
             read_on: Vec::new(),
         }
@@ -126,8 +131,13 @@ impl CaptureProgress {
     pub(super) fn begin(&mut self, window: TemporalWindow, last_n: Option<NonZeroU32>, settled: SettledStretch) {
         self.last_n = last_n.map(|last_n| MergedLastN::new(last_n, window.timeproperty));
         if last_n.is_some() || !settled.is_whole() {
-            self.scopes = ScopeKeeping::ApartForCapture(HeldScopes::new(window));
+            self.hold_scopes_apart(window);
         }
+    }
+
+    /// Hold the Scopes apart until every source answered the whole of them.
+    pub(super) fn hold_scopes_apart(&mut self, window: TemporalWindow) {
+        self.scopes = ScopeKeeping::ApartForCapture(HeldScopes::new(window));
     }
 
     /// Gather what the sources answered in `pass`, their Scopes apart where the
@@ -219,6 +229,7 @@ impl CaptureProgress {
         OtherPages {
             last_n: self.last_n.as_mut(),
             entities: &mut self.entities,
+            left_out: &self.left_out,
             before: StoredBefore {
                 histories: &mut self.histories,
                 captured: &self.captured,

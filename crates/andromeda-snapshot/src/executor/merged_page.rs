@@ -16,6 +16,11 @@
 //! held here comes to the merge with the more current of them, as the part of every
 //! source does.
 //!
+//! A source that disregards `datasetId` can hold the more current version of an
+//! instance in another dataset. The step that keeps the named ones leaves it out
+//! after it took the place of the older version in the merge. The two can stand on
+//! different pages, so each page leaves out the older one itself.
+//!
 //! The parts of an entity can take several pages, and several queries can retrieve
 //! it. An instance the branch holds is stored again only in a more current version
 //! (clause 4.5.5.3), and counts once towards `lastN`, where the pages of the query
@@ -27,6 +32,7 @@ use crate::{
         branch_histories::{SettledDocument, StoredBefore},
         captured_pass::CapturePass,
         execution_failure::ExecutionFailure,
+        left_out_versions::LeftOutVersions,
         merged_last_n::MergedLastN,
         status::failure_detail,
         stored_entities::StoredEntities,
@@ -77,6 +83,8 @@ pub(super) struct OtherPages<'p> {
     pub(super) last_n: Option<&'p mut MergedLastN>,
     /// The entities stored so far.
     pub(super) entities: &'p mut StoredEntities,
+    /// The versions left out of the query, whichever page they stand on.
+    pub(super) left_out: &'p LeftOutVersions,
     /// What the branch holds.
     pub(super) before: StoredBefore<'p>,
 }
@@ -110,7 +118,9 @@ pub(super) async fn reduced_page(
             TemporalHistory::Instances(document) => document.settle_versions(timeproperty),
             TemporalHistory::Aggregates(_) => {}
         }
+        others.left_out.leave_out_replaced(history);
     }
+    others.left_out.leave_out_of_answers(&mut parts.answered);
     let mut merged = merge_temporal_query_results(
         parts.held_here,
         parts.answered,

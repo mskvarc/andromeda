@@ -33,6 +33,9 @@
 //! entities unbounded, as Query Temporal Evolution of Entities pages them,
 //! unless a source stopped short and may answer one past the cut.
 //!
+//! A source that disregards the `datasetId`s of the query is read to the end of
+//! the window before the first pass stores anything.
+//!
 //! A split query with a values filter, a geoquery or a Scope query is not read
 //! in passes: clause 5.7.4.4 applies those filters to the aggregated entities, so
 //! everything the sources hold of the window is gathered before they are decided.
@@ -70,7 +73,7 @@ use andromeda_failure_classification::{
     query_failure::classify_query_error,
     result_limit_failure::classify_result_budget_refusal,
 };
-use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, split_entities::SplitEntities};
+use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, source_reach::SourceReach, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::{query::body::Query, snapshot::ExecutionResultDetails};
@@ -255,11 +258,18 @@ impl SnapshotExecutor {
         shortfall: &mut SourceShortfall,
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let mut pass = match self.gather_source_pass(capture, capture.params, sources.repeating()).await {
+        let mut pass = match self
+            .gather_source_pass(capture, capture.params, SourceReach::Excluding(sources.stopped()))
+            .await
+        {
             Ok(pass) => pass,
             Err(failure) => return Ok(Some(failure)),
         };
         shortfall.record(pass.warnings());
+        progress.left_out = match self.read_out_disregarding(capture, &mut pass, sources, shortfall).await {
+            Ok(left_out) => left_out,
+            Err(failure) => return Ok(Some(failure)),
+        };
         progress.selecting = match self.selecting_answers(capture, &pass, shortfall).await {
             Ok(selecting) => selecting,
             Err(failure) => return Ok(Some(failure)),
@@ -281,6 +291,9 @@ impl SnapshotExecutor {
         pass.settle(sources);
         let settled = sources.settled();
         progress.begin(capture.window(), capture.params.last_n.filter(|_| contributed_to), settled);
+        if sources.met_late().next().is_some() {
+            progress.hold_scopes_apart(capture.window());
+        }
         if !settled.is_whole() {
             progress.admitted.extend(admitted.iter().flatten().cloned()); // clone: the pages take the identifiers they read
         }
@@ -326,7 +339,7 @@ impl SnapshotExecutor {
             let params = resumed.get_or_insert_with(|| capture.params.clone());
             params.set_interval(interval);
             let params: &AdmittedTemporalRequest = params;
-            let mut pass = match self.gather_source_pass(capture, params, sources.repeating()).await {
+            let mut pass = match self.gather_source_pass(capture, params, SourceReach::Excluding(sources.stopped())).await {
                 Ok(pass) => pass,
                 Err(failure) => return Ok(Some(failure)),
             };

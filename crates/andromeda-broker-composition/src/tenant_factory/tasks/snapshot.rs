@@ -17,7 +17,7 @@ use andromeda_postgresql_context_store::snapshot::status_outbox::SnapshotStatusO
 use andromeda_retry::schedule::BackoffSchedule;
 use andromeda_snapshot::{
     error::SnapshotError,
-    executor::{SnapshotPreparation, SnapshotPreparationOutcome},
+    executor::preparation::{SnapshotPreparation, SnapshotPreparationOutcome},
     expiry::SnapshotExpiry,
     status_delivery_signal::StatusDeliverySignal,
     store::snapshot_lifetime::SnapshotLifetime,
