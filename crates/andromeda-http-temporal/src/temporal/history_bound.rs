@@ -3,7 +3,7 @@
 
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
+use andromeda_ngsi_ld_query::temporal::{aggregation_period::AggregationPeriod, instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, TimeDelta, Utc};
 use std::num::NonZeroU32;
 
@@ -66,6 +66,8 @@ pub(super) struct HistoryBound {
     /// The registrations of the sources whose exclusive stop is the bound,
     /// which are reported when the stop has to be taken inclusively.
     pub(super) cut_short: Vec<Identifier>,
+    /// The duration of the periods the history is aggregated over, when it is.
+    pub(super) period: Option<AggregationPeriod>,
     /// The most instances any attribute is still owed past a page read backwards,
     /// once that is settled.
     pub(super) owed: Option<NonZeroU32>,
@@ -89,6 +91,22 @@ impl HistoryBound {
             let served = self.stop.last_served(self.direction);
             (served, served)
         })
+    }
+
+    /// Move the bound back to the boundary of a period it reaches, on the grid
+    /// `entities` are aggregated on, which a window lays from where it opens.
+    ///
+    /// A source may stop inside a period (clause 6.3.10 has it name an instant, and no
+    /// boundary). What a holder has of that period is left out with the rest of it, so
+    /// the next page has to open where it starts.
+    pub(super) fn end_on_the_grid(&mut self, entities: &[TemporalHistory], timeproperty: TimeProp) {
+        let first_period = || instant_span(entities, timeproperty).map(|(earliest, _)| earliest);
+        let anchor = self.interval.opening().copied().or_else(first_period);
+        let end = self
+            .period
+            .zip(anchor)
+            .and_then(|(period, anchor)| period.page_end(anchor, self.stop.at, self.direction));
+        self.stop.at = end.unwrap_or(self.stop.at);
     }
 
     /// Whether the bound lies where the window is first read, so that no period of

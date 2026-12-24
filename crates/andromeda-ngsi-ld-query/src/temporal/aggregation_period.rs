@@ -1,14 +1,22 @@
 //! The `aggrPeriodDuration` bucket width of an aggregated temporal query
 //! (clause 4.5.19).
 
-use crate::temporal::{period_grid::PeriodGrid, window::TimeInterval};
+use crate::temporal::{
+    instance_page::PageDirection,
+    period_grid::{PeriodGrid, lays_the_grid},
+    window::TimeInterval,
+};
 use andromeda_ngsi_ld_lexicon::duration::{Iso8601Duration, error::Iso8601DurationError};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, Months, TimeDelta, Utc};
 use std::num::NonZeroU128;
 use thiserror::Error;
 
 /// The length of a day.
 const MICROSECONDS_A_DAY: u64 = 86_400_000_000;
+
+/// How many calendar boundaries are looked at for one that lays the grid. Every month
+/// but February has the days any anchor keeps.
+const BOUNDARIES_TO_TRY: i64 = 13;
 
 /// Why an `aggrPeriodDuration` value is refused.
 #[derive(Debug, Error)]
@@ -122,6 +130,46 @@ impl AggregationPeriod {
         }
     }
 
+    /// The boundary a page that reaches `reach` ends on, on the grid laid from
+    /// `anchor`: the last one up to there in `direction`. The next page lays the same
+    /// grid from it. `None` for a duration mixing months with days or time, whose
+    /// pages are never cut.
+    #[must_use]
+    pub fn page_end(&self, anchor: DateTime<Utc>, reach: DateTime<Utc>, direction: PageDirection) -> Option<DateTime<Utc>> {
+        match self.grid() {
+            PeriodGrid::Exact => {
+                let width = i64::try_from(self.0.to_std()?.as_micros()).ok()?;
+                let past = (reach - anchor).num_microseconds()?.rem_euclid(width);
+                let moved = match direction {
+                    PageDirection::Forward => -past,
+                    PageDirection::Backward { .. } if past == 0 => 0,
+                    PageDirection::Backward { .. } => width - past,
+                };
+                reach.checked_add_signed(TimeDelta::microseconds(moved))
+            }
+            PeriodGrid::Calendar if self.is_whole_months() => {
+                let width = i64::from(self.0.months());
+                let apart = i64::from(reach.year() - anchor.year()) * 12 + i64::from(reach.month()) - i64::from(anchor.month());
+                let nearest = apart.div_euclid(width);
+                (0..BOUNDARIES_TO_TRY)
+                    .map(|step| match direction {
+                        PageDirection::Forward => nearest - step,
+                        PageDirection::Backward { .. } => nearest + step,
+                    })
+                    .filter_map(|periods| {
+                        let months = Months::new(u32::try_from((periods * width).unsigned_abs()).ok()?);
+                        if periods < 0 {
+                            anchor.checked_sub_months(months)
+                        } else {
+                            anchor.checked_add_months(months)
+                        }
+                    })
+                    .find(|boundary| direction.holds(reach, *boundary) && lays_the_grid(anchor, *boundary))
+            }
+            PeriodGrid::Calendar => None,
+        }
+    }
+
     /// Whether the duration is months and nothing else, so every boundary of
     /// its grid is the origin moved by whole months.
     #[must_use]
@@ -179,11 +227,13 @@ pub mod optional {
 mod tests {
     use crate::temporal::{
         aggregation_period::{AggregationPeriod, AggregationPeriodError},
+        instance_page::PageDirection,
         period_grid::PeriodGrid,
         window::TimeInterval,
     };
     use andromeda_ngsi_ld_lexicon::{duration::error::Iso8601DurationError, time::date_time::NgsiLdDateTime};
     use pretty_assertions::assert_eq;
+    use std::num::NonZeroU32;
 
     #[test]
     fn a_period_of_one_hour_renders_as_an_iso_8601_interval() {
@@ -227,6 +277,60 @@ mod tests {
             assert!(
                 matches!(error, AggregationPeriodError::InvalidDuration(held) if held == refusal),
                 "{raw}: got {error:?}"
+            );
+        }
+    }
+
+    /// A page read forwards ends on the last boundary before the instant it reaches, one
+    /// read backwards on the first after it, and a clamped month end lays no grid.
+    #[test]
+    fn a_page_ends_on_the_last_boundary_it_reaches() {
+        let at = |raw: &str| raw.parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        let backward = PageDirection::Backward { requested: NonZeroU32::MIN };
+        for (period, anchor, reach, forward_end, backward_end) in [
+            (
+                "PT1H",
+                "2026-11-06T00:20:00Z",
+                "2026-11-06T03:00:00Z",
+                Some("2026-11-06T02:20:00Z"),
+                Some("2026-11-06T03:20:00Z"),
+            ),
+            (
+                "PT1H",
+                "2026-11-06T00:20:00Z",
+                "2026-11-06T03:20:00Z",
+                Some("2026-11-06T03:20:00Z"),
+                Some("2026-11-06T03:20:00Z"),
+            ),
+            (
+                "PT1H",
+                "2026-11-06T00:20:00Z",
+                "2026-11-05T23:00:00Z",
+                Some("2026-11-05T22:20:00Z"),
+                Some("2026-11-05T23:20:00Z"),
+            ),
+            (
+                "P1M",
+                "2026-01-15T00:00:00Z",
+                "2026-03-10T00:00:00Z",
+                Some("2026-02-15T00:00:00Z"),
+                Some("2026-03-15T00:00:00Z"),
+            ),
+            (
+                "P1M",
+                "2026-01-30T00:00:00Z",
+                "2026-03-10T00:00:00Z",
+                Some("2026-01-30T00:00:00Z"),
+                Some("2026-03-30T00:00:00Z"),
+            ),
+            ("P1M1D", "2026-01-15T00:00:00Z", "2026-03-10T00:00:00Z", None, None),
+        ] {
+            let laid = AggregationPeriod::of_parameter(period).expect("parses").expect("non-zero");
+            let end = |direction| laid.page_end(at(anchor), at(reach), direction);
+            assert_eq!(
+                (end(PageDirection::Forward), end(backward)),
+                (forward_end.map(at), backward_end.map(at)),
+                "{period} from {anchor} to {reach}"
             );
         }
     }

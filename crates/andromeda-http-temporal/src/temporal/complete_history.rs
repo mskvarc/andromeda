@@ -145,6 +145,7 @@ impl HistoryCompleteness {
             direction,
             stop,
             cut_short,
+            period: params.aggr_period_duration,
             owed: None,
         }))
     }
@@ -216,15 +217,18 @@ impl HistoryCompleteness {
     /// Settle the bound against `entities`, the histories it trims, and return the
     /// clause 6.3.17 warnings of the sources whose stop had to be taken inclusively.
     ///
-    /// An aggregated merge takes every stop inclusively, unless it is where the
-    /// window opens, which ends no period and leaves the merge whole. An exclusive
-    /// stop that would leave no instance is taken inclusively unless there is none
+    /// An aggregated merge ends on the last boundary of a period every contributor
+    /// reached, and takes it inclusively, unless it is where the window opens, which
+    /// ends no period and leaves the merge whole. An exclusive stop that would leave no instance is taken inclusively unless there is none
     /// at it and the page advances without one.
     pub(crate) fn settle(&mut self, entities: &[TemporalHistory], timeproperty: TimeProp) -> Vec<NgsiLdWarning> {
         let HistoryCompleteness::UpTo(bound) = self else {
             return Vec::new();
         };
         let form = MergedForm::of(entities);
+        if form == MergedForm::Periods {
+            bound.end_on_the_grid(entities, timeproperty);
+        }
         if form == MergedForm::Periods && bound.is_where_the_window_opens() {
             let warnings = bound.cut_short.iter().map(history_cut_short).collect();
             *self = HistoryCompleteness::Complete;
@@ -329,6 +333,7 @@ fn bounded_at(interval: TimeInterval, stop: Option<(PageDirection, Stop)>) -> Hi
             direction,
             stop,
             cut_short: Vec::new(),
+            period: None,
             owed: None,
         })
     })
