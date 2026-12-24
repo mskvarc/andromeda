@@ -10,6 +10,7 @@ use crate::{
     forwarded_query::client_query::ClientQuery,
     forwarding_context::BodyPresence,
     forwarding_url::{build_temporal_query_url, build_temporal_retrieve_url},
+    late_scopes::LateEntities,
     linked_pages::LinkedPages,
     operation::ForwardingOperation,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
@@ -29,7 +30,7 @@ use andromeda_ngsi_ld_model::{
     received::ContextualEntity,
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
 };
-use andromeda_ngsi_ld_query::entity_constraint::EntityConstraint;
+use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, temporal::scope_standing::ScopeStanding};
 
 /// The outcome of a temporal read whose request already looped back onto this
 /// broker: no registration is selected, only the warning is reported.
@@ -71,8 +72,38 @@ impl FederationService {
         target: &ContextTarget,
         request: ForwardTemporalQueryRequest<'_>,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
+        let (mut outcome, late) = self.forwarded_temporal(target, request).await?;
+        match request.paging {
+            SourcePaging::WalkHistory {
+                budget,
+                scope: ScopeStanding::Kept,
+            } => {
+                // Boxed: every other read would carry the requests for the Scopes inline.
+                Box::pin(self.complete_late_scopes(target, request, late, budget.instances, &mut outcome)).await?;
+            }
+            SourcePaging::WalkHistory {
+                scope: ScopeStanding::LeftOut, ..
+            }
+            | SourcePaging::Walk(_)
+            | SourcePaging::Page { .. }
+            | SourcePaging::WalkScope(_) => {}
+        }
+        Ok(outcome)
+    }
+
+    /// Forward `request` as [`FederationService::forward_temporal_query`] does, and
+    /// say of which entities the sources answered a part of the Scope alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`FederationService::forward_temporal_query`].
+    pub(crate) async fn forwarded_temporal(
+        &self,
+        target: &ContextTarget,
+        request: ForwardTemporalQueryRequest<'_>,
+    ) -> Result<(ForwardReadOutcome<ForwardedTemporalEntities>, LateEntities), QueryForwardingError> {
         if !target.permits_federation() {
-            return Ok(ForwardReadOutcome::empty());
+            return Ok((ForwardReadOutcome::empty(), LateEntities::default()));
         }
         let ForwardTemporalQueryRequest {
             client_query,
@@ -89,7 +120,7 @@ impl FederationService {
             refused,
         } = request;
         if self.is_loop_detected(triggering.via) {
-            return Ok(own_loop_outcome());
+            return Ok((own_loop_outcome(), LateEntities::default()));
         }
         let client = ClientQuery::TemporalQuery(client_query);
         let registrations = self
@@ -132,7 +163,7 @@ impl FederationService {
             expand_registration_targets(registration, reads, &mut targets);
         }
         if targets.is_empty() {
-            return Ok(ForwardReadOutcome::empty());
+            return Ok((ForwardReadOutcome::empty(), LateEntities::default()));
         }
         let asked_of = AskedRegistrations::of(&targets);
         // Clause 6.3.17 allows caching for `/entities` only.
@@ -152,7 +183,7 @@ impl FederationService {
                     .await?;
                 self.read_temporal_answers(walked, asked).await
             }
-            SourcePaging::WalkHistory(budget) | SourcePaging::WalkScope(budget) => {
+            SourcePaging::WalkHistory { budget, .. } | SourcePaging::WalkScope(budget) => {
                 self.fan_out_history_walk(targets, conditions, budget, paging.temporal_answer()).await?
             }
             SourcePaging::Page { linked: named, budget, .. } => {
@@ -163,9 +194,10 @@ impl FederationService {
                 self.read_temporal_answers(answers, asked).await
             }
         };
+        let late = LateEntities::of(&answers);
         let mut outcome = asked_of.outcome(answers);
         outcome.sources.linked = linked;
-        Ok(self.answered_temporal(outcome, context, client_query.timeproperty_or_default()).await)
+        Ok((self.answered_temporal(outcome, context, client_query.timeproperty_or_default()).await, late))
     }
 
     /// Forward a temporal entity retrieval to the matching context sources

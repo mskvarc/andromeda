@@ -9,6 +9,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{registration::info::RegistrationInfo, temporal::temporal_body::EvolutionShape};
+use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
 
 /// An explicit page to request independently from every matching context
 /// source of a temporal query.
@@ -53,7 +54,14 @@ pub enum SourcePaging<'a> {
     /// several parts an aggregate "of Attribute instances" of the aggregated
     /// entity, which no source's own aggregate is, so the instances are what
     /// the broker gathers and aggregates itself.
-    WalkHistory(HistoryBudget<'a>),
+    WalkHistory {
+        /// The budgets of the request.
+        budget: HistoryBudget<'a>,
+        /// Whether the read has a use for the Scope. One that keeps it is answered
+        /// the whole of it, that of an entity a source first answers over the rest
+        /// of the window asked for apart.
+        scope: ScopeStanding,
+    },
     /// Every page each source links with `next`, each asked for the Scope history
     /// of its entities as the query states it, under the request's entity and
     /// instance budgets (clause 4.12): no `lastN` bounds that history.
@@ -118,7 +126,7 @@ impl SourcePaging<'_> {
     #[must_use]
     pub const fn explicit_page(&self) -> Option<SourcePage> {
         match self {
-            SourcePaging::Walk(_) | SourcePaging::WalkHistory(_) | SourcePaging::WalkScope(_) => None,
+            SourcePaging::Walk(_) | SourcePaging::WalkHistory { .. } | SourcePaging::WalkScope(_) => None,
             SourcePaging::Page { page, .. } => Some(*page),
         }
     }
@@ -127,7 +135,7 @@ impl SourcePaging<'_> {
     /// itself, `None` where it is asked for a page the consumer or a walk names.
     pub(crate) fn linked_reads(&self, registration: &Identifier) -> Option<Vec<ForwardedRead>> {
         match self {
-            SourcePaging::Walk(_) | SourcePaging::WalkHistory(_) | SourcePaging::WalkScope(_) => None,
+            SourcePaging::Walk(_) | SourcePaging::WalkHistory { .. } | SourcePaging::WalkScope(_) => None,
             SourcePaging::Page { linked, .. } => linked.reads_of(registration),
         }
     }
@@ -136,7 +144,7 @@ impl SourcePaging<'_> {
     pub(crate) const fn temporal_answer(&self) -> TemporalAnswer {
         match self {
             SourcePaging::Walk(_) | SourcePaging::Page { .. } => TemporalAnswer::AsRequested,
-            SourcePaging::WalkHistory(_) => TemporalAnswer::Instances,
+            SourcePaging::WalkHistory { .. } => TemporalAnswer::Instances,
             SourcePaging::WalkScope(_) => TemporalAnswer::Scope,
         }
     }

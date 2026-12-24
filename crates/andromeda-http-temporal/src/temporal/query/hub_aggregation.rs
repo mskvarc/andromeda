@@ -48,7 +48,7 @@ use andromeda_federation::{
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
+use andromeda_ngsi_ld_query::{dataset_selector::DatasetFilter, temporal::scope_standing::ScopeStanding};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{
     dataset_narrowing::named_instances,
@@ -301,7 +301,7 @@ async fn regather(
     params.select_only(asked_again);
     let params = params;
     let sources = TemporalForwarding {
-        reach: HistoryReach::Complete,
+        reach: HistoryReach::Complete(ScopeStanding::LeftOut),
         round: ForwardingRound::FollowUp {
             asked: SourceReach::Excluding(failed),
         },

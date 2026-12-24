@@ -108,6 +108,8 @@ pub mod language_negotiation;
 /// An identifier list over the URL budget is forwarded as several requests.
 #[cfg(test)]
 mod large_id_list_forwarding_tests;
+/// The whole Scope of the entities a source first answers over the rest of a window.
+pub mod late_scopes;
 /// A forwarded query links a source's map only for a registration read once.
 #[cfg(test)]
 mod linked_map_forwarding_tests;

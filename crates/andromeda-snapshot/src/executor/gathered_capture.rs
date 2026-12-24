@@ -22,6 +22,7 @@ use crate::{
         source_shortfall::SourceShortfall,
         split_verdict::PartsJudgement,
         temporal_capture::TemporalCapture,
+        temporal_failure::{TemporalStep, temporal_failure},
         temporal_local_entities::{LocalAdmission, LocalEntities},
     },
 };
@@ -44,7 +45,11 @@ impl SnapshotExecutor {
         shortfall: &mut SourceShortfall,
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let mut histories = match self.gather_histories(capture).await {
+        let scope = match self.sources.temporal.gathered_scope(capture.params, capture.context).await {
+            Ok(scope) => scope,
+            Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
+        };
+        let mut histories = match self.gather_histories(capture, scope).await {
             Ok(histories) => histories,
             Err(failure) => return Ok(Some(failure)),
         };

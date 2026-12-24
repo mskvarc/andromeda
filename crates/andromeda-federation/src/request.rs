@@ -131,6 +131,7 @@ pub struct ForwardProvisionRequest<'a> {
 }
 
 /// Parameters for forwarding a temporal entity query.
+#[derive(Clone, Copy)]
 pub struct ForwardTemporalQueryRequest<'a> {
     /// The client's temporal query, narrowed per registration before it is
     /// forwarded (clause 4.3.6.1) and the source of the type and identifiers

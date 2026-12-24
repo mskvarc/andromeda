@@ -45,6 +45,7 @@ use andromeda_ngsi_ld_query::{
     temporal::{
         contributed_entities::{ContributedEntities, ContributedRendering},
         emptied_entity::EmptiedEntity,
+        scope_standing::ScopeStanding,
     },
 };
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
@@ -109,11 +110,13 @@ impl ContributionShape {
         }
     }
 
-    /// How much of each source's history is read.
-    pub(crate) const fn reach(self) -> HistoryReach {
+    /// How much of each source's history is read, `scope` saying whether a query
+    /// whose entities are gathered whole has a use for their Scope.
+    pub(crate) const fn reach(self, scope: ScopeStanding) -> HistoryReach {
         match self {
             ContributionShape::AsAnswered | ContributionShape::HubAggregated(AggregationGathering::OverlapsAgain) => HistoryReach::AsAnswered,
-            ContributionShape::GatheredWhole(_) | ContributionShape::HubAggregated(AggregationGathering::EveryInstance) => HistoryReach::Complete,
+            ContributionShape::GatheredWhole(_) => HistoryReach::Complete(scope),
+            ContributionShape::HubAggregated(AggregationGathering::EveryInstance) => HistoryReach::Complete(ScopeStanding::LeftOut),
         }
     }
 
@@ -383,7 +386,10 @@ mod tests {
     use andromeda_federation::{aggregation_gathering::AggregationGathering, outcome::ForwardedTemporalEntities, split_entities::SplitEntities};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
-    use andromeda_ngsi_ld_query::temporal::contributed_entities::{ContributedEntities, ContributedRendering};
+    use andromeda_ngsi_ld_query::temporal::{
+        contributed_entities::{ContributedEntities, ContributedRendering},
+        scope_standing::ScopeStanding,
+    };
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use andromeda_temporal::{local_in_effect::LocalInEffect, split_settlement::SplitSettlement};
     use sonic_rs::json;
@@ -533,11 +539,11 @@ mod tests {
     #[test]
     fn a_gathered_whole_entity_is_read_whole_from_every_part() {
         let instances = ContributionShape::GatheredWhole(GatheredRepresentation::Instances);
-        pretty_assertions::assert_eq!(instances.reach(), HistoryReach::Complete);
+        pretty_assertions::assert_eq!(instances.reach(ScopeStanding::Kept), HistoryReach::Complete(ScopeStanding::Kept));
         pretty_assertions::assert_eq!(instances.rendering(), ContributedRendering::WholeWindow);
         pretty_assertions::assert_eq!(instances.remote_parts(), RemoteParts::Merged);
         let aggregates = ContributionShape::GatheredWhole(GatheredRepresentation::Aggregates);
-        pretty_assertions::assert_eq!(aggregates.reach(), HistoryReach::Complete);
+        pretty_assertions::assert_eq!(aggregates.reach(ScopeStanding::LeftOut), HistoryReach::Complete(ScopeStanding::LeftOut));
         pretty_assertions::assert_eq!(aggregates.rendering(), ContributedRendering::Merged);
         pretty_assertions::assert_eq!(aggregates.remote_parts(), RemoteParts::RenderedApart);
     }
@@ -581,11 +587,11 @@ mod tests {
     #[test]
     fn each_gathering_reads_and_merges_the_sources_as_it_needs() {
         let every = ContributionShape::HubAggregated(AggregationGathering::EveryInstance);
-        pretty_assertions::assert_eq!(every.reach(), HistoryReach::Complete);
+        pretty_assertions::assert_eq!(every.reach(ScopeStanding::Kept), HistoryReach::Complete(ScopeStanding::LeftOut));
         pretty_assertions::assert_eq!(every.remote_parts(), RemoteParts::RenderedApart);
         pretty_assertions::assert_eq!(every.rendering(), ContributedRendering::Local);
         let overlaps = ContributionShape::HubAggregated(AggregationGathering::OverlapsAgain);
-        pretty_assertions::assert_eq!(overlaps.reach(), HistoryReach::AsAnswered);
+        pretty_assertions::assert_eq!(overlaps.reach(ScopeStanding::Kept), HistoryReach::AsAnswered);
         pretty_assertions::assert_eq!(overlaps.remote_parts(), RemoteParts::Merged);
         pretty_assertions::assert_eq!(overlaps.rendering(), ContributedRendering::Local);
     }

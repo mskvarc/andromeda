@@ -13,7 +13,11 @@
 //! leaves it out. `@context` is a JSON-LD transport concern rather than an
 //! Entity member (clause 5.2.4), so it does not keep an evolution alive.
 
-use crate::{error::TemporalError, scope_standing::ScopeStanding, service::TemporalService};
+use crate::{
+    error::TemporalError,
+    scope_standing::{standing_named_by, standing_under},
+    service::TemporalService,
+};
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
 use andromeda_linked_retrieval::{keyword::Keyword, narrowing::list::ListInForce};
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
@@ -21,7 +25,7 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::{
     projection::{attribute_iri_index::AttributeIriIndex, expanded_projection::ExpandedProjection},
-    temporal::window::TemporalWindow,
+    temporal::{scope_standing::ScopeStanding, window::TemporalWindow},
 };
 use iri_rs::IriBuf;
 
@@ -39,7 +43,7 @@ impl<'p> HistoryProjection<'p> {
     pub(crate) fn of(projection: &'p ExpandedProjection) -> HistoryProjection<'p> {
         let list = ListInForce::of(Some(projection), &[]);
         HistoryProjection {
-            scope: ScopeStanding::under(&list),
+            scope: standing_under(&list),
             list,
         }
     }
@@ -52,7 +56,7 @@ impl<'p> HistoryProjection<'p> {
     pub(crate) fn naming(attrs: &'p [IriBuf]) -> HistoryProjection<'p> {
         HistoryProjection {
             list: ListInForce::of(None, attrs),
-            scope: ScopeStanding::named_by(attrs),
+            scope: standing_named_by(attrs),
         }
     }
 

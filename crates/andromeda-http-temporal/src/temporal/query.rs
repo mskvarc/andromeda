@@ -36,7 +36,10 @@ use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::prefer::PreferHeader;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::{projection::attrs_selection::AttrsAdmission, temporal::contributed_entities::ContributedEntities};
+use andromeda_ngsi_ld_query::{
+    projection::attrs_selection::AttrsAdmission,
+    temporal::{contributed_entities::ContributedEntities, scope_standing::ScopeStanding},
+};
 use andromeda_ngsi_ld_render::response::ResponseRenderer;
 use andromeda_temporal::{
     error::TemporalError,
@@ -148,10 +151,14 @@ pub(crate) async fn run(request: TemporalQueryRequest) -> Result<Response, Probl
     // Forwarding runs before the local read, because under `splitEntities`
     // what the sources answered decides which entities the local read exempts
     // from the value, geo and scope filters (clause 5.7.4.4).
-    let sources = TemporalForwarding::new(&state.forwarding, &admitted, &headers, split, shape.reach());
+    let read_scope = match shape {
+        ContributionShape::GatheredWhole(_) => service.gathered_scope(&params, &context).await.with_instance(&uri)?,
+        ContributionShape::AsAnswered | ContributionShape::HubAggregated(_) => ScopeStanding::LeftOut,
+    };
+    let sources = TemporalForwarding::new(&state.forwarding, &admitted, &headers, split, shape.reach(read_scope));
     let gathering = GatheringRequest::new(&target, &params, &context, admitted.language.targeting, &uri);
     let mut forwarded = first_answers(service, sources, shape, scope, gathering).await?;
-    refuse_unrecorded(service, sources, gathering, shape, forwarded.as_mut()).await?;
+    refuse_unrecorded(service, sources, gathering, forwarded.as_mut()).await?;
     let forwarded = forwarded;
     let in_effect = gather_in_effect(sources, service, gathering, filtering, forwarded.as_ref()).await?;
 

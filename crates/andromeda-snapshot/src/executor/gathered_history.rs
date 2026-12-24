@@ -30,24 +30,28 @@ use andromeda_federation::{
     source_reach::SourceReach,
 };
 use andromeda_ngsi_ld_model::snapshot::ExecutionResultDetails;
-use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
+use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, scope_standing::ScopeStanding};
 
 impl SnapshotExecutor {
-    /// Every instance the sources hold of the window of the query.
+    /// Every instance the sources hold of the window of the query, and the whole
+    /// Scope of its entities where `scope` says that the query keeps it.
     ///
     /// # Errors
     ///
     /// Returns the query's failure: the sources answered more than a limit
     /// admits, the forwarding failed in this broker's own store, or the history
     /// of a source cannot be read to the end of the window.
-    pub(super) async fn gather_histories(&self, capture: &TemporalCapture<'_>) -> Result<SourcePass, ExecutionResultDetails> {
+    pub(super) async fn gather_histories(&self, capture: &TemporalCapture<'_>, scope: ScopeStanding) -> Result<SourcePass, ExecutionResultDetails> {
         let forwarding = &self.sources.forwarding;
         let budget = ResultBudget::new(forwarding.result_limits());
         let instances = InstanceBudget::new(forwarding.max_query_instances());
-        let paging = SourcePaging::WalkHistory(HistoryBudget {
-            entities: &budget,
-            instances: &instances,
-        });
+        let paging = SourcePaging::WalkHistory {
+            budget: HistoryBudget {
+                entities: &budget,
+                instances: &instances,
+            },
+            scope,
+        };
         let forwarded = forwarding
             .forward_temporal_query(
                 &self.sources.live_target,

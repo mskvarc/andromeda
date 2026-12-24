@@ -109,7 +109,7 @@ pub mod result_bound;
 pub mod scope_entry_kind;
 pub mod scope_observation;
 /// Whether the lists of a temporal read keep the reified Scope.
-pub mod scope_standing;
+mod scope_standing;
 /// The instances a source answers only for the `attrs` list to select its entity by.
 mod selecting_instances;
 pub mod service;

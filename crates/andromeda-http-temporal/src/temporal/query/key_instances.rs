@@ -42,6 +42,7 @@ use andromeda_federation::{
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
 use andromeda_temporal::{
     key_placement::placed_on,
     merged_parts::{EntityParts, LocalPart},
@@ -145,14 +146,14 @@ pub(crate) async fn gather_key_instances(
     if !keys.attributes.is_empty() {
         if asked_apart(sources.split, keeping, query.params) {
             let inside = query.params.key_instances_in_window(&keys.attributes, named());
-            let answered = asking(HistoryReach::Complete, inside).await?;
+            let answered = asking(HistoryReach::Complete(ScopeStanding::LeftOut), inside).await?;
             gathered.gather(of_admitted_parts(answered, &keys, history, query.params), &entities);
         }
         if let Some(before) = query.params.key_instances_before_window(&keys.attributes, named()) {
             gathered.gather(asking(HistoryReach::AsAnswered, before).await?, &entities);
         }
         if let Some(deletions) = query.params.key_deletions_before_the_end(&keys.attributes, named()) {
-            let answered = asking(HistoryReach::Complete, deletions).await?;
+            let answered = asking(HistoryReach::Complete(ScopeStanding::LeftOut), deletions).await?;
             gathered.gather(of_admitted_parts(answered, &keys, history, query.params), &entities);
         }
     }
@@ -319,7 +320,11 @@ mod tests {
     #[tokio::test]
     async fn a_part_left_out_of_the_answer_keys_the_others_unless_the_key_is_shown() {
         let history = ForwardedHistory::answered_by(vec![answered("b", &[1]).await]);
-        for (of_an_unselected_part, kept) in [(KeyInstances::Every, vec![1, 2, 1]), (KeyInstances::BeforeTheWindow, vec![1])] {
+        for (of_an_unselected_part, opening, kept) in [
+            (KeyInstances::Every, 7, vec![1, 2, 1]),
+            (KeyInstances::BeforeTheWindow, 7, vec![1]),
+            (KeyInstances::BeforeTheWindow, 9, vec![1, 2, 1]),
+        ] {
             let keys = ValueKeys {
                 attributes: vec!["zone".parse().expect("an attribute name")],
                 scope: ScopeKey::Absent,

@@ -17,11 +17,11 @@
 //! Entity. The entities the parts select are therefore read off the parts
 //! themselves, before any is narrowed.
 
-use crate::{error::TemporalError, history_projection::HistoryProjection, scope_standing::ScopeStanding, service::TemporalService};
+use crate::{error::TemporalError, history_projection::HistoryProjection, service::TemporalService};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::projection::attrs_selection::AttrsAdmission;
+use andromeda_ngsi_ld_query::{projection::attrs_selection::AttrsAdmission, temporal::scope_standing::ScopeStanding};
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use iri_rs::IriBuf;
 use std::collections::HashSet;
@@ -109,6 +109,24 @@ impl TemporalService {
         }
         let projection = self.request_projection(params, context).await?;
         Ok(HistoryProjection::of(&projection).scope())
+    }
+
+    /// Whether a read of `params` whose filters are decided over the gathered parts
+    /// of its entities (clause 5.7.4.4) has a use for their Scope, `context` being
+    /// the request context: a Scope query reads it whatever the lists keep, and an
+    /// aggregate has none.
+    ///
+    /// # Errors
+    ///
+    /// As [`TemporalService::scope_standing`].
+    pub async fn gathered_scope(&self, params: &TemporalQueryParameters, context: &ContextSpec) -> Result<ScopeStanding, TemporalError> {
+        if params.scope_q.is_some() {
+            return Ok(ScopeStanding::Kept);
+        }
+        if params.selected_format().is_aggregated() {
+            return Ok(ScopeStanding::LeftOut);
+        }
+        self.scope_standing(params, context).await
     }
 
     /// The expanded names of the `attrs` of `params`; `None` without a list.

@@ -142,6 +142,7 @@ pub mod key_value_text;
 pub mod labelled_rooms;
 pub mod language_map_matcher;
 pub mod last_n_averages;
+pub mod late_room;
 pub mod lens_circle_fleet;
 pub mod link_header;
 pub mod link_matcher;

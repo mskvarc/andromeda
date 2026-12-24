@@ -1,10 +1,10 @@
 use crate::{
     gathered_fixture::{BRAND, SCOPE, SPEED, aggregates, context, held_names, instances},
-    scope_standing::ScopeStanding,
     stub_broker::{StubBroker, service, uri},
 };
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use pretty_assertions::assert_eq;
 use std::{collections::HashSet, slice};
@@ -82,6 +82,24 @@ async fn a_read_keeps_the_scope_unless_a_list_leaves_it_out() {
         let params: TemporalQueryParameters = serde_urlencoded::from_str(lists).expect("a valid temporal query");
         let read = service(StubBroker::new([])).scope_standing(&params, &context()).await;
         assert_eq!(read.expect("every name expands"), standing, "{lists}");
+    }
+}
+
+/// A Scope query reads the Scope whatever the lists and the representation leave of
+/// it, and no aggregate has one.
+#[tokio::test]
+async fn a_gathered_read_has_a_use_for_the_scope_it_answers_or_filters_by() {
+    for (query, standing) in [
+        ("q=velocity>5", ScopeStanding::Kept),
+        ("q=velocity>5&omit=scope", ScopeStanding::LeftOut),
+        ("q=velocity>5&format=aggregatedValues&aggrMethods=max", ScopeStanding::LeftOut),
+        ("q=velocity>5&format=groupedValues&aggrMethods=max&aggrGroupBy=scope", ScopeStanding::LeftOut),
+        ("scopeQ=/a&attrs=velocity&pick=id", ScopeStanding::Kept),
+        ("scopeQ=/a&format=aggregatedValues&aggrMethods=max", ScopeStanding::Kept),
+    ] {
+        let params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+        let read = service(StubBroker::new([])).gathered_scope(&params, &context()).await;
+        assert_eq!(read.expect("every name expands"), standing, "{query}");
     }
 }
 

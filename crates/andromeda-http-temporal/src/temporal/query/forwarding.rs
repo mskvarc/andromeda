@@ -34,6 +34,7 @@ use andromeda_federation::{
 use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
 use axum::http::{HeaderMap, Uri};
 use std::collections::HashSet;
 use tracing::warn;
@@ -81,8 +82,9 @@ pub(crate) enum HistoryReach {
     AsAnswered,
     /// Each source's instances of the whole window, whatever representation
     /// the client asked for: an aggregate of an entity held in several parts
-    /// is one of its merged instances (clause 5.7.4.4).
-    Complete,
+    /// is one of its merged instances (clause 5.7.4.4). The Scope of an entity is
+    /// answered whole where the read keeps it.
+    Complete(ScopeStanding),
     /// The Scope history each source holds of the entities the query names, from
     /// the sources that offer it.
     Scope,
@@ -254,7 +256,9 @@ pub(crate) async fn forward_temporal_history(
     let refused = match (reach, AggregateGap::of(params, split)) {
         (HistoryReach::AsAnswered, AggregateGap::Refusal | AggregateGap::Omission) => RefusedAggregate::AskedAgain,
         (HistoryReach::AsAnswered, AggregateGap::Closed)
-        | (HistoryReach::Complete | HistoryReach::Scope, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => RefusedAggregate::Reported,
+        | (HistoryReach::Complete(_) | HistoryReach::Scope, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => {
+            RefusedAggregate::Reported
+        }
     };
     let entity_map = EntityMapInUse::from(map_use);
     let (asked, entity_map) = match round {
@@ -269,7 +273,7 @@ pub(crate) async fn forward_temporal_history(
     };
     let paging = match reach {
         HistoryReach::AsAnswered => SourcePaging::Walk(&budget),
-        HistoryReach::Complete => SourcePaging::WalkHistory(both),
+        HistoryReach::Complete(scope) => SourcePaging::WalkHistory { budget: both, scope },
         HistoryReach::Scope => SourcePaging::WalkScope(both),
     };
     let forwarded = forwarding

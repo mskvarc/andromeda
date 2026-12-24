@@ -26,8 +26,10 @@ use std::num::NonZeroU64;
 /// and a humidity of 12 of Room 5. A Snapshot whose one temporal query has `splitEntities` true, `lastN` 2 and q
 /// temperature>10;humidity>5 holds the 14 of Room 1 and the last two of its humidity, the 12 and 13 of Room 2 and its
 /// humidity, the 13 of Room 4 with the 7 held here, and the 11 and 12 of Room 5, whose two pages meet the filter together
-/// alone, and no Room 3. The source is asked for the rest of the window from the cut, and never for a `lastN`
-/// Clause: 5.16.1.4, 5.7.4.4, 5.2.21, 6.3.10
+/// alone, and no Room 3. The source is asked for the rest of the window from the cut, without the `lastN` of the query.
+/// Room 4 isn't in its first answer, so it is asked once more, for the Scopes of Room 4 over the whole window beside the
+/// latest instances
+/// Clause: 5.16.1.4, 5.7.4.4, 5.2.21, 4.18, 6.3.10
 /// Recorded: the filters "have to be applied after the Entity information from different Context Sources and local
 /// information, if there is any, has been aggregated", and "all pages are to be retrieved completely", so what one page of
 /// a source holds decides nothing alone, and `lastN` counts what the filters leave of every page
@@ -51,8 +53,12 @@ async fn n_snp_cre_9522_a_split_filter_is_decided_over_every_page_of_a_source() 
         room(5)?.evolution(&[temperature(11), humidity(12)])?,
     ];
     let resumed = SourceRequest::new(Method::GET, path).query_containing("timeAt", "2026-11-06T11:");
+    let late_scopes = SourceRequest::new(Method::GET, path).query("lastN", "1").query("id", room(4)?.id);
     let cut = HeaderValue::from_static("DateTime 2026-11-06T11:00:00Z-2026-11-06T11:00:00Z/*");
     source.answer_when(resumed.clone().priority(1), source_answer::temporal_entities(&rest)).await?;
+    source
+        .answer_when(late_scopes.clone().priority(1), source_answer::temporal_entities(&rest[1..2]))
+        .await?;
     source
         .answer_when(
             SourceRequest::new(Method::GET, path).priority(2),
@@ -98,7 +104,8 @@ async fn n_snp_cre_9522_a_split_filter_is_decided_over_every_page_of_a_source() 
     }
     let asked = source.received_on(Method::GET, path).await?;
     expect_that!(source.received_matching(&resumed).await?, len(eq(1)));
-    expect_that!(asked, len(eq(2)));
+    expect_that!(source.received_matching(&late_scopes).await?, len(eq(1)));
+    expect_that!(asked, len(eq(3)));
     expect_that!(
         source.received_matching(&SourceRequest::new(Method::GET, path).without_query("lastN")).await?,
         len(eq(2))

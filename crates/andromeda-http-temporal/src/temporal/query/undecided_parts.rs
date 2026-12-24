@@ -26,6 +26,7 @@ use crate::temporal::{
 use andromeda_federation::{dataset_keeping::DatasetKeeping, outcome::ForwardedTemporalEntities, source_reach::SourceReach, split_entities::SplitEntities};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
 use andromeda_temporal::service::TemporalService;
 use std::{collections::HashSet, mem};
 
@@ -172,7 +173,13 @@ pub(super) async fn latest_listed(
         // clone: the set outlives the answers it is read from
         let open: Option<HashSet<Identifier>> = entities.map(|entities| entities.iter().filter(|id| !listed.contains(*id)).cloned().collect());
         if open.as_ref().is_none_or(|open| !open.is_empty()) {
-            let whole = listed_instances(sources, request, HistoryReach::Complete, SourceReach::Among(&partial), open.as_ref());
+            let whole = listed_instances(
+                sources,
+                request,
+                HistoryReach::Complete(ScopeStanding::LeftOut),
+                SourceReach::Among(&partial),
+                open.as_ref(),
+            );
             answers.extend(whole.await?);
         }
     }

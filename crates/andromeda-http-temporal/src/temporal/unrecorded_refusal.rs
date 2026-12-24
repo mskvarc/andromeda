@@ -39,6 +39,7 @@ use andromeda_federation::{
     split_entities::SplitEntities,
 };
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
 use andromeda_ngsi_ld_request::error::ParameterError;
 use andromeda_temporal::{error::TemporalError, unrecorded_attributes::UnrecordedAttributes};
 use axum::http::Uri;
@@ -60,7 +61,7 @@ impl NamesTold {
         match (reach, AggregateGap::of(params, split)) {
             (HistoryReach::AsAnswered, AggregateGap::Refusal) => NamesTold::All,
             (HistoryReach::AsAnswered, AggregateGap::Closed | AggregateGap::Omission)
-            | (HistoryReach::Complete, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => NamesTold::Not,
+            | (HistoryReach::Complete(_) | HistoryReach::Scope, AggregateGap::Closed | AggregateGap::Refusal | AggregateGap::Omission) => NamesTold::Not,
         }
     }
 
@@ -205,7 +206,7 @@ impl RetrievalRound<'_> {
         };
         let reach = match aggregation {
             RetrievalAggregation::AsAnswered | RetrievalAggregation::AtHub(AggregationGathering::OverlapsAgain) => HistoryReach::AsAnswered,
-            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) => HistoryReach::Complete,
+            RetrievalAggregation::AtHub(AggregationGathering::EveryInstance) => HistoryReach::Complete(ScopeStanding::LeftOut),
         };
         let asked = RetrievedSources {
             round: self,
@@ -271,6 +272,7 @@ mod tests {
         split_entities::SplitEntities,
     };
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, identifier::Identifier};
+    use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use andromeda_temporal::unrecorded_attributes::UnrecordedAttributes;
     use axum::http::Uri;
@@ -297,7 +299,12 @@ mod tests {
     fn a_source_judges_the_names_it_is_asked_to_aggregate() {
         for (query, split, reach, told) in [
             ("attrs=level", SplitEntities::Complete, HistoryReach::AsAnswered, NamesTold::All),
-            ("attrs=level", SplitEntities::Complete, HistoryReach::Complete, NamesTold::Not),
+            (
+                "attrs=level",
+                SplitEntities::Complete,
+                HistoryReach::Complete(ScopeStanding::LeftOut),
+                NamesTold::Not,
+            ),
             ("attrs=level", SplitEntities::Split, HistoryReach::AsAnswered, NamesTold::Not),
             ("pick=id,level", SplitEntities::Complete, HistoryReach::AsAnswered, NamesTold::Not),
         ] {

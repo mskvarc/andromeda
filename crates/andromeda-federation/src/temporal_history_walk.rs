@@ -11,6 +11,9 @@
 //! no answer is partial. The resumed instant must advance, or a source whose
 //! instances share one instant beyond its page size would be asked forever.
 //!
+//! An entity the source left out of its first answer comes with the Scopes in
+//! force in the rest of the window, so the answer says which those are.
+//!
 //! A Scope history is asked for beside the latest instance of each Attribute, and
 //! an answer that stops short of those has all that was asked for, so none is
 //! resumed. Its events are charged as the instances are.
@@ -28,6 +31,7 @@ use crate::{
 };
 use andromeda_fan_out::bounded::fan_out_unordered;
 use andromeda_ngsi_ld_lexicon::{
+    identifier::Identifier,
     time::{date_time::NgsiLdDateTime, rendering::instant_text},
     time_rel::TimeRel,
 };
@@ -35,6 +39,8 @@ use andromeda_ngsi_ld_model::{received::ContextualEntity, registration::ContextS
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, Utc};
 use futures::StreamExt;
+use indexmap::IndexSet;
+use std::collections::HashSet;
 use url::Url;
 
 /// The window parameters a resumed request rewrites.
@@ -94,6 +100,7 @@ impl FederationService {
             TemporalAnswer::Instances => {}
             TemporalAnswer::AsRequested | TemporalAnswer::Scope => return Ok(answer),
         }
+        let answered_first = gathered.entities.len();
         let mut resumed_at: Option<DateTime<Utc>> = None;
         while let Some(stopped_at) = nearest_range_end(&gathered.partial_pages, PageDirection::Forward) {
             let resumed = first_url
@@ -130,8 +137,19 @@ impl FederationService {
             gathered.partial_pages.extend(page.partial_pages);
             resumed_at = Some(stopped_at);
         }
+        gathered.late = late_among(&gathered.entities, answered_first);
         Ok(answer)
     }
+}
+
+/// The entities of `gathered` the first `answered_first` elements of it don't name.
+fn late_among(gathered: &[ReadTemporalEntity], answered_first: usize) -> Vec<Identifier> {
+    let Some((first, rest)) = gathered.split_at_checked(answered_first).filter(|(_, rest)| !rest.is_empty()) else {
+        return Vec::new();
+    };
+    let named: HashSet<&Identifier> = first.iter().filter_map(|read| read.id.as_ref()).collect();
+    let late: IndexSet<&Identifier> = rest.iter().filter_map(|read| read.id.as_ref()).filter(|id| !named.contains(id)).collect();
+    late.into_iter().cloned().collect() // clone: the entities are named in a request of their own
 }
 
 /// `first` with its window resumed at `stopped_at` (clause 6.3.10), or `None`

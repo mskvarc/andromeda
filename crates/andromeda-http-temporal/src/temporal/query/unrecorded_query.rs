@@ -7,7 +7,6 @@ use crate::temporal::{
     query::{
         forwarding::{ForwardedHistory, ForwardingRound, HistoryReach, QueryScope, TemporalForwarding, forward_temporal_history},
         in_effect_gathering::GatheringRequest,
-        split_contribution::ContributionShape,
     },
     unrecorded_refusal::{AskableSources, Judged, NamesTold, asked_in_all, failures_of, refuse},
 };
@@ -16,7 +15,7 @@ use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::Attribu
 use andromeda_temporal::service::TemporalService;
 
 /// Refuse the query of `request`, whose sources first answered with `history` as
-/// `shape` says, over an Attribute it requests that was recorded nowhere. Where no
+/// `sources` says, over an Attribute it requests that was recorded nowhere. Where no
 /// source was asked, what is held here decides it as it is read.
 ///
 /// # Errors
@@ -28,7 +27,6 @@ pub(crate) async fn refuse_unrecorded(
     service: &TemporalService,
     sources: TemporalForwarding<'_>,
     request: GatheringRequest<'_>,
-    shape: ContributionShape,
     history: Option<&mut ForwardedHistory>,
 ) -> Result<(), ProblemResponse> {
     let Some(history) = history.filter(|history| !history.asked.is_empty()) else {
@@ -49,7 +47,7 @@ pub(crate) async fn refuse_unrecorded(
         history,
         method: unrecorded.method,
     };
-    let told = NamesTold::of(query.params, sources.split, shape.reach()).asked(&history.asked);
+    let told = NamesTold::of(query.params, sources.split, sources.reach).asked(&history.asked);
     let failures = refuse(unrecorded, told, &queried, query.instance).await?;
     history.sources.extend(failures);
     Ok(())

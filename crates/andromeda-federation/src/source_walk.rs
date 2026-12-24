@@ -409,14 +409,17 @@ mod tests {
         warn_text::WARN_TEXT_BYTES,
     };
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
-    use andromeda_ngsi_ld_lexicon::context_source_alias::ContextSourceAlias;
+    use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, context_source_alias::ContextSourceAlias, time_prop::TimeProp};
     use andromeda_ngsi_ld_model::{
         registration::ContextSourceRegistration,
         temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
     };
+    use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
     use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
     use andromeda_registration::store::registration_directory::RegistrationDirectory;
     use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
+    use chrono::Datelike;
     use http::StatusCode;
     use sonic_rs::json;
     use std::{
@@ -1046,7 +1049,14 @@ mod tests {
         };
         for (query, paging, aggregated) in [
             (&client, SourcePaging::Walk(&entities), true),
-            (&client, SourcePaging::WalkHistory(history), false),
+            (
+                &client,
+                SourcePaging::WalkHistory {
+                    budget: history,
+                    scope: ScopeStanding::Kept,
+                },
+                false,
+            ),
             (&latest, SourcePaging::Walk(&entities), false),
         ] {
             let source = source().await;
@@ -1515,6 +1525,17 @@ mod tests {
         instances: u32,
         asked: TemporalAnswer,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
+        walk_with_scope(service, parameters, instances, asked, ScopeStanding::Kept).await
+    }
+
+    /// [`budgeted_walk`] of a read `scope` says the use for the Scope of.
+    async fn walk_with_scope(
+        service: &FederationService,
+        parameters: &str,
+        instances: u32,
+        asked: TemporalAnswer,
+        scope: ScopeStanding,
+    ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
         let query: TemporalQueryParameters =
             serde_urlencoded::from_str(&format!("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z{parameters}")).expect("a valid temporal query");
         let entities = ResultBudget::new(limits(100, u32::MAX));
@@ -1525,7 +1546,7 @@ mod tests {
         };
         let paging = match asked {
             TemporalAnswer::AsRequested => SourcePaging::Walk(&entities),
-            TemporalAnswer::Instances => SourcePaging::WalkHistory(budget),
+            TemporalAnswer::Instances => SourcePaging::WalkHistory { budget, scope },
             TemporalAnswer::Scope => SourcePaging::WalkScope(budget),
         };
         let context = ContextSpec::none();
@@ -1561,6 +1582,103 @@ mod tests {
             .flat_map(TemporalDocument::instances)
             .filter_map(|(_, instance)| instance.instance_id()?.as_str().rsplit(':').next()?.parse().ok())
             .collect()
+    }
+
+    /// Vehicle `number` as a source answers it: in the Scope `/day<day>` from each of
+    /// `scopes` on, with one speed on each of `speeds`, days of January 2020.
+    fn scoped_vehicle(number: u32, scopes: &[u32], speeds: &[u32]) -> sonic_rs::Value {
+        let on = |value: sonic_rs::Value, day: &u32| json!({"type": "Property", "value": value, "observedAt": format!("2020-01-{day:02}T00:00:00Z")});
+        let mut entity = json!({"id": format!("urn:ngsi-ld:Vehicle:{number}"), "type": "Vehicle"});
+        if !scopes.is_empty() {
+            entity["scope"] = json!(scopes.iter().map(|day| on(json!(format!("/day{day}")), day)).collect::<Vec<_>>());
+        }
+        entity["speed"] = json!(speeds.iter().map(|day| on(json!(day), day)).collect::<Vec<_>>());
+        entity
+    }
+
+    /// The days the Scope events of vehicle 2 in `outcome` and its speeds are of.
+    fn second_vehicle(outcome: &ForwardReadOutcome<ForwardedTemporalEntities>) -> (Vec<u32>, Vec<u32>) {
+        let histories = outcome
+            .results
+            .iter()
+            .flat_map(|answer| &answer.entities)
+            .filter_map(TemporalHistory::instances);
+        let instances = histories
+            .filter(|document| document.id().is_some_and(|id| id.as_str() == "urn:ngsi-ld:Vehicle:2"))
+            .flat_map(TemporalDocument::instances);
+        let (scopes, speeds): (Vec<_>, Vec<_>) = instances.partition(|(name, _)| name.is_scope());
+        let days = |held: Vec<(&AttributeName, &InstanceDocument)>| {
+            let observed = held.into_iter().filter_map(|(_, instance)| instance.instant_on(TimeProp::Observed));
+            observed.map(|observed| observed.day()).collect()
+        };
+        (days(scopes), days(speeds))
+    }
+
+    /// Clause 4.18: a source asked over the rest of the window answers the Scopes in
+    /// force there. Of an entity its first answer left out it is asked for the whole
+    /// Scope, over the window of the query and without its filters, where the read
+    /// keeps one. A source that counts the Scope to `lastN` answers the latest alone.
+    #[tokio::test]
+    async fn an_entity_first_answered_over_the_rest_of_the_window_has_its_whole_scope() {
+        let page = |entities: &[sonic_rs::Value], cut: Option<&str>| {
+            let status = if cut.is_some() { StatusCode::PARTIAL_CONTENT } else { StatusCode::OK };
+            let page = ResponseTemplate::new(status).set_body_raw(sonic_rs::to_vec(entities).expect("the page serializes"), "application/json");
+            cut.map_or_else(|| page.clone(), |cut| page.clone().insert_header("content-range", cut))
+        };
+        let cut = Some("DateTime 2020-01-01T00:00:00Z-2020-01-09T00:00:00Z/*");
+        let first = || scoped_vehicle(1, &[], &[8, 9]);
+        for (label, opening, scope, whole, kept) in [
+            ("left out", vec![first()], ScopeStanding::Kept, Some(vec![6, 8, 10]), vec![6, 8, 10]),
+            ("left out, the latest alone", vec![first()], ScopeStanding::Kept, Some(vec![10]), vec![8, 10]),
+            ("left out, of no use", vec![first()], ScopeStanding::LeftOut, None, vec![8, 10]),
+            (
+                "named",
+                vec![first(), scoped_vehicle(2, &[6, 8, 10], &[])],
+                ScopeStanding::Kept,
+                None,
+                vec![6, 8, 10],
+            ),
+        ] {
+            let source = source().await;
+            let rest = [scoped_vehicle(1, &[], &[9, 10]), scoped_vehicle(2, &[8, 10], &[20])];
+            let mut answers = vec![page(&opening, cut), page(&rest, None)];
+            answers.extend(whole.iter().map(|whole| page(&[scoped_vehicle(2, whole, &[20])], None)));
+            let asked = answers.len();
+            answer_in_turn(&source, "GET", TEMPORAL_PATH, answers).await;
+            let service = service(registration(&source, &["queryTemporal"]));
+            let outcome = walk_with_scope(&service, "&q=speed%3E1&scopeQ=/day6&attrs=speed", 100, TemporalAnswer::Instances, scope)
+                .await
+                .expect("the walk is within its budget");
+            pretty_assertions::assert_eq!(second_vehicle(&outcome), (kept, vec![20]), "{label}");
+            let received = received(&source).await;
+            pretty_assertions::assert_eq!(received.len(), asked, "{label}");
+            if whole.is_some() {
+                let query = received.last().and_then(|request| request.url.query()).expect("a query");
+                pretty_assertions::assert_eq!(
+                    query,
+                    "id=urn%3Angsi-ld%3AVehicle%3A2&type=Vehicle&limit=1000&timerel=after&timeAt=2019-01-01T00%3A00%3A00Z&lastN=1&options=sysAttrs",
+                    "{label}"
+                );
+            }
+        }
+    }
+
+    /// Clause 4.12: the Scope events asked for apart are charged as the instances of
+    /// the walk are.
+    #[tokio::test]
+    async fn the_scope_of_a_late_entity_is_charged_to_the_instance_budget() {
+        for (maximum, gathered) in [(8, true), (7, false)] {
+            let source = source().await;
+            let page = |entity: sonic_rs::Value| ResponseTemplate::new(200).set_body_raw(sonic_rs::to_vec(&[entity]).expect("JSON"), "application/json");
+            let cut = ResponseTemplate::new(StatusCode::PARTIAL_CONTENT)
+                .set_body_raw(sonic_rs::to_vec(&[scoped_vehicle(1, &[], &[8])]).expect("JSON"), "application/json")
+                .insert_header("content-range", "DateTime 2020-01-01T00:00:00Z-2020-01-09T00:00:00Z/*");
+            let answers = [cut, page(scoped_vehicle(2, &[8, 10], &[20])), page(scoped_vehicle(2, &[6, 8, 10], &[20]))];
+            answer_in_turn(&source, "GET", TEMPORAL_PATH, answers).await;
+            let service = service(registration(&source, &["queryTemporal"]));
+            let outcome = walk_with_scope(&service, "", maximum, TemporalAnswer::Instances, ScopeStanding::Kept).await;
+            pretty_assertions::assert_eq!(outcome.is_ok(), gathered, "{maximum}");
+        }
     }
 
     /// Clause 6.3.10: a 206 says up to which instant the source answered, so

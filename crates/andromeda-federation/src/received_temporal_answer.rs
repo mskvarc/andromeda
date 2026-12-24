@@ -44,6 +44,9 @@ pub(crate) struct ReceivedTemporalAnswer<E> {
     /// that named no range says the history is incomplete and nowhere it
     /// resumes.
     pub(crate) partial_pages: Vec<PartialPage>,
+    /// The entities the source first answered over the rest of the window, past an
+    /// answer that had left them out.
+    pub(crate) late: Vec<Identifier>,
 }
 
 impl<E> LinkedAnswer for ReceivedTemporalAnswer<E> {
@@ -117,6 +120,7 @@ impl FederationService {
                 dropped,
                 linked_map,
                 partial_pages: partial_page.into_iter().collect(),
+                late: Vec::new(),
             })
         };
         match outcome {

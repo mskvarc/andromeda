@@ -86,6 +86,7 @@ impl FederationService {
             mut dropped,
             linked_map,
             partial_pages,
+            late,
         } = answer;
         let source = registration_id.as_ref().map_or_default(ToString::to_string);
         let spelled_in = if entities.iter().any(|contextual| contextual.context.is_none()) {
@@ -129,6 +130,7 @@ impl FederationService {
             dropped,
             linked_map,
             partial_pages,
+            late,
         }
     }
 
