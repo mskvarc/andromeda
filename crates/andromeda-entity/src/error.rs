@@ -2,6 +2,7 @@
 
 use crate::{entity_invariant::EntityInvariant, entity_validation_reason::EntityValidationReason};
 use andromeda_context_commit::error::CommitError;
+use andromeda_federation::result_budget::ResultBudgetExceeded;
 use andromeda_jsonld::error::JsonLdError;
 use andromeda_ngsi_ld_compaction::compaction_error::CompactionError;
 use andromeda_ngsi_ld_entity::{operation::mutation_error::MutationError, refusal::EntityRefusal};
@@ -74,6 +75,10 @@ pub enum EntityError {
     /// NGSI-LD query compilation failed.
     #[error(transparent)]
     Query(#[from] QueryError),
+    /// The Relationships a `q` filter follows name more entities of context
+    /// sources than one request gathers (clause 4.12).
+    #[error("the `q` filter follows its Relationships to too many entities held by context sources: {0}")]
+    LinkedTargets(#[from] ResultBudgetExceeded),
     /// Query-parameter interpretation failed.
     #[error(transparent)]
     Request(#[from] ParameterError),

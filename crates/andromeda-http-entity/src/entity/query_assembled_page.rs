@@ -24,7 +24,14 @@ use crate::{
     read_rendering::{EntityRepresentation, matched_entities, settle_representation},
     request_projection::RequestProjection,
 };
-use andromeda_entity::query::{EntityQueryService, answer_list::AnswerList, entity_versions::VersionRead, local_read::LocalRead};
+use andromeda_entity::query::{
+    EntityQueryService,
+    answer_list::AnswerList,
+    deferred_filters::GatheredAnswer,
+    entity_versions::VersionRead,
+    local_read::LocalRead,
+    source_held_hops::SourceHeldHops,
+};
 use andromeda_entity_map::{recording::PageMatches, reuse::EntityMapUse};
 use andromeda_failure_classification::result_limit_failure::classify_result_budget_refusal;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
@@ -84,7 +91,7 @@ pub(crate) async fn answer_assembled_page(
     } = merge_contributions(local.versions, forwarded, reading.merge_list(list, named_datasets(answering.query)), uri)?;
     let map_listing = reading.map_listing(local_query);
     let split_entities = reading.is_split();
-    let versions = reading.answered(service, answering.target, entities, list, local_query, uri).await?;
+    let GatheredAnswer { entities: versions, failures } = reading.answered(service, answering.target, entities, list, local_query, uri).await?;
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
     let warnings = warnings.into_iter().chain(language_warning).collect::<Vec<_>>();
@@ -102,7 +109,15 @@ pub(crate) async fn answer_assembled_page(
         .with_entity_instance(uri)?;
     // Clause 6.3.17: a Linked Entity the join could not reach leaves the body
     // incomplete, and the warning header is what says so.
-    let warnings = with_linked_resolution_warnings(warnings, ResolvedJoin::failures_of(resolved.as_ref()));
+    // So does an entity a hop of `q` could not be followed to, which may keep
+    // an entity from the answer.
+    let warnings = [
+        local_query.reached.map_or(&[][..], SourceHeldHops::failures),
+        &failures,
+        ResolvedJoin::failures_of(resolved.as_ref()),
+    ]
+    .into_iter()
+    .fold(warnings, with_linked_resolution_warnings);
 
     let representation = EntityRepresentation::new(answering.opts.render_mode, request_projection.projection());
     settle_representation(service, &representation, answering.context, &mut entities, resolved.as_mut(), uri).await?;

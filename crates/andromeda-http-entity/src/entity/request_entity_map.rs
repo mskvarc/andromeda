@@ -30,6 +30,7 @@ use andromeda_ngsi_ld_request::{
     query::{entity::admitted::AdmittedEntityQuery, selection_mut::SelectionMut},
 };
 use axum::http::Uri as HttpUri;
+use std::sync::Arc;
 
 /// Where the entities a map attributes to this broker come from.
 ///
@@ -110,11 +111,7 @@ impl LocalMapEntities for LocalEntitySource<'_> {
                 join,
                 instance,
             } => {
-                let mut compiled = service
-                    .compile_query_public(local.query, local.context, local.language_targeting)
-                    .await
-                    .with_entity_instance(instance)?
-                    .held_to(local.filters);
+                let mut compiled = Arc::unwrap_or_clone(service.compiled_read(local).await.with_entity_instance(instance)?);
                 match listing {
                     MapListing::Minted => {}
                     // Clause 4.3.6.7 rechecks the filters of the request the map

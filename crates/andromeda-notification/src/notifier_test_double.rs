@@ -12,6 +12,7 @@ use andromeda_entity::{
     port::{
         entity_state_reader::EntityStateReader,
         entity_system_times_reader::EntitySystemTimesReader,
+        linked_target::{ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads},
         query::{EntityQueryStore, PageRead},
         retrieved_entity::RetrievedEntity,
@@ -185,6 +186,15 @@ impl EntityQueryStore for NoEntities {
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
         Ok(Vec::new())
+    }
+
+    async fn unheld_targets(
+        &self,
+        _target: &ContextTarget,
+        _compiled: &CompiledEntityQuery,
+        _listing: &TargetListing<'_>,
+    ) -> Result<ListedTargets, EntityError> {
+        Ok(ListedTargets::default())
     }
 }
 

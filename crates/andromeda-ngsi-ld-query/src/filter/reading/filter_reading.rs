@@ -13,7 +13,7 @@ use crate::{
     filter::{Filter, language_matching::LanguageMatching, reading::term_reading::TermReading},
     name_stage::Expanded,
 };
-use std::ops::ControlFlow;
+use std::{ops::ControlFlow, slice::from_ref};
 
 /// The boolean structure of a lowered `q` filter over its term readings.
 ///
@@ -69,6 +69,29 @@ impl FilterReading {
             FilterReading::Any(children) => Connective::Any.normal_form(children),
             FilterReading::Term(term) => FilterReading::Term(Box::new(term.normal_form())),
         }
+    }
+
+    /// What must hold together: the children of a conjunction, else the reading
+    /// itself.
+    #[must_use]
+    pub const fn conjuncts(&self) -> &[FilterReading] {
+        match self {
+            FilterReading::All(children) => children.as_slice(),
+            FilterReading::Any(_) | FilterReading::Term(_) => from_ref(self),
+        }
+    }
+
+    /// The conjuncts none of whose terms follows a Relationship, in normal
+    /// form, `None` when there is none.
+    #[must_use]
+    pub fn without_hops(&self) -> Option<FilterReading> {
+        let own: Vec<FilterReading> = self
+            .conjuncts()
+            .iter()
+            .filter(|conjunct| conjunct.terms().iter().all(|term| term.hops().is_empty()))
+            .cloned()
+            .collect();
+        (!own.is_empty()).then(|| FilterReading::All(own).normal_form())
     }
 
     /// Every term reading, in pre-order.

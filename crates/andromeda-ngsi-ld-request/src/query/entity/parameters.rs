@@ -48,7 +48,7 @@ use std::{borrow::Cow, num::NonZeroU32};
 /// creation shares (clause 6.34.3.1), and the selection a Purge Entities is
 /// converted into. All values are in their raw (compact) form before context
 /// expansion.
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EntityQueryParameters {
     /// Entity identifiers to select, comma-separated (clause 6.3.x `id`).

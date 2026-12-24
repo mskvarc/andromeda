@@ -27,7 +27,9 @@ use sea_query::{Condition, ExprTrait, SelectStatement};
 /// A complement (`!=`, `!~=`) holds for an entity none of whose values pass
 /// the test, which no index of values enumerates, and a further hop is itself
 /// a probe outward from every entity, so either would read every entity of
-/// the tenant before the first candidate.
+/// the tenant before the first candidate. A linked entity whose annotated
+/// Relationship names an entity a context source holds is found by no index of
+/// this path.
 pub(crate) const fn inward_hop<'t>(term: &'t ResolvedTerm<'_>) -> Option<&'t ResolvedHop> {
     let [hop] = term.hops() else {
         return None;
@@ -38,6 +40,7 @@ pub(crate) const fn inward_hop<'t>(term: &'t ResolvedTerm<'_>) -> Option<&'t Res
             Polarity::Asserted => Some(hop),
             Polarity::Complement => None,
         },
+        Test::Names(_) => None,
     }
 }
 

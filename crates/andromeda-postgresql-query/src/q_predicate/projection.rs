@@ -20,6 +20,7 @@ use crate::{
         ordering_term::ordering_value,
         pattern_term::{pattern_value, string_target},
         resolved_filter::{ResolvedFilter, ResolvedTerm},
+        source_held_target::names_target,
         sub_attribute::{element_path::ElementPath, member_field::member_condition},
         traversal::LinkedHop,
         value_object_guard::{ValueObjectGuard, ValueObjectReading},
@@ -61,7 +62,7 @@ use sea_query::{Condition, Expr};
 /// one shape the planner can drive from the value indexes.
 #[must_use]
 pub fn compile(reading: &FilterReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
-    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, None, None))
+    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, None))
 }
 
 /// [`compile`], with the own values of the Attributes `guard` covers read
@@ -75,7 +76,7 @@ pub fn compile(reading: &FilterReading, scan: &InstanceScan<'_>, names: &QueryNa
 /// only behind that test.
 #[must_use]
 pub fn compile_guarded(reading: &FilterReading, scan: &InstanceScan<'_>, names: &QueryNames, guard: &ValueObjectGuard) -> Condition {
-    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, None, Some(guard)))
+    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, Some(guard)))
 }
 
 /// Compile one term reading on its own, as [`compile`] compiles a filter of
@@ -85,34 +86,33 @@ pub fn compile_term(term: &TermReading, scan: &InstanceScan<'_>, names: &QueryNa
     ResolvedTerm::of(term, names).map_or_else(unsatisfiable, |resolved| compiled_term(&resolved, scan, None).into_condition(scan))
 }
 
-/// [`compile`], with `answered` (a term of the reading's top-level
-/// conjunction the statement answers on its own) compiled as no constraint.
+/// [`compile`], with `answered` (a conjunct of the reading the statement
+/// answers on its own) compiled as no constraint.
 ///
 /// A conjunct equal to `answered` asks what `answered` asks, so every one is
 /// left out, wherever the conjunction repeats it.
 #[must_use]
-pub fn compile_except(reading: &FilterReading, answered: &TermReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
-    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, Some(answered), None))
+pub fn compile_except(reading: &FilterReading, answered: &FilterReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
+    ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| resolved_except(reading, &resolved, answered, scan))
 }
 
-/// [`compile`], with `first` (a term of the reading's top-level conjunction)
-/// tested before every other conjunct, which is tested only when `first`
+/// [`compile`], with `first` (a conjunct of the reading) tested before every other conjunct, which is tested only when `first`
 /// holds.
 ///
 /// PostgreSQL orders the conditions of a conjunction by their estimated cost,
 /// so `first` leads a `CASE`, whose order it keeps. A walk that probes the
-/// term an index answers first rejects on one probe each Entity the term does
+/// conjunct an index answers first rejects on one probe each Entity the term does
 /// not hold. Left to PostgreSQL's order, a walk of the first 1 000 stop times
 /// of a type for `hasStop==X;departureTime>="07:00:00";departureTime<"08:00:00"`
 /// tests 913 of them for the second term and 92 for the third before
 /// `hasStop` rejects every one, at 8.5 µs an Entity.
 #[must_use]
-pub fn compile_led_by(reading: &FilterReading, first: &TermReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
+pub fn compile_led_by(reading: &FilterReading, first: &FilterReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
     let Some(resolved) = ResolvedFilter::of(reading, names) else {
         return unsatisfiable();
     };
-    let rest = compile_resolved(&resolved, scan, Some(first), None);
-    let first = compile_term(first, scan, names);
+    let rest = resolved_except(reading, &resolved, first, scan);
+    let first = compile(first, scan, names);
     if rest.is_empty() {
         return first;
     }
@@ -120,16 +120,32 @@ pub fn compile_led_by(reading: &FilterReading, first: &TermReading, scan: &Insta
     Condition::from(led)
 }
 
-/// Compile `filter`, leaving out the conjuncts equal to `answered`, the
-/// Attributes `guard` covers read without the readings of `value_object` it
-/// covers.
-fn compile_resolved(filter: &ResolvedFilter<'_>, scan: &InstanceScan<'_>, answered: Option<&TermReading>, guard: Option<&ValueObjectGuard>) -> Condition {
+/// Compile `resolved`, the filter `reading` resolves to, leaving out the
+/// conjuncts equal to `answered`.
+fn resolved_except(reading: &FilterReading, resolved: &ResolvedFilter<'_>, answered: &FilterReading, scan: &InstanceScan<'_>) -> Condition {
+    let compiled = |(conjunct, resolved): (&FilterReading, &ResolvedFilter<'_>)| {
+        if conjunct == answered {
+            Condition::all()
+        } else {
+            compile_resolved(resolved, scan, None)
+        }
+    };
+    let mut conjuncts = reading.conjuncts().iter().zip(resolved.conjuncts()).map(compiled);
+    match (conjuncts.next(), conjuncts.next()) {
+        (None, _) => Condition::all(),
+        (Some(only), None) => only,
+        (Some(first), Some(second)) => conjuncts.fold(Condition::all().add(first).add(second), Condition::add),
+    }
+}
+
+/// Compile `filter`, the Attributes `guard` covers read without the readings
+/// of `value_object` it covers.
+fn compile_resolved(filter: &ResolvedFilter<'_>, scan: &InstanceScan<'_>, guard: Option<&ValueObjectGuard>) -> Condition {
     match filter {
         ResolvedFilter::All(children) => children
             .iter()
-            .fold(Condition::all(), |cond, child| cond.add(compile_resolved(child, scan, answered, guard))),
+            .fold(Condition::all(), |cond, child| cond.add(compile_resolved(child, scan, guard))),
         ResolvedFilter::Any(children) => disjunction(children, Disjunction::default(), scan, guard).into_condition(scan),
-        ResolvedFilter::Term(term) if answered.is_some_and(|answered| answered == term.term()) => Condition::all(),
         ResolvedFilter::Term(term) => compiled_term(term, scan, guard).into_condition(scan),
     }
 }
@@ -139,7 +155,7 @@ fn compile_resolved(filter: &ResolvedFilter<'_>, scan: &InstanceScan<'_>, answer
 fn disjunction(children: &[ResolvedFilter<'_>], gathered: Disjunction, scan: &InstanceScan<'_>, guard: Option<&ValueObjectGuard>) -> Disjunction {
     children.iter().fold(gathered, |gathered, child| match child {
         ResolvedFilter::Any(inner) => disjunction(inner, gathered, scan, guard),
-        ResolvedFilter::All(_) => gathered.with(CompiledTerm::Standalone(compile_resolved(child, scan, None, guard))),
+        ResolvedFilter::All(_) => gathered.with(CompiledTerm::Standalone(compile_resolved(child, scan, guard))),
         ResolvedFilter::Term(term) => gathered.with(compiled_term(term, scan, guard)),
     })
 }
@@ -243,6 +259,7 @@ fn own_value(test: &Test, row: InstanceRow, reading: ValueObjectReading) -> Cond
             ComplementScope::AnyKind => ComplementTarget::Probed,
             ComplementScope::StringTarget => ComplementTarget::Where(string_target(row, reading)),
         }),
+        Test::Names(targets) => names_target(targets, row),
     }
 }
 
@@ -288,7 +305,7 @@ mod tests {
         q_predicate::{
             history_window::HistoryWindow,
             instance_scan::InstanceScan,
-            lowered_filter::{reading_of, term_of},
+            lowered_filter::reading_of,
             projection::{compile, compile_except, compile_guarded, compile_led_by},
             value_object_guard::{HeldObjects, Holder, ValueObjectGuard},
         },
@@ -1303,7 +1320,7 @@ mod tests {
     fn compile_except_leaves_out_every_conjunct_equal_to_the_answered_term() {
         let rows = EntityRowRefs::unaliased(None);
         let scan = InstanceScan::Current(&rows);
-        let answered = term_of("\"https://example.com/a\"==1");
+        let answered = reading_of("\"https://example.com/a\"==1");
         for (index, q) in [
             "\"https://example.com/a\"==1;\"https://example.com/b\"==2;\"https://example.com/a\"==1",
             "\"https://example.com/b\"==2;(\"https://example.com/a\"==1|\"https://example.com/c\"==3)",
@@ -1325,7 +1342,7 @@ mod tests {
     fn a_led_conjunction_tests_its_leading_term_before_the_rest() {
         let rows = EntityRowRefs::unaliased(None);
         let scan = InstanceScan::Walked(&rows);
-        let first = term_of("\"https://example.com/a\"==1");
+        let first = reading_of("\"https://example.com/a\"==1");
         for (index, q) in [
             "\"https://example.com/b\">2;\"https://example.com/a\"==1;\"https://example.com/c\"<3",
             "\"https://example.com/a\"==1;(\"https://example.com/b\"==2|\"https://example.com/c\"==3)",

@@ -56,6 +56,13 @@ impl EntityQueryService {
     /// filter expressions are not well formed.
     pub async fn compiled_read(&self, read: LocalRead<'_>) -> Result<Arc<CompiledEntityQuery>, EntityError> {
         let compiled = self.compile_query_cached(read.query, read.context, read.language_targeting).await?;
+        let compiled = match read.filters {
+            CandidateFilters::Applied => match read.reached {
+                Some(reached) => reached.applied_to(compiled),
+                None => compiled,
+            },
+            CandidateFilters::Deferred => compiled,
+        };
         Ok(match (read.filters, read.member_datasets) {
             (CandidateFilters::Applied, MemberDatasets::Named) => compiled,
             // The cached compilation is shared, so a read that alters it holds a

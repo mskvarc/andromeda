@@ -10,6 +10,7 @@ use crate::{
         keyed_hop::{hop_candidates, inward_hop},
         keyed_ordering::{OperandOrder, index_order, ordering_candidates},
         keyed_pattern::pattern_candidates,
+        keyed_target::target_candidates,
         keyed_term::{AccessPath, CandidateRead},
         keyed_value_equality::value_equality_candidates,
         resolved_filter::{ResolvedHop, ResolvedTerm},
@@ -20,6 +21,7 @@ use andromeda_ngsi_ld_query::{
     filter::reading::{
         operand::Operand,
         scalar_test::ScalarTest,
+        source_held_targets::SourceHeldTargets,
         term_reading::{TermReading, Test},
         terminal::Terminal,
         value_test::Polarity,
@@ -59,6 +61,9 @@ pub(crate) enum IndexPath<'t> {
     Ordering(AttributeNameKey, &'t ScalarTest),
     /// The attribute's rows whose String target matches the pattern.
     Pattern(AttributeNameKey, &'t Pattern),
+    /// The annotated instances of the Relationship naming one of the entities a
+    /// context source holds.
+    Targets(AttributeNameKey, &'t SourceHeldTargets),
 }
 
 impl<'t> IndexPath<'t> {
@@ -92,6 +97,7 @@ impl<'t> IndexPath<'t> {
         let reading: &'t TermReading = term.term();
         let value = match reading.test() {
             Test::Exists => return own_value_attribute(term).map(IndexPath::Carriers),
+            Test::Names(targets) => return own_value_attribute(term).map(|attribute| IndexPath::Targets(attribute, targets)),
             Test::Value(value) => value,
         };
         match (value.test(), value.polarity()) {
@@ -123,7 +129,7 @@ impl<'t> IndexPath<'t> {
     pub(crate) fn access(self, term: &ResolvedTerm<'_>) -> AccessPath {
         match self {
             IndexPath::OwnValueEquality(..) | IndexPath::Ordering(..) => AccessPath::Fixed,
-            IndexPath::Carriers(_) | IndexPath::SubAttributeEquality(_) | IndexPath::Pattern(..) => AccessPath::ByValue,
+            IndexPath::Carriers(_) | IndexPath::SubAttributeEquality(_) | IndexPath::Pattern(..) | IndexPath::Targets(..) => AccessPath::ByValue,
             IndexPath::Inward(_) => match IndexPath::at_attribute(term) {
                 Some(inner) => inner.access(term),
                 None if several_own_values(term) => AccessPath::Fixed,
@@ -135,7 +141,7 @@ impl<'t> IndexPath<'t> {
     /// How the path reads one candidate.
     pub(crate) const fn read(self) -> CandidateRead {
         match self {
-            IndexPath::Inward(_) => CandidateRead::Linked,
+            IndexPath::Inward(_) | IndexPath::Targets(..) => CandidateRead::Linked,
             IndexPath::Carriers(_) => CandidateRead::Probed,
             IndexPath::OwnValueEquality(..) | IndexPath::SubAttributeEquality(_) | IndexPath::Pattern(..) => CandidateRead::Rechecked,
             IndexPath::Ordering(..) => CandidateRead::Ranged,
@@ -162,7 +168,8 @@ impl<'t> IndexPath<'t> {
                         | IndexPath::Carriers(_)
                         | IndexPath::OwnValueEquality(..)
                         | IndexPath::SubAttributeEquality(_)
-                        | IndexPath::Ordering(..),
+                        | IndexPath::Ordering(..)
+                        | IndexPath::Targets(..),
                     )
                     | None => None,
                 };
@@ -173,6 +180,7 @@ impl<'t> IndexPath<'t> {
             IndexPath::SubAttributeEquality(operand) => Some(unbounded(equality_candidates(term, operand, rows))),
             IndexPath::Ordering(attribute, test) => ordering_candidates(attribute, test, rows).map(bounded),
             IndexPath::Pattern(attribute, pattern) => pattern_candidates(attribute, pattern, rows).map(unbounded),
+            IndexPath::Targets(attribute, targets) => target_candidates(attribute, targets, rows).map(unbounded),
         }
     }
 }
@@ -190,7 +198,7 @@ fn own_value_attribute(term: &ResolvedTerm<'_>) -> Option<AttributeNameKey> {
 /// of the attribute its path reaches.
 fn several_own_values(term: &ResolvedTerm<'_>) -> bool {
     let several = match term.term().test() {
-        Test::Exists => false,
+        Test::Exists | Test::Names(_) => false,
         Test::Value(value) => matches!(
             (value.test(), value.polarity()),
             (ScalarTest::EqualsAny(operands), Polarity::Asserted) if operands.len() > 1

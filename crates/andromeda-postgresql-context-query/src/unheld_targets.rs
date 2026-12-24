@@ -1,0 +1,121 @@
+//! The entities a query's Relationships name that the store does not hold
+//! (clause 4.5.23.1).
+
+use crate::{
+    entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
+    entity_relations::EntityRelations,
+};
+use andromeda_context_space::context_target::ContextTarget;
+use andromeda_ngsi_ld_query::{entity::compiled::CompiledEntityQuery, filter::compiled_filter::CompiledFilter};
+use andromeda_postgresql_branch::schema_iden;
+use andromeda_postgresql_query::{
+    error::RenderError,
+    geo_reference::ReferenceReading,
+    q_predicate::unheld_target::{TargetPage, selected_keys, unheld_targets},
+    query_names::QueryNames,
+};
+use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
+use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+use sea_query::SelectStatement;
+
+/// Builds the statement listing `page` of the entities the last Relationship of
+/// `chain` names and declares of a type, but the branch `target` holds no
+/// standing state of, as [`unheld_targets`] reads them. `None` for an empty
+/// chain.
+///
+/// They are read from the entities `query` selects as far as an entity's own
+/// state decides it, by every filter but the conjuncts of its `q` that follow a
+/// Relationship: an entity that fails one of the others is in no answer,
+/// whatever its Relationships reach.
+///
+/// # Errors
+///
+/// Fails as rendering the query's filter fails: a reference geometry with no
+/// EWKB spelling, or a query-language rule a renderer decides first.
+pub fn build_unheld_targets(
+    target: &ContextTarget,
+    query: &CompiledEntityQuery,
+    chain: &[AttributeNameKey],
+    page: TargetPage<'_>,
+    names: &QueryNames,
+) -> Result<Option<SelectStatement>, RenderError> {
+    let mut selected_by = query.clone(); // clone: the compilation is shared by every read of the query
+    selected_by.selection.q = query.selection.q.as_ref().and_then(CompiledFilter::without_hops);
+    let schema = schema_iden(target);
+    let relations = EntityRelations::for_count(&selected_by, &names.types, schema.as_ref());
+    let rows = relations.rows(schema.clone(), selected_by.selection.standing); // clone: the rows carry the branch the statement reads
+    let conditions = build_entity_conditions(
+        &selected_by,
+        names,
+        &rows,
+        &relations.source,
+        QFilter::Whole,
+        GeoFilter::Matched,
+        ReferenceReading::under(StatementPlanning::Cached),
+    )?;
+    let mut selected = selected_keys(&rows);
+    relations.apply_from(&mut selected, schema.as_ref(), selected_by.selection.standing);
+    selected.cond_where(conditions);
+    Ok(unheld_targets(selected, chain, &rows, page))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::unheld_targets::build_unheld_targets;
+    use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_ngsi_ld_query::{
+        entity::compiled::CompiledEntityQuery,
+        entity_selection::EntitySelection,
+        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
+        name_stage::Written,
+        namespace_expander::EXAMPLE_NAMESPACE,
+    };
+    use andromeda_postgresql_query::{q_predicate::unheld_target::TargetPage, query_names::QueryNames};
+    use andromeda_postgresql_seaquery::assert_statement_snapshot;
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
+    use sea_query::{PostgresQueryBuilder, SelectStatement};
+
+    /// The first page of the targets of `room`, for a query on `q` and the
+    /// scope `/Madrid`.
+    fn listed(q: &str) -> SelectStatement {
+        let names = QueryNames {
+            attributes: ResolvedNames::from_pairs(
+                [("level", 12), ("room", 14), ("temperature", 15)]
+                    .map(|(name, key)| (format!("https://example.com/{name}").parse().expect("valid name"), AttributeNameKey::from(key))),
+            ),
+            ..QueryNames::default()
+        };
+        let q = EXAMPLE_NAMESPACE
+            .expanded(q.parse::<Filter<Written>>().expect("valid q"))
+            .expect("the names expand");
+        let mut query = CompiledEntityQuery::builder().selection(EntitySelection::builder().build()).build();
+        query.selection.q = Some(CompiledFilter::new(q, LanguageMatching::TagEquality));
+        query.selection.scope_q = Some("/Madrid".parse().expect("a scope query"));
+        let page = TargetPage {
+            uncovered: &[],
+            from: None,
+            at_most: 11,
+        };
+        build_unheld_targets(&ContextTarget::Live, &query, &[AttributeNameKey::from(14)], page, &names)
+            .expect("the filters render")
+            .expect("a chain of one")
+    }
+
+    /// An entity that fails a conjunct without a hop, or the Scope query, is in
+    /// no answer, so what it links to is not listed.
+    #[test]
+    fn the_targets_are_read_from_the_entities_the_rest_of_the_query_selects() {
+        assert_statement_snapshot!(
+            "unheld-targets-the-targets-are-read-from-the-entities-the-rest-of-the-query-selects",
+            listed("level==1;room{temperature}>30")
+        );
+    }
+
+    /// A disjunction one of whose arms follows a Relationship is decided only
+    /// once the targets are known, so it leaves nothing out.
+    #[test]
+    fn a_disjunction_holding_a_hop_leaves_no_entity_out() {
+        let statement = |q: &str| listed(q).to_string(PostgresQueryBuilder);
+        pretty_assertions::assert_eq!(statement("level==1|room{temperature}>30"), statement("room{temperature}>30"));
+    }
+}

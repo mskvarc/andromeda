@@ -5,6 +5,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
     error::EntityError,
     port::{
+        linked_target::{ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads},
         query::{EntityQueryStore, PageRead},
         retrieved_entity::RetrievedEntity,
@@ -118,6 +119,15 @@ impl EntityQueryStore for HeldEntities {
     }
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
+        Err(EntityError::StoreUnavailable)
+    }
+
+    async fn unheld_targets(
+        &self,
+        _target: &ContextTarget,
+        _compiled: &CompiledEntityQuery,
+        _listing: &TargetListing<'_>,
+    ) -> Result<ListedTargets, EntityError> {
         Err(EntityError::StoreUnavailable)
     }
 }

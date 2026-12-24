@@ -14,6 +14,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::query::{
     EntityQueryService,
     answer_list::AnswerList,
+    deferred_filters::GatheredAnswer,
     local_read::{LocalRead, MemberDatasets},
 };
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -92,6 +93,7 @@ impl SplitReading {
             },
             instance_times: InstanceSystemTimes::of(sys_attrs, self.merge),
             member_datasets: self.member_datasets,
+            reached: None,
         }
     }
 
@@ -135,13 +137,16 @@ impl SplitReading {
         list: AnswerList<'_>,
         local: LocalRead<'_>,
         instance: &HttpUri,
-    ) -> Result<Vec<ReceivedState>, ProblemResponse> {
+    ) -> Result<GatheredAnswer<ReceivedState>, ProblemResponse> {
         match self.deferred {
             Some(deferred) => service
                 .answer_gathered(target, entities, &deferred, list, local.context, local.language_targeting)
                 .await
                 .with_entity_instance(instance),
-            None => Ok(entities),
+            None => Ok(GatheredAnswer {
+                entities,
+                failures: Vec::new(),
+            }),
         }
     }
 }

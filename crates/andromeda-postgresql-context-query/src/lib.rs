@@ -46,6 +46,7 @@ mod page_shape;
 mod page_walk;
 mod plain_page;
 pub mod selector_predicate;
+pub mod unheld_targets;
 mod value_order;
 mod value_walk_page;
 mod walk_cover;

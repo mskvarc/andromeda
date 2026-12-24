@@ -30,6 +30,7 @@ use crate::{
     state::EntityRouteServices,
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_entity::query::local_read::LocalRead;
 use andromeda_federation::split_entities::SplitEntities;
 use andromeda_http_extraction::{
     api_root::ApiRoot,
@@ -223,13 +224,22 @@ pub(crate) async fn run(request: EntityQueryRequest) -> Result<Response, Problem
             ..
         } = admitted;
         let local = reading.page_read(&query, &context, language.targeting, opts.sys_attrs);
+        // Clause 4.5.23.1: a hop of `q` also reaches an entity a context source
+        // holds, which the store has to be told of before it selects, counts
+        // and pages.
+        let reached = service.source_held_hops_of(&target, local).await.with_entity_instance(&uri)?;
+        let local = LocalRead {
+            reached: Some(&reached),
+            ..local
+        };
         // A page is written as it is read unless something must see every
         // Entity of it first: an Entity a context source returned, the
         // `splitEntities` filters decided over the merge, or a clause 4.5.23
-        // join walked from the whole page.
+        // join walked from the whole page. A page whose `q` could not follow a
+        // hop is put together too, where the warnings of an answer are written.
         let streamed = page
             .store_cut()
-            .filter(|_| !reading.is_split() && RetrievingJoin::from_mode(query.join).is_none());
+            .filter(|_| !reading.is_split() && RetrievingJoin::from_mode(query.join).is_none() && reached.failures().is_empty());
         let answering = PageAnswering {
             state: &state,
             target: &target,

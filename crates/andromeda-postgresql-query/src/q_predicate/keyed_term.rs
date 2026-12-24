@@ -17,8 +17,9 @@
 //! and a Linked Entity hop whose inner term is one of the others or an
 //! equality with several operands on an own value, read inward from the
 //! linked entities its inner term keeps
-//! ([`keyed_hop`](crate::q_predicate::keyed_hop)). Each candidate
-//! is rechecked by the condition the term compiles to, or is a match as it is
+//! ([`keyed_hop`](crate::q_predicate::keyed_hop)). A hop that also reaches
+//! entities context sources hold is read with them, through the instances
+//! naming them. Each candidate is rechecked by the condition the term compiles to, or is a match as it is
 //! read, so the candidates are exactly the Entities the term keeps.
 //!
 //! The candidate statement is unbounded. The planner cannot price any of the
@@ -35,16 +36,12 @@
 use crate::{
     entity_row_refs::EntityRowRefs,
     one_time_gate::CandidateBound,
-    q_predicate::{
-        index_path::{IndexPath, TermRead},
-        resolved_filter::{ResolvedFilter, ResolvedTerm},
-    },
+    q_predicate::{keyed_conjunct::KeyableConjunct, resolved_filter::ResolvedFilter},
     query_names::QueryNames,
 };
-use andromeda_ngsi_ld_query::filter::reading::{filter_reading::FilterReading, term_reading::TermReading};
+use andromeda_ngsi_ld_query::filter::reading::filter_reading::FilterReading;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::SelectStatement;
-use std::slice::from_ref;
 
 /// How the index path reads one candidate, by which a statement sets how many
 /// it reads before it walks the selection instead.
@@ -80,13 +77,13 @@ pub enum AccessPath {
     ByValue,
 }
 
-/// One term of a `q` filter's top-level conjunction and the candidates the
-/// index path reads for it.
+/// One conjunct of a `q` filter and the candidates the index path reads for
+/// it.
 #[derive(Debug, Clone)]
 pub struct KeyedCandidates<'q> {
-    /// The term the candidates answer, which the page leaves out of the
+    /// The conjunct the candidates answer, which the page leaves out of the
     /// filter it applies to them.
-    pub term: &'q TermReading,
+    pub conjunct: &'q FilterReading,
     /// `SELECT "entity_key" …`, every candidate.
     pub select: SelectStatement,
     /// How one candidate is read.
@@ -157,28 +154,28 @@ pub fn keyed_candidates<'q>(
     let Some(resolved) = ResolvedFilter::of(reading, names) else {
         return Vec::new();
     };
-    let keyable = keyable_conjuncts(&resolved);
+    let keyable = KeyableConjunct::all_of(reading, &resolved);
     let fitting = keyable
         .iter()
         .enumerate()
-        .filter_map(|(position, (term, path))| {
-            let instances = names.carriers.instances(term.carrier())?;
-            bound(path.read()).admits(instances).then_some((instances, position))
+        .filter_map(|(position, conjunct)| {
+            let instances = names.carriers.instances(conjunct.carrier())?;
+            bound(conjunct.read()).admits(instances).then_some((instances, position))
         })
         .min();
     if let Some((_, position)) = fitting {
         return keyable
             .get(position)
-            .and_then(|&(term, path)| keyed(term, path, rows, CensusCount::WithinBound))
+            .and_then(|conjunct| conjunct.candidates(rows, CensusCount::WithinBound))
             .into_iter()
             .collect();
     }
-    let whole = keyable.iter().position(|(_, path)| bound(path.read()) == CandidateBound::Whole);
+    let whole = keyable.iter().position(|conjunct| bound(conjunct.read()) == CandidateBound::Whole);
     let read = whole.map_or(keyable.len(), |position| position + 1);
     keyable
         .into_iter()
         .take(read)
-        .filter_map(|(term, path)| keyed(term, path, rows, CensusCount::Unbounded))
+        .filter_map(|conjunct| conjunct.candidates(rows, CensusCount::Unbounded))
         .collect()
 }
 
@@ -192,46 +189,17 @@ pub fn keyed_conjuncts(reading: &FilterReading, names: &QueryNames) -> KeyedConj
     let Some(resolved) = ResolvedFilter::of(reading, names) else {
         return KeyedConjuncts::Unkeyed;
     };
-    let keyable = keyable_conjuncts(&resolved);
+    let keyable = KeyableConjunct::all_of(reading, &resolved);
     match keyable.len() {
         0 => KeyedConjuncts::Unkeyed,
         1 => KeyedConjuncts::Single,
         _ => {
-            let mut carriers: Vec<AttributeNameKey> = keyable.into_iter().map(|(term, _)| term.carrier()).collect();
+            let mut carriers: Vec<AttributeNameKey> = keyable.iter().map(KeyableConjunct::carrier).collect();
             carriers.sort_unstable_by_key(|carrier| carrier.get());
             carriers.dedup();
             KeyedConjuncts::Contended(carriers)
         }
     }
-}
-
-/// Every term of the top-level conjunction of `resolved` an index answers, in
-/// canonical order, each with the index path its candidates are read along.
-fn keyable_conjuncts<'r, 'q>(resolved: &'r ResolvedFilter<'q>) -> Vec<(&'r ResolvedTerm<'q>, IndexPath<'r>)> {
-    let conjuncts = match resolved {
-        ResolvedFilter::All(children) => children.as_slice(),
-        ResolvedFilter::Any(_) | ResolvedFilter::Term(_) => from_ref(resolved),
-    };
-    conjuncts
-        .iter()
-        .filter_map(|conjunct| match conjunct {
-            ResolvedFilter::Term(term) => IndexPath::of(term).map(|path| (term, path)),
-            ResolvedFilter::All(_) | ResolvedFilter::Any(_) => None,
-        })
-        .collect()
-}
-
-/// The candidates of `term` read along `path` in the branch `rows` names, and
-/// what the census says of how many there are.
-fn keyed<'q>(term: &ResolvedTerm<'q>, path: IndexPath<'_>, rows: &EntityRowRefs, census: CensusCount) -> Option<KeyedCandidates<'q>> {
-    path.candidates(term, rows).map(|TermRead { select, read, entries }| KeyedCandidates {
-        term: term.term(),
-        select,
-        read,
-        entries,
-        access: path.access(term),
-        census,
-    })
 }
 
 #[cfg(test)]
@@ -241,7 +209,8 @@ mod tests {
         entity_row_refs::EntityRowRefs,
         one_time_gate::CandidateBound,
         q_predicate::{
-            keyed_term::{CandidateRead, CensusCount, KeyedConjuncts, keyable_conjuncts, keyed_candidates, keyed_conjuncts},
+            keyed_conjunct::KeyableConjunct,
+            keyed_term::{CandidateRead, CensusCount, KeyedConjuncts, keyed_candidates, keyed_conjuncts},
             lowered_filter::reading_of,
             resolved_filter::ResolvedFilter,
         },
@@ -428,7 +397,8 @@ mod tests {
         );
         keyed_candidates(&reading, &EntityRowRefs::unaliased(None), &names, |_| CandidateBound::AtMost(1000))
             .into_iter()
-            .map(|keyed| keyed.term.attribute().as_str().to_owned())
+            .flat_map(|keyed| keyed.conjunct.terms())
+            .map(|term| term.attribute().as_str().to_owned())
             .collect()
     }
 
@@ -559,11 +529,13 @@ mod tests {
         ] {
             let reading = reading_of(q);
             let resolved = ResolvedFilter::of(&reading, &names).unwrap_or_else(|| panic!("resolved: {q}"));
-            let keyable = keyable_conjuncts(&resolved);
+            let keyable = KeyableConjunct::all_of(&reading, &resolved);
             assert!(!keyable.is_empty(), "{q}");
-            for (term, path) in &keyable {
-                let built = path.candidates(term, &EntityRowRefs::unaliased(None)).unwrap_or_else(|| panic!("built: {q}"));
-                assert_eq!(built.read, path.read(), "{q}");
+            for conjunct in &keyable {
+                let built = conjunct
+                    .candidates(&EntityRowRefs::unaliased(None), CensusCount::Unbounded)
+                    .unwrap_or_else(|| panic!("built: {q}"));
+                assert_eq!(built.read, conjunct.read(), "{q}");
             }
             let read = keyed_candidates(&reading, &EntityRowRefs::unaliased(None), &names, |_| CandidateBound::AtMost(1000));
             assert_eq!(read.len(), keyable.len(), "{q}");
@@ -608,7 +580,7 @@ mod tests {
         ] {
             let reading = reading_of(q);
             let resolved = ResolvedFilter::of(&reading, &names).unwrap_or_else(|| panic!("resolved: {q}"));
-            assert!(keyable_conjuncts(&resolved).is_empty(), "{q}");
+            assert!(KeyableConjunct::all_of(&reading, &resolved).is_empty(), "{q}");
             assert!(
                 keyed_candidates(&reading, &EntityRowRefs::unaliased(None), &names, |_| CandidateBound::AtMost(1000)).is_empty(),
                 "{q}"

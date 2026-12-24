@@ -11,11 +11,15 @@
 
 use crate::{
     error::EntityError,
-    query::{EntityQueryService, answer_list::AnswerList},
+    query::{
+        EntityQueryService,
+        answer_list::AnswerList,
+        linked_filter_states::{GatheredStates, chains_of},
+    },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
-use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState, queried::linked_states::LinkedStates};
+use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
 use andromeda_ngsi_ld_query::{
     entity_filters::EntityFilters,
     filter::{
@@ -28,9 +32,20 @@ use andromeda_ngsi_ld_query::{
     name_stage::Expanded,
     term_expander::TermExpander,
 };
-use andromeda_ngsi_ld_query_evaluation::entity_filters::entity_filters_admit;
+use andromeda_ngsi_ld_query_evaluation::{entity_filters::entity_filters_admit, queried_entity::linked_entities::NoLinkedEntities};
+use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use andromeda_ngsi_ld_request::deferred_split_filters::DeferredSplitFilters;
 use chrono::Utc;
+
+/// The merged entities a split query answers.
+#[derive(Debug)]
+pub struct GatheredAnswer<T> {
+    /// The entities, in the order they came.
+    pub entities: Vec<T>,
+    /// What the context sources asked for the entities a hop of `q` reaches
+    /// left unanswered.
+    pub failures: Vec<LinkedResolutionFailure>,
+}
 
 impl EntityQueryService {
     /// The merged `entities` of a split query that the query answers, in the
@@ -51,9 +66,12 @@ impl EntityQueryService {
         list: AnswerList<'_>,
         context: &ContextSpec,
         language_targeting: LanguageTargeting,
-    ) -> Result<Vec<T>, EntityError> {
-        let matching = self.retain_matching(target, entities, deferred, context, language_targeting).await?;
-        Ok(list.answered(matching, Utc::now()))
+    ) -> Result<GatheredAnswer<T>, EntityError> {
+        let GatheredAnswer { entities, failures } = self.retain_matching(target, entities, deferred, context, language_targeting).await?;
+        Ok(GatheredAnswer {
+            entities: list.answered(entities, Utc::now()),
+            failures,
+        })
     }
 
     /// Keep the merged `entities` the `deferred` filters admit, in the order
@@ -64,7 +82,8 @@ impl EntityQueryService {
     /// once here, over the merged result. The merged entities are already in
     /// the model, so the filters, expanded under `context`, are evaluated over
     /// the document each one is. The entities a `rel{…}` hop of `q` crosses
-    /// into (clause 4.9) are read from `target` as they stand now, and its
+    /// into (clause 4.9) are read from `target` as they stand now, or from the
+    /// context sources where it holds none (clause 4.5.23.1), and its
     /// target languages select keys under `language_targeting`, the level the
     /// request runs under.
     ///
@@ -80,7 +99,7 @@ impl EntityQueryService {
         deferred: &DeferredSplitFilters,
         context: &ContextSpec,
         language_targeting: LanguageTargeting,
-    ) -> Result<Vec<T>, EntityError> {
+    ) -> Result<GatheredAnswer<T>, EntityError> {
         // One preparation serves the deferred `q` and the geoquery alike.
         let prepared_context = self.engine().prepare_term_context(context);
         let expander = ContextualExpander::new(self.engine(), &prepared_context);
@@ -105,28 +124,39 @@ impl EntityQueryService {
                 (entity, document)
             })
             .collect();
-        let linked = self.linked_states_of(target, &documents, filters.q.map(CompiledFilter::filter)).await?;
-        Ok(documents
+        let GatheredStates { linked, failures } = self.linked_states_of(target, &documents, filters).await?;
+        let entities = documents
             .into_iter()
             .filter(|(_, document)| entity_filters_admit(filters, document, &linked))
             .map(|(entity, _)| entity)
-            .collect())
+            .collect();
+        Ok(GatheredAnswer { entities, failures })
     }
 
-    /// The entities the `rel{…}` hops of `q` cross into from the merged
-    /// `documents`, none when `q` takes no hop.
+    /// The entities the `rel{…}` hops of the `q` of `filters` cross into from
+    /// the merged `documents`, none when it takes no hop.
+    ///
+    /// They are read from the documents the other filters leave: one that fails a
+    /// conjunct without a hop, the geoquery or the scope query is in no answer,
+    /// so what it links to is asked of nobody.
     async fn linked_states_of<T: Sync>(
         &self,
         target: &ContextTarget,
         documents: &[(T, EntityDocument)],
-        q: Option<&Filter<Expanded>>,
-    ) -> Result<LinkedStates, EntityError> {
-        match q.filter(|expr| expr.contains_linked_hop()) {
-            Some(expr) => {
-                let roots: Vec<&EntityDocument> = documents.iter().map(|(_, document)| document).collect();
-                self.linked_filter_states(target, &roots, &[expr], Utc::now()).await
+        filters: EntityFilters<'_>,
+    ) -> Result<GatheredStates, EntityError> {
+        match filters.q.filter(|q| q.filter().contains_linked_hop()) {
+            Some(q) => {
+                let own = q.without_hops();
+                let open = EntityFilters { q: own.as_ref(), ..filters };
+                let roots: Vec<&EntityDocument> = documents
+                    .iter()
+                    .map(|(_, document)| document)
+                    .filter(|document| entity_filters_admit(open, *document, NoLinkedEntities))
+                    .collect();
+                self.distributed_linked_states(target, &roots, chains_of(q.filter()), Utc::now()).await
             }
-            None => Ok(LinkedStates::new()),
+            None => Ok(GatheredStates::default()),
         }
     }
 }
@@ -203,6 +233,7 @@ mod tests {
             )
             .await
             .expect("the deferred filters compile")
+            .entities
             .into_iter()
             .map(|version| version.state.id().as_str().to_owned())
             .collect()
@@ -249,6 +280,7 @@ mod tests {
             )
             .await
             .expect("the deferred filters compile")
+            .entities
     }
 
     /// Clauses 5.7.2.4 and 5.7.2.5: the Scope query reads the merged entity

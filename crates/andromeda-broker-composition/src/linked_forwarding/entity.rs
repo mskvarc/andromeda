@@ -3,12 +3,16 @@
 //! it, and every source's entities are kept side by side.
 
 use crate::linked_forwarding::{LinkedForwarding, linked_request, resolution, traversal_parameters::traversal_continuation};
-use andromeda_entity::{error::EntityError, query::remote_linked::RemoteLinkedEntitySource};
+use andromeda_entity::{
+    error::EntityError,
+    port::{linked_target::LinkedTarget, target_coverage::TargetCoverage},
+    query::remote_linked::RemoteLinkedEntitySource,
+};
 use andromeda_federation::forwarded_query::client_query::ClientQuery;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_request::entity::GetEntityParams;
 use async_trait::async_trait;
 use std::num::{NonZeroU32, NonZeroUsize};
@@ -46,6 +50,22 @@ impl RemoteLinkedEntitySource for LinkedForwarding {
 
     fn concurrency(&self) -> NonZeroUsize {
         self.federation.forwarding_concurrency()
+    }
+
+    fn reaches_sources(&self) -> bool {
+        self.federation.holds_registrations()
+    }
+
+    fn target_limit(&self) -> NonZeroU32 {
+        self.federation.result_limits().distinct_entities
+    }
+
+    async fn coverage(&self, types: &[EntityTypeName]) -> Result<TargetCoverage, EntityError> {
+        self.coverage_of_types(types).await
+    }
+
+    async fn fetch_targets(&self, targets: &[LinkedTarget]) -> Result<RemoteResolution<ReceivedState>, EntityError> {
+        self.targets_of_a_filter(targets).await
     }
 }
 

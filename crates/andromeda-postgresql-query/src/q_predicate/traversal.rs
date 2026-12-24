@@ -32,6 +32,8 @@
 //! *which row* is being asked about rather than *what is asked* of it; the two
 //! change for unrelated reasons.
 
+/// What the Relationships of a hop name, over a set of entities.
+pub(crate) mod named_objects;
 /// The probe of a hop over a temporal window.
 mod windowed_hop;
 
@@ -326,7 +328,7 @@ enum GuardedRow<'s> {
 
 /// The attribute kinds whose instances hold objects a hop follows, the
 /// families [`hop_families`] names.
-fn relationship_kinds() -> Vec<SimpleExpr> {
+pub(crate) fn relationship_kinds() -> Vec<SimpleExpr> {
     hop_families()
         .map(|family| int_literal(i64::from(stored_attribute_kind(family).code())))
         .collect()

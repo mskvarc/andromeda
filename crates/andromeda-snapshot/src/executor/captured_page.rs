@@ -180,7 +180,7 @@ impl SnapshotExecutor {
                     )
                     .await
                 {
-                    Ok(selected) => selected,
+                    Ok(selected) => selected.entities,
                     Err(error) => return entity_query_failure(error).map(PageOutcome::Ended),
                 }
             }

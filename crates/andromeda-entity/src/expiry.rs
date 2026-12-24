@@ -207,6 +207,7 @@ const fn failure_reach(error: &EntityError) -> FailureReach {
         | EntityError::PayloadBudget(_)
         | EntityError::AttributeNesting(_)
         | EntityError::JsonLd(_)
+        | EntityError::LinkedTargets(_)
         | EntityError::Query(_)
         | EntityError::Request(_)
         | EntityError::Representation(_)

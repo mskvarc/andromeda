@@ -315,6 +315,8 @@ fn reading_term(test: &Test, source: SelectStatement, shape: MemberShape) -> Sim
         // element").
         Test::Exists => Condition::all().add(true_literal()),
         Test::Value(value) => value_term(value, shape),
+        // A member of a value is no Relationship, so it names no entity.
+        Test::Names(_) => Condition::all().add(false_literal()),
     };
     let mut scan = Query::select();
     scan.expr(int_literal(1)).from_subquery(source, Alias::new(MEMBER)).cond_where(condition);

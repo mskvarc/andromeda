@@ -10,6 +10,7 @@ use crate::{
     configured_policy::{filter_complexity_limits, geometry_census_limits},
     error::EntityError,
     port::{
+        linked_target::{ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads},
         query::{EntityQueryStore, PageRead},
         retrieved_entity::RetrievedEntity,
@@ -113,6 +114,15 @@ impl EntityQueryStore for UnusedStore {
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
         Err(unused("query_ids"))
+    }
+
+    async fn unheld_targets(
+        &self,
+        _target: &ContextTarget,
+        _compiled: &CompiledEntityQuery,
+        _listing: &TargetListing<'_>,
+    ) -> Result<ListedTargets, EntityError> {
+        Err(unused("unheld_targets"))
     }
 }
 

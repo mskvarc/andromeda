@@ -39,6 +39,7 @@ impl CostClass {
             Terminal::Members(_) | Terminal::ByFamily { .. } => CostClass::CompoundMember,
             Terminal::OwnValue | Terminal::InstanceMember(_) | Terminal::Language { .. } => match term.test() {
                 Test::Exists => CostClass::Existence,
+                Test::Names(_) => CostClass::Scalar,
                 Test::Value(test) => match test.test() {
                     ScalarTest::Matches(_) => CostClass::Pattern,
                     ScalarTest::EqualsAny(_) | ScalarTest::Ordered { .. } | ScalarTest::Within(_) | ScalarTest::Unsatisfiable => CostClass::Scalar,

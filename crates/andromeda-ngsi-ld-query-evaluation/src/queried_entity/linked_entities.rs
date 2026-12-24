@@ -24,9 +24,22 @@ pub trait LinkedEntities<'a>: Copy {
     /// One linked entity, read the way the evaluator reads any entity.
     type Entity: QueriedEntity<'a>;
 
-    /// The entity `object` names, or `None` when the source holds no entity
-    /// by that identifier: a hop then reaches nothing through that object.
-    fn linked(self, object: &str) -> Option<Self::Entity>;
+    /// The entity `object` names, `declaration` being what the Relationship
+    /// naming it says of it, or `None` when the source holds no entity by that
+    /// identifier or the declaration keeps the hop from it: a hop then reaches
+    /// nothing through that object.
+    fn linked(self, object: &str, declaration: TargetDeclaration) -> Option<Self::Entity>;
+}
+
+/// What a Relationship says of the entities it names (clause 4.5.23.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetDeclaration {
+    /// Its `objectType` declares each an Internal Linked Entity, which a
+    /// context source may hold.
+    Internal,
+    /// It carries no `objectType`: only an entity stored here is retrievable
+    /// through it.
+    Undeclared,
 }
 
 /// A source holding no linked entity, for an evaluation whose hops are
@@ -45,7 +58,7 @@ pub enum NoLinkedEntity {}
 impl LinkedEntities<'_> for NoLinkedEntities {
     type Entity = NoLinkedEntity;
 
-    fn linked(self, _object: &str) -> Option<NoLinkedEntity> {
+    fn linked(self, _object: &str, _declaration: TargetDeclaration) -> Option<NoLinkedEntity> {
         None
     }
 }
@@ -108,10 +121,10 @@ impl<'a> QueriedValueNode<'a> for NoLinkedEntity {
 
 #[cfg(test)]
 mod tests {
-    use crate::queried_entity::linked_entities::{LinkedEntities, NoLinkedEntities};
+    use crate::queried_entity::linked_entities::{LinkedEntities, NoLinkedEntities, TargetDeclaration};
 
     #[test]
     fn a_source_holding_no_linked_entity_links_nothing() {
-        assert!(NoLinkedEntities.linked("urn:ngsi-ld:Parking:1").is_none());
+        assert!(NoLinkedEntities.linked("urn:ngsi-ld:Parking:1", TargetDeclaration::Internal).is_none());
     }
 }

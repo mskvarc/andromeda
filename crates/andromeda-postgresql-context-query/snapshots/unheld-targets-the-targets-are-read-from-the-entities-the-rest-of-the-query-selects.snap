@@ -1,0 +1,157 @@
+---
+source: crates/andromeda-postgresql-context-query/src/unheld_targets.rs
+---
+SELECT DISTINCT
+  "lo1"."value" AS "id",
+  "ca_ln1"."object_type_keys" AS "object_type_keys"
+FROM
+  "current_attributes" AS "ca_ln1"
+  JOIN jsonb_array_elements_text(
+    COALESCE(
+      "ca_ln1"."value_object",
+      jsonb_build_array(
+        COALESCE("ca_ln1"."value_uri", "ca_ln1"."value_long_uri")
+      )
+    )
+  ) AS "lo1" ON TRUE
+WHERE
+  "ca_ln1"."attribute_name_key" = $1
+  AND "ca_ln1"."attribute_kind" IN (2, 8)
+  AND (
+    "ca_ln1"."expires_at" IS NULL
+    OR "ca_ln1"."expires_at" > NOW()
+  )
+  AND "ca_ln1"."entity_key" IN (
+    SELECT
+      "entities"."entity_key" AS "entity_key"
+    FROM
+      "entities"
+      JOIN "entity_search" ON "entity_search"."entity_key" = "entities"."entity_key"
+    WHERE
+      "entities"."created_at" IS NOT NULL
+      AND (
+        "entities"."expires_at" IS NULL
+        OR "entities"."expires_at" > NOW()
+      )
+      AND EXISTS (
+        SELECT
+          1
+        FROM
+          "current_attributes" AS "ca"
+        WHERE
+          "ca"."attribute_name_key" = $2
+          AND (
+            "ca"."expires_at" IS NULL
+            OR "ca"."expires_at" > NOW()
+          )
+          AND (
+            "ca"."value_number" = $3
+            OR (
+              "ca"."attribute_kind" <> (6)
+              AND (
+                (
+                  ("ca"."value_object" @> ($4::jsonb))
+                  OR ("ca"."value_object" @> ($5::jsonb))
+                  OR ("ca"."value_object" @> ($6::jsonb))
+                  OR ("ca"."value_object" @> ($7::jsonb))
+                )
+                AND EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    jsonb_array_elements(
+                      (
+                        CASE
+                          WHEN (jsonb_typeof("ca"."value_object") = ('array')) THEN "ca"."value_object"
+                        END
+                      )
+                    ) AS "dm"
+                    LEFT JOIN "entity_type_names" AS "dmt" ON "dmt"."entity_type_name_key" = (
+                      CASE
+                        WHEN ("ca"."attribute_kind" IN (1, 7)) THEN "ca"."value_type_key"
+                      END
+                    )
+                    JOIN LATERAL (
+                      SELECT
+                        (
+                          CASE
+                            WHEN (
+                              NOT ("dm"."value" @> ('{"@type": "@json"}'::jsonb))
+                            ) THEN COALESCE(
+                              (
+                                CASE
+                                  WHEN (
+                                    ("dm"."value" ->> ('@type')) IN (
+                                      'https://uri.etsi.org/ngsi-ld/DateTime',
+                                      'https://uri.etsi.org/ngsi-ld/Date',
+                                      'https://uri.etsi.org/ngsi-ld/Time',
+                                      'http://www.w3.org/2001/XMLSchema#string',
+                                      'http://www.w3.org/2001/XMLSchema#boolean',
+                                      'http://www.w3.org/2001/XMLSchema#decimal',
+                                      'http://www.w3.org/2001/XMLSchema#integer',
+                                      'http://www.w3.org/2001/XMLSchema#double',
+                                      'http://www.w3.org/2001/XMLSchema#float',
+                                      'http://www.w3.org/2001/XMLSchema#date',
+                                      'http://www.w3.org/2001/XMLSchema#time',
+                                      'http://www.w3.org/2001/XMLSchema#dateTime',
+                                      'http://www.w3.org/2001/XMLSchema#dateTimeStamp',
+                                      'http://www.w3.org/2001/XMLSchema#gYear',
+                                      'http://www.w3.org/2001/XMLSchema#gMonth',
+                                      'http://www.w3.org/2001/XMLSchema#gDay',
+                                      'http://www.w3.org/2001/XMLSchema#gYearMonth',
+                                      'http://www.w3.org/2001/XMLSchema#gMonthDay',
+                                      'http://www.w3.org/2001/XMLSchema#duration',
+                                      'http://www.w3.org/2001/XMLSchema#yearMonthDuration',
+                                      'http://www.w3.org/2001/XMLSchema#dayTimeDuration',
+                                      'http://www.w3.org/2001/XMLSchema#byte',
+                                      'http://www.w3.org/2001/XMLSchema#short',
+                                      'http://www.w3.org/2001/XMLSchema#int',
+                                      'http://www.w3.org/2001/XMLSchema#long',
+                                      'http://www.w3.org/2001/XMLSchema#unsignedByte',
+                                      'http://www.w3.org/2001/XMLSchema#unsignedShort',
+                                      'http://www.w3.org/2001/XMLSchema#unsignedInt',
+                                      'http://www.w3.org/2001/XMLSchema#unsignedLong',
+                                      'http://www.w3.org/2001/XMLSchema#positiveInteger',
+                                      'http://www.w3.org/2001/XMLSchema#nonNegativeInteger',
+                                      'http://www.w3.org/2001/XMLSchema#negativeInteger',
+                                      'http://www.w3.org/2001/XMLSchema#nonPositiveInteger',
+                                      'http://www.w3.org/2001/XMLSchema#hexBinary',
+                                      'http://www.w3.org/2001/XMLSchema#base64Binary',
+                                      'http://www.w3.org/2001/XMLSchema#anyURI',
+                                      'http://www.w3.org/2001/XMLSchema#language',
+                                      'http://www.w3.org/2001/XMLSchema#normalizedString',
+                                      'http://www.w3.org/2001/XMLSchema#token',
+                                      'http://www.w3.org/2001/XMLSchema#NMTOKEN',
+                                      'http://www.w3.org/2001/XMLSchema#Name',
+                                      'http://www.w3.org/2001/XMLSchema#NCName',
+                                      'http://www.w3.org/1999/02/22-rdf-syntax-ns#langString',
+                                      'http://www.w3.org/1999/02/22-rdf-syntax-ns#JSON'
+                                    )
+                                  ) THEN "dm"."value" ->> ('@type')
+                                END
+                              ),
+                              "dmt"."name",
+                              "dm"."value" ->> ('@type')
+                            )
+                          END
+                        ) AS "datatype"
+                    ) AS "dmd" ON TRUE
+                  WHERE
+                    (
+                      CASE
+                        WHEN (
+                          jsonb_typeof(
+                            COALESCE("dm"."value" -> ('@value'), "dm"."value")
+                          ) = ('number')
+                        ) THEN (
+                          COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric WHEN (jsonb_typeof(COALESCE("dm"."value" -> ('@value'), "dm"."value")) = ('string') AND "dmd"."datatype" IN ('http://www.w3.org/2001/XMLSchema#decimal', 'http://www.w3.org/2001/XMLSchema#integer', 'http://www.w3.org/2001/XMLSchema#long', 'http://www.w3.org/2001/XMLSchema#int', 'http://www.w3.org/2001/XMLSchema#short', 'http://www.w3.org/2001/XMLSchema#byte', 'http://www.w3.org/2001/XMLSchema#nonNegativeInteger', 'http://www.w3.org/2001/XMLSchema#positiveInteger', 'http://www.w3.org/2001/XMLSchema#nonPositiveInteger', 'http://www.w3.org/2001/XMLSchema#negativeInteger', 'http://www.w3.org/2001/XMLSchema#unsignedLong', 'http://www.w3.org/2001/XMLSchema#unsignedInt', 'http://www.w3.org/2001/XMLSchema#unsignedShort', 'http://www.w3.org/2001/XMLSchema#unsignedByte', 'http://www.w3.org/2001/XMLSchema#float', 'http://www.w3.org/2001/XMLSchema#double') AND (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}')) <> ('NaN') AND pg_input_is_valid(COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'), 'numeric')) THEN (COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::numeric END) = $3))) OR ("ca"."attribute_kind" = (1) AND "ca"."value_object" IS NOT NULL AND (("ca"."value_object" @> ($8::jsonb)) OR ("ca"."value_object" @> ($9::jsonb))))) AND "ca"."entity_key" = "entities"."entity_key") AND ("entity_search"."scope_paths" ~ ($10::lquery))) AND "ca_ln1"."object_type_keys" IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM "entities" AS "le1" WHERE "le1"."id" = "lo1"."value" AND ("le1"."created_at" IS NOT NULL AND ("le1"."expires_at" IS NULL OR "le1"."expires_at" > NOW())))) ORDER BY "id" ASC, "object_type_keys" ASC LIMIT 11
+1: Int 14
+2: Int 12
+3: BigDecimal 1
+4: String '[1]'
+5: String '[{"@value": 1}]'
+6: String '["1"]'
+7: String '[{"@value": "1"}]'
+8: String '{"@type": "@json", "@value": 1}'
+9: String '{"@type": "@json", "@value": [1]}'
+10: String 'Madrid'

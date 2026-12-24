@@ -58,9 +58,13 @@ use crate::{
     },
 };
 use andromeda_context_space::snapshot_target::SnapshotTarget;
-use andromeda_entity::query::{
-    EntityQueryService,
-    local_read::{LocalRead, MemberDatasets},
+use andromeda_entity::{
+    error::EntityError,
+    query::{
+        EntityQueryService,
+        local_read::{LocalRead, MemberDatasets},
+        source_held_hops::SourceHeldHops,
+    },
 };
 use andromeda_failure_classification::{
     forwarding_failure::classify_federation_error,
@@ -77,6 +81,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
+    entity::compiled::CompiledEntityQuery,
     page_window::{PageStart, PageWindow},
     projection::instance_system_times::InstanceSystemTimes,
 };
@@ -96,6 +101,17 @@ struct EntityCapture<'q> {
     selection: CaptureSelection<'q>,
     /// How the entities its Context Sources contributed to are recorded.
     forwarded: ForwardedCapture,
+}
+
+/// The datasets a member of a local entity is looked for in: every one where
+/// `pending` holds an entity of an auxiliary source, whose Attributes are added
+/// only where this broker holds none in any dataset (clause 4.3.6.2).
+fn member_datasets(pending: &PendingSources) -> MemberDatasets {
+    if pending.adds_auxiliary_entities() {
+        MemberDatasets::Every
+    } else {
+        MemberDatasets::Named
+    }
 }
 
 /// What a capture has written, for the query and across the Snapshot.
@@ -133,6 +149,20 @@ impl SnapshotExecutor {
         };
         let detail = self.capture_entity_result(branch, snapshot_id, query, index, context, &mut ledger).await?;
         Ok(QueryCapture::of(detail, ledger.staging))
+    }
+
+    /// The query `local` reads, compiled, and what the hops of its `q` reach at
+    /// context sources (clause 4.5.23.1).
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`EntityError`] of compiling the query or of following its
+    /// hops.
+    async fn compiled_and_followed(&self, local: LocalRead<'_>) -> Result<(CompiledEntityQuery, SourceHeldHops), EntityError> {
+        let query = &self.sources.entity_query;
+        let compiled = query.compile_query_public(local.query, local.context, local.language_targeting).await?;
+        let reached = query.source_held_hops_of(&self.sources.live_target, local).await?;
+        Ok((compiled, reached))
     }
 
     /// Capture the whole result of one snapshot entity query, recording what
@@ -193,18 +223,19 @@ impl SnapshotExecutor {
             language_targeting: query.language_targeting(),
             filters: if gathered { CandidateFilters::Deferred } else { CandidateFilters::Applied },
             instance_times: InstanceSystemTimes::Needed,
-            member_datasets: if pending.adds_auxiliary_entities() {
-                MemberDatasets::Every
-            } else {
-                MemberDatasets::Named
-            },
+            member_datasets: member_datasets(&pending),
+            reached: None,
         };
-        let compiled = match query.compile_query_public(&params, context, local.language_targeting).await {
-            Ok(compiled) => compiled,
+        let (compiled, reached) = match self.compiled_and_followed(local).await {
+            Ok(read) => read,
             Err(error) => {
                 warn!(snapshot_id = %snapshot_id, query_index = index, error = %error, "Snapshot entity query failed");
                 return entity_query_failure(error);
             }
+        };
+        let local = LocalRead {
+            reached: Some(&reached),
+            ..local
         };
         let capture = EntityCapture {
             branch,

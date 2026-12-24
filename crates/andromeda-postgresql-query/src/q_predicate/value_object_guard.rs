@@ -334,7 +334,7 @@ fn guarded_attribute(term: &ResolvedTerm<'_>) -> Option<(AttributeNameKey, Guard
         (Terminal::OwnValue, Test::Value(value)) if term.chain().is_empty() => level_needed(value.test()).map(|level| (term.attribute(), level)),
         (
             Terminal::OwnValue | Terminal::InstanceMember(_) | Terminal::Language { .. } | Terminal::Members(_) | Terminal::ByFamily { .. },
-            Test::Value(_) | Test::Exists,
+            Test::Value(_) | Test::Exists | Test::Names(_),
         ) => None,
     }
 }

@@ -104,6 +104,14 @@ impl RegistrationServing {
 }
 
 impl FederationService {
+    /// Whether the tenant holds a registration, so a context source may hold
+    /// what this broker does not. The count is kept in memory, so asking reads
+    /// nothing.
+    #[must_use]
+    pub fn holds_registrations(&self) -> bool {
+        !self.census.holds_none()
+    }
+
     /// The registrations a forwarded operation contacts: those a live
     /// `EntityMap` names, or those clause 5.12 matches, narrowed to the ones
     /// serving the operation, admitted by the phase's mode filter and passing

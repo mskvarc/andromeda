@@ -9,6 +9,7 @@ use crate::{
     state::{EntityMapRouteServices, EntityMapTenantState},
     validation::{validate_entity_map_query, validate_temporal_entity_map_query},
 };
+use andromeda_entity::query::local_read::{LocalRead, MemberDatasets};
 use andromeda_entity_map::fingerprint::{FingerprintedRequest, fingerprint_of};
 use andromeda_federation::{entity_map::EntityMapQuery, request::TriggeringRequest, split_entities::SplitEntities};
 use andromeda_http_extraction::{
@@ -32,7 +33,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     page_window::PageWindow,
-    projection::attrs_selection::AttrsAdmission,
+    projection::{attrs_selection::AttrsAdmission, instance_system_times::InstanceSystemTimes},
     temporal::contributed_entities::ContributedEntities,
 };
 use andromeda_ngsi_ld_request::{
@@ -75,12 +76,27 @@ async fn local_entity_ids(
     rendering: &CreationRendering<'_>,
 ) -> Result<Vec<Identifier>, ProblemResponse> {
     let uri = rendering.uri;
-    let compiled = state
+    let read = LocalRead {
+        query,
+        context: rendering.context,
+        language_targeting: state.entity_query.language_targeting(),
+        filters,
+        instance_times: InstanceSystemTimes::Unneeded,
+        member_datasets: MemberDatasets::Named,
+        reached: None,
+    };
+    // Clause 4.5.23.1: the map lists an entity whose `q` holds through a hop to
+    // an entity a context source holds, as the query it is made for answers it.
+    let reached = state
         .entity_query
-        .compile_query_public(query, rendering.context, state.entity_query.language_targeting())
+        .source_held_hops_of(&state.live_target, read)
         .await
-        .with_entity_map_instance(uri)?
-        .held_to(filters);
+        .with_entity_map_instance(uri)?;
+    let read = LocalRead {
+        reached: Some(&reached),
+        ..read
+    };
+    let compiled = state.entity_query.compiled_read(read).await.with_entity_map_instance(uri)?;
     state
         .entity_query
         .query_ids(&state.live_target, &compiled, window)

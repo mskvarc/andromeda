@@ -13,7 +13,7 @@ use crate::{
         attribute_reading::{QueriedEntity, QueriedInstance, QueriedValueNode, ValuePresence},
         fixture_geometry::{FixtureGeometry, geometry_of},
         fixture_literal::FixtureLiteral,
-        linked_entities::LinkedEntities,
+        linked_entities::{LinkedEntities, TargetDeclaration},
         raw_json::RawJson,
         value_item::ValueItem,
     },
@@ -123,7 +123,7 @@ pub(crate) struct FixtureLinked<'a>(pub(crate) &'a [FixtureEntity]);
 impl<'a> LinkedEntities<'a> for FixtureLinked<'a> {
     type Entity = &'a FixtureEntity;
 
-    fn linked(self, object: &str) -> Option<&'a FixtureEntity> {
+    fn linked(self, object: &str, _declaration: TargetDeclaration) -> Option<&'a FixtureEntity> {
         self.0.iter().find(|entity| entity.id.as_deref() == Some(object))
     }
 }

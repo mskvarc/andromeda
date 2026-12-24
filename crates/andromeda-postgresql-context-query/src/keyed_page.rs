@@ -319,7 +319,7 @@ fn walk_probe(source: &PageSource<'_>, q: &CompiledFilter, terms: &[KeyedCandida
     let walked = walked_rows(source.rows);
     let scan = InstanceScan::Walked(&walked);
     match terms.first() {
-        Some(first) => compile_led_by(q.reading(), first.term, &scan, source.names),
+        Some(first) => compile_led_by(q.reading(), first.conjunct, &scan, source.names),
         None => compile(q.reading(), &scan, source.names),
     }
 }
@@ -347,9 +347,9 @@ fn term_reads(
         .into_iter()
         .zip(leads)
         .map(|(keyed, lead)| {
-            let narrowed = source.condition(QFilter::Except(keyed.term), filter)?;
+            let narrowed = source.condition(QFilter::Except(keyed.conjunct), filter)?;
             let bound = page_bound(keyed.read);
-            let hashed = hashed_walk(source, q, keyed.term, geo, columns, bound)?;
+            let hashed = hashed_walk(source, q, keyed.conjunct, geo, columns, bound)?;
             Ok(match keyed.entries {
                 Some(entries) => GatedRead::Counted(CountedRead {
                     leading: LeadingRead {
@@ -383,7 +383,7 @@ mod tests {
         entity::compiled::CompiledEntityQuery,
         entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
-        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
+        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching, reading::source_held_targets::SourceHeldTargets},
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
         ordering::ordering_direction::OrderingDirection,
@@ -795,6 +795,33 @@ mod tests {
         assert_eq!(built.planning, StatementPlanning::GenericSerial);
         assert_statement_snapshot!(
             "keyed-page-a-linked-entity-hop-pages-through-the-instances-naming-its-linked-matches",
+            built.select
+        );
+    }
+
+    /// The entities context sources hold are read beside the linked matches,
+    /// through the same bounded read, and the walks test both. Their number
+    /// decides how they are found, so the page is planned with its values.
+    #[test]
+    fn a_hop_that_reaches_context_sources_pages_through_the_instances_naming_what_they_hold() {
+        let mut query = query("\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\";\"https://example.com/speed\">1");
+        let q = query.selection.q.as_ref().expect("a filter");
+        query.selection.q = Some(q.reaching(&|term, _| {
+            let held = ["urn:ngsi-ld:Trip:1", "urn:ngsi-ld:Trip:2"].map(|id| id.parse().expect("an identifier"));
+            (!term.hops().is_empty()).then(|| SourceHeldTargets::new(held)).flatten()
+        }));
+        let built = build_query(
+            &ContextTarget::Live,
+            &query,
+            &PageWindow::offset(100, 0),
+            CountPolicy::Omit,
+            &names(),
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query");
+        assert_eq!(built.planning, StatementPlanning::GatedBranches);
+        assert_statement_snapshot!(
+            "keyed-page-a-hop-that-reaches-context-sources-pages-through-the-instances-naming-what-they-hold",
             built.select
         );
     }

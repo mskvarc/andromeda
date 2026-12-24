@@ -3,6 +3,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
     error::EntityError,
     port::{
+        linked_target::{ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads},
         query::{EntityQueryStore, PageRead},
     },
@@ -69,6 +70,12 @@ impl EntityQueryStore for EntityRepository {
 
     async fn query_ids(&self, target: &ContextTarget, compiled: &CompiledEntityQuery, window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
         EntityRepository::query_ids(self, target, compiled, window)
+            .await
+            .map_err(|error| classify(&error))
+    }
+
+    async fn unheld_targets(&self, target: &ContextTarget, compiled: &CompiledEntityQuery, listing: &TargetListing<'_>) -> Result<ListedTargets, EntityError> {
+        EntityRepository::unheld_targets(self, target, compiled, listing)
             .await
             .map_err(|error| classify(&error))
     }

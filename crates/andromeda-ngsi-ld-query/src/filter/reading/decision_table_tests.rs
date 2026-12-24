@@ -47,7 +47,7 @@ fn value_test(q: &str) -> ValueTest {
     };
     match term.test() {
         Test::Value(test) => test.clone(),
-        Test::Exists => panic!("{q} tests no value"),
+        Test::Exists | Test::Names(_) => panic!("{q} tests no value"),
     }
 }
 

@@ -16,6 +16,7 @@
 use crate::{
     error::EntityError,
     port::{
+        linked_target::{ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
         query::{EntityQueryStore, PageRead},
         retrieved_entity::RetrievedEntity,
@@ -249,6 +250,15 @@ impl EntityQueryStore for EveryHundredth {
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
         panic!("a page reads the store's states, never its identifiers alone")
+    }
+
+    async fn unheld_targets(
+        &self,
+        _target: &ContextTarget,
+        _compiled: &CompiledEntityQuery,
+        _listing: &TargetListing<'_>,
+    ) -> Result<ListedTargets, EntityError> {
+        panic!("a page follows no Relationship")
     }
 }
 

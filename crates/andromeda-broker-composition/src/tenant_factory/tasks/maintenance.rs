@@ -253,6 +253,7 @@ pub(super) const fn classify_entity_expiry_failure(error: EntityError) -> TaskFa
         | EntityError::PayloadBudget(_)
         | EntityError::AttributeNesting(_)
         | EntityError::JsonLd(_)
+        | EntityError::LinkedTargets(_)
         | EntityError::Query(_)
         | EntityError::Request(_)
         | EntityError::Representation(_) => FailureClass::Permanent,

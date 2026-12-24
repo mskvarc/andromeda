@@ -5,6 +5,7 @@
 //! filters and the Attribute list decide on the aggregated Entities. Each read
 //! states which of the two queries it runs.
 
+use crate::query::source_held_hops::SourceHeldHops;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
@@ -32,6 +33,9 @@ pub struct LocalRead<'q> {
     /// The datasets a member the projection keeps an entity by is looked for
     /// in.
     pub member_datasets: MemberDatasets,
+    /// What the hops of the query's `q` reach at context sources, `None` when
+    /// they were not asked.
+    pub reached: Option<&'q SourceHeldHops>,
 }
 
 /// The datasets one of whose instances an Attribute needs for the projection of

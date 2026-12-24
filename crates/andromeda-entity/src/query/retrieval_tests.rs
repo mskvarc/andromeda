@@ -9,6 +9,7 @@ use crate::{
     configured_policy::{filter_complexity_limits, geometry_census_limits},
     error::EntityError,
     port::{
+        linked_target::{ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
         query::{EntityQueryStore, PageRead},
         retrieved_entity::RetrievedEntity,
@@ -148,6 +149,15 @@ impl EntityQueryStore for RetrievalStore {
 
     async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
         Err(unexpected("query_ids"))
+    }
+
+    async fn unheld_targets(
+        &self,
+        _target: &ContextTarget,
+        _compiled: &CompiledEntityQuery,
+        _listing: &TargetListing<'_>,
+    ) -> Result<ListedTargets, EntityError> {
+        Err(unexpected("unheld_targets"))
     }
 }
 
@@ -426,6 +436,7 @@ async fn read_page(parameters: &str, filters: CandidateFilters) -> Vec<Entity> {
         filters,
         instance_times: InstanceSystemTimes::Needed,
         member_datasets: MemberDatasets::Named,
+        reached: None,
     };
     let (rows, _) = service
         .query_states(&ContextTarget::Live, read, &PageWindow::offset(20, 0), CountPolicy::Omit)
@@ -470,6 +481,7 @@ async fn the_page_entries_of_the_kept_heads_are_narrowed_one_by_one() {
         filters: CandidateFilters::Applied,
         instance_times: InstanceSystemTimes::Unneeded,
         member_datasets: MemberDatasets::Named,
+        reached: None,
     };
     let compiled = service.compiled_read(read).await.expect("compiled");
     let page = service
@@ -517,6 +529,7 @@ async fn a_part_an_auxiliary_source_is_added_to_is_selected_over_every_dataset()
             filters: CandidateFilters::Applied,
             instance_times: InstanceSystemTimes::Needed,
             member_datasets,
+            reached: None,
         };
         let selection = &service.compiled_read(read).await.expect("compiled").selection;
         pretty_assertions::assert_eq!(selection.member_datasets == DatasetFilter::Unfiltered, unfiltered, "{member_datasets:?}");
@@ -579,6 +592,7 @@ async fn a_retrieval_and_a_query_page_read_instance_times_as_the_caller_chose() 
             filters: CandidateFilters::Applied,
             instance_times,
             member_datasets: MemberDatasets::Named,
+            reached: None,
         };
         service
             .query_states(&ContextTarget::Live, read, &PageWindow::offset(20, 0), CountPolicy::Omit)

@@ -61,6 +61,7 @@ async fn opened(service: &EntityQueryService) -> StreamedEntityQuery {
             filters: CandidateFilters::Applied,
             instance_times: InstanceSystemTimes::Needed,
             member_datasets: MemberDatasets::Named,
+            reached: None,
         })
         .await
         .expect("a compiled query")

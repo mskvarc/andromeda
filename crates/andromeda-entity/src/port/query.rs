@@ -2,7 +2,10 @@
 
 use crate::{
     error::EntityError,
-    port::page_heads::{EntryStream, PageHead, PageHeads},
+    port::{
+        linked_target::{ListedTargets, TargetListing},
+        page_heads::{EntryStream, PageHead, PageHeads},
+    },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -143,5 +146,24 @@ pub trait EntityQueryStore: Send + Sync + 'static {
         'life1: 'async_trait,
         'life2: 'async_trait,
         'life3: 'async_trait,
+        Self: 'async_trait;
+    /// A page of the entities the last Relationship of a chain names and
+    /// declares of a type by its `objectType`, but the store does not hold, as
+    /// `listing` says. The first Relationship is read on the entities
+    /// `compiled` selects, as far as they alone decide it: the conjuncts of its
+    /// `q` that follow a Relationship are left aside. Each further Relationship
+    /// is read on the entities the one before names.
+    fn unheld_targets<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
+        &'life0 self,
+        target: &'life1 ContextTarget,
+        compiled: &'life2 CompiledEntityQuery,
+        listing: &'life3 TargetListing<'life4>,
+    ) -> BoxFuture<'async_trait, Result<ListedTargets, EntityError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+        'life3: 'async_trait,
+        'life4: 'async_trait,
         Self: 'async_trait;
 }

@@ -12,11 +12,14 @@
 //! links purely locally; a federated composition supplies one that forwards to
 //! the registered context sources.
 
-use crate::error::EntityError;
+use crate::{
+    error::EntityError,
+    port::{linked_target::LinkedTarget, target_coverage::TargetCoverage},
+};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use futures::future::BoxFuture;
 use std::{
     fmt,
@@ -73,4 +76,46 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
     /// How many Linked Entities one level of a traversal may fetch through
     /// this source at once.
     fn concurrency(&self) -> NonZeroUsize;
+
+    /// Whether any context source is registered, so a target the store does not
+    /// hold may be held by one. Asking costs no read of the store.
+    fn reaches_sources(&self) -> bool;
+
+    /// The most targets one filter may have fetched (clause 4.12).
+    fn target_limit(&self) -> NonZeroU32;
+
+    /// What the registrations a query of `types` could be forwarded to register.
+    /// Asking costs one read of the registrations and no request.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure of the broker's own store when the registrations
+    /// cannot be read.
+    fn coverage<'life0, 'life1, 'async_trait>(&'life0 self, types: &'life1 [EntityTypeName]) -> BoxFuture<'async_trait, Result<TargetCoverage, EntityError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Fetch the entities `targets` name, each whole and merged from every
+    /// context source holding a part of it, for a filter to be decided on.
+    ///
+    /// The targets are asked for by identifier and declared type, a page of
+    /// them in one request to a source, so the requests grow with the pages
+    /// and not with the targets.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`EntityError::LinkedTargets`] when the sources answer more than
+    /// one request may gather (clause 4.12), and the failure of the broker's
+    /// own store when the registrations cannot be read. A source that cannot
+    /// be reached leaves its targets out and is reported among the failures.
+    fn fetch_targets<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        targets: &'life1 [LinkedTarget],
+    ) -> BoxFuture<'async_trait, Result<RemoteResolution<ReceivedState>, EntityError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
 }

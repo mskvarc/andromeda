@@ -78,7 +78,7 @@ use crate::{
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
-    filter::{compiled_filter::CompiledFilter, reading::term_reading::TermReading},
+    filter::{compiled_filter::CompiledFilter, reading::filter_reading::FilterReading},
     geo::compiled_geo_query::CompiledGeoQuery,
     page_window::PageStart,
 };
@@ -170,7 +170,7 @@ pub(crate) struct HashedWalk {
     pub(crate) weight: u64,
 }
 
-/// The walked cut of the read of `term`, a term of `q`, on a page of
+/// The walked cut of the read of `conjunct`, a conjunct of `q`, on a page of
 /// `source` whose rows carry what `columns` asks for, beside the geo-query
 /// `geo` when the page reads one, the read bounded as `bound` says. `None`
 /// unless the page's rows carry no total, the query has no `orderBy`, the
@@ -183,7 +183,7 @@ pub(crate) struct HashedWalk {
 pub(crate) fn hashed_walk(
     source: &PageSource<'_>,
     q: &CompiledFilter,
-    term: &TermReading,
+    conjunct: &FilterReading,
     geo: Option<&CompiledGeoQuery>,
     columns: GatedColumns,
     bound: CandidateBound,
@@ -201,7 +201,7 @@ pub(crate) fn hashed_walk(
         return Ok(None);
     };
     let walked = walked_rows(source.rows);
-    let probe = compile_except(q.reading(), term, &InstanceScan::Walked(&walked), source.names);
+    let probe = compile_except(q.reading(), conjunct, &InstanceScan::Walked(&walked), source.names);
     let probe = match geo {
         Some(geo) => geo_probe(source, geo, Some(probe))?,
         None => probe,

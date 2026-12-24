@@ -132,6 +132,8 @@ impl StoredMember {
         }
         match test {
             Test::Exists => Condition::all().add(self.present()),
+            // A member of an instance is no Relationship, so it names no entity.
+            Test::Names(_) => Condition::all().add(false_literal()),
             Test::Value(value) => verdict_condition(value, self.positive(value.test()), |scope| {
                 ComplementTarget::Where(match scope {
                     ComplementScope::AnyKind => self.present(),

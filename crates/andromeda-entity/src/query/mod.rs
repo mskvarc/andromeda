@@ -4,6 +4,8 @@
 /// The list a query answers its merged Entities by (clauses 4.21, 5.7.2.4
 /// and 5.7.2.5).
 pub mod answer_list;
+/// The targets a request has asked the context sources for.
+pub(crate) mod asked_targets;
 /// Expanding, once per request, the attribute member names a response carries.
 pub mod attribute_expansion;
 /// Filtering an entity's attributes down to what the client asked for.
@@ -13,6 +15,8 @@ pub mod compilation;
 /// Where the Core reads and notifications read their Linked Entities from
 /// (clause 4.5.23).
 pub mod core_linked_source;
+/// The targets of a hop a context source is registered for.
+pub(crate) mod covered_targets;
 /// Narrowing an entity's attribute instances by `datasetId`.
 pub mod dataset_filter;
 /// The filters `splitEntities` holds back, decided on the merged entities
@@ -57,6 +61,13 @@ mod retrieval_tests;
 pub(crate) mod service_test_double;
 /// The Attribute names the clause 4.5.4 simplified representation renders.
 pub mod simplified_names;
+/// The entities context sources hold that the hops of a stored query reach
+/// (clause 4.5.23.1).
+pub mod source_held_hops;
+/// The hops of a filter followed to a context source, from a stored query and
+/// from entities in memory.
+#[cfg(test)]
+mod source_held_hops_tests;
 /// Narrowing a geo-query to an identifier set through the spatial index.
 pub mod spatial_prefilter;
 /// Narrowing a stored state to what a read selected, before compaction.

@@ -28,6 +28,7 @@
 //! | a deeper value path (`attr[a.b]`) | the member of a compound value read out of `value_object` |
 //! | anything carrying a sub-attribute | the same tests on the element at the end of the path, rechecked through the tree inline (see [`sub_attribute`]) |
 //! | a path ending on an instance member (`observedAt`, `unitCode`, a timestamp, `datasetId`, `valueType`, `objectType`) | the typed field of the instance it hangs off, a type read as the IRI its dictionary key names; constant `FALSE` for `instanceId`, which no stored instance holds |
+//! | a hop whose Relationship also names entities context sources hold | the hop, disjoined with the annotated instances naming one of them |
 //! | a name absent from `attribute_names` | no Entity: its conjunction is constant `FALSE` and its disjunction its other arms ([`resolved_filter`]) |
 //!
 //! A temporal `q` reads `attribute_history` rows, which hold an instance the
@@ -138,10 +139,12 @@ pub mod instance_test;
 pub mod json_literal_target;
 pub mod json_value_term;
 pub mod keyed_branches;
+mod keyed_conjunct;
 pub mod keyed_existence;
 pub mod keyed_hop;
 pub mod keyed_ordering;
 pub mod keyed_pattern;
+mod keyed_target;
 pub mod keyed_term;
 pub mod keyed_value_equality;
 pub mod language_map;
@@ -156,6 +159,7 @@ pub mod pattern_term;
 pub mod projection;
 pub mod projection_probe;
 pub mod resolved_filter;
+mod source_held_target;
 #[cfg(test)]
 mod spelling_tests;
 pub mod stored_kind;
@@ -164,6 +168,7 @@ pub mod structured_target;
 pub mod sub_attribute;
 pub mod traversal;
 pub mod typed_column;
+pub mod unheld_target;
 pub mod value_column;
 pub mod value_object_guard;
 pub mod value_object_member;

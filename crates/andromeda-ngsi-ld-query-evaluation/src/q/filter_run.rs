@@ -9,7 +9,7 @@
 
 use crate::{
     q::{
-        attribute_axis::{addresses_element, any_target},
+        attribute_axis::{addresses_element, any_target, names_target},
         verdict_run::target_passes,
     },
     queried_entity::{attribute_reading::QueriedEntity, linked_entities::LinkedEntities, resource_members::ResourceMembers},
@@ -42,6 +42,7 @@ pub fn term_holds<'a, E: QueriedEntity<'a>, L: LinkedEntities<'a>>(term: &TermRe
         // it holds.
         Test::Exists => addresses_element(entity, term, linked),
         Test::Value(test) => any_target(entity, term, linked, &mut |target| target_passes(test, &target)),
+        Test::Names(targets) => names_target(entity, term.hops(), term, targets, linked),
     }
 }
 
@@ -55,6 +56,8 @@ pub fn members_hold<'t, M: ResourceMembers<'t>>(filter: &FilterReading, resource
     holds_by(filter, &|term| match term.test() {
         Test::Exists => resource.member_target(term).is_some(),
         Test::Value(test) => resource.member_target(term).is_some_and(|target| target_passes(test, &target)),
+        // The members of a resource name no Linked Entity.
+        Test::Names(_) => false,
     })
 }
 

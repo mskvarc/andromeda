@@ -12,7 +12,7 @@ use crate::{
 use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
     entity_selection::ConsideredEntities,
-    filter::reading::term_reading::TermReading,
+    filter::reading::filter_reading::FilterReading,
     geo::compiled_geo_query::CompiledGeoQuery,
     scope::scope_query::ScopeQuery,
 };
@@ -36,9 +36,9 @@ use sea_query::{Condition, IntoIden};
 pub(crate) enum QFilter<'q> {
     /// The whole expression.
     Whole,
-    /// The expression without one term of its top-level conjunction, which
-    /// the statement answers by other means.
-    Except(&'q TermReading),
+    /// The expression without one of its conjuncts, which the statement answers
+    /// by other means.
+    Except(&'q FilterReading),
     /// The whole expression, the own values of the Attributes the guard
     /// covers read without the readings of `value_object` their level
     /// covers, exact only while no current instance of them holds what the

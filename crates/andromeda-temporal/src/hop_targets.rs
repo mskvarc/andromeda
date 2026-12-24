@@ -41,7 +41,7 @@ use andromeda_ngsi_ld_lexicon::{
     time_prop::TimeProp,
 };
 use andromeda_ngsi_ld_model::temporal::{
-    temporal_document::{MergeMode, TemporalDocument, held_versions::HeldVersions, window_standing::WindowStanding},
+    temporal_document::{TemporalDocument, window_standing::WindowStanding},
     temporal_history::TemporalHistory,
 };
 use andromeda_ngsi_ld_query::{
@@ -49,7 +49,7 @@ use andromeda_ngsi_ld_query::{
     split_filter::HopReads,
     temporal::{compiled::CompiledTemporalQuery, window::TemporalWindow},
 };
-use andromeda_ngsi_ld_query_evaluation::queried_entity::linked_entities::LinkedEntities;
+use andromeda_ngsi_ld_query_evaluation::queried_entity::linked_entities::{LinkedEntities, TargetDeclaration};
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use indexmap::IndexSet;
@@ -78,7 +78,7 @@ impl<'a> HopTargets<'a> {
 impl<'a> LinkedEntities<'a> for &'a HopTargets<'a> {
     type Entity = &'a AnsweredEvolution<'a>;
 
-    fn linked(self, object: &str) -> Option<&'a AnsweredEvolution<'a>> {
+    fn linked(self, object: &str, _declaration: TargetDeclaration) -> Option<&'a AnsweredEvolution<'a>> {
         self.entities.get(object)
     }
 }

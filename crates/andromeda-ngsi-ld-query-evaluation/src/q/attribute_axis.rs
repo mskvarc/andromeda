@@ -22,20 +22,23 @@ use crate::{
     },
     queried_entity::{
         attribute_reading::{QueriedEntity, QueriedInstance, QueriedValueNode},
-        linked_entities::LinkedEntities,
+        linked_entities::{LinkedEntities, TargetDeclaration},
         value_item::ValueItem,
     },
 };
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName, entity_type_iri::EntityTypeIri};
 use andromeda_ngsi_ld_query::filter::{
+    instance_metadata::InstanceMetadata,
     reading::{
         family_reading::{MultiValueReading, TargetOrigin, ValueKeys, family_reading, hop_families},
         hop::Hop,
+        source_held_targets::SourceHeldTargets,
         term_reading::TermReading,
         terminal::Terminal,
     },
     target_language::LanguageSelector,
 };
+use std::borrow::Cow;
 
 /// Whether some target a term's path addresses is accepted by `accepts`,
 /// descending each linked-entity hop into the entity it names in `linked`.
@@ -83,22 +86,62 @@ fn target_beyond<'a, E: QueriedEntity<'a>, L: LinkedEntities<'a>>(
 /// instances". An attribute of a family no hop crosses ([`hop_families`])
 /// names no linked entity, whatever its value spells.
 pub fn relationship_objects<'a, E: QueriedEntity<'a>>(entity: E, relationship: &AttributeIri) -> impl Iterator<Item = &'a str> {
+    relationship_instances(entity, relationship).flat_map(|instance| objects_among(instance.values()))
+}
+
+/// The instances of `relationship` an entity holds that name entities.
+pub(crate) fn relationship_instances<'a, E: QueriedEntity<'a>>(entity: E, relationship: &AttributeIri) -> impl Iterator<Item = E::Instance> {
     entity
         .attribute_instances(relationship)
         .filter(|instance| hop_families().any(|family| family == instance.family()))
-        .flat_map(QueriedInstance::values)
-        .filter_map(|item| match item {
-            ValueItem::Reference(object) => Some(object),
-            ValueItem::Node(node) => node.id(),
-            ValueItem::Literal(_) | ValueItem::Json(_) | ValueItem::Geometry | ValueItem::Opaque => None,
-        })
+}
+
+/// The objects `values`, those of an instance of a Relationship or a
+/// `ListRelationship`, name.
+pub(crate) fn objects_among<'a, N: QueriedValueNode<'a>>(values: impl Iterator<Item = ValueItem<'a, N>>) -> impl Iterator<Item = &'a str> {
+    values.filter_map(|item| match item {
+        ValueItem::Reference(object) => Some(object),
+        ValueItem::Node(node) => node.id(),
+        ValueItem::Literal(_) | ValueItem::Json(_) | ValueItem::Geometry | ValueItem::Opaque => None,
+    })
+}
+
+/// What an instance of a Relationship carrying `object_types` says of the
+/// entities it names.
+fn declaration<'a>(mut object_types: impl Iterator<Item = Cow<'a, str>>) -> TargetDeclaration {
+    match object_types.next() {
+        Some(_) => TargetDeclaration::Internal,
+        None => TargetDeclaration::Undeclared,
+    }
+}
+
+/// Whether an annotated instance of the Relationship `term` ends on names one
+/// of `targets`, once the term's hops are crossed.
+pub(crate) fn names_target<'a, E: QueriedEntity<'a>, L: LinkedEntities<'a>>(
+    entity: E,
+    hops: &[Hop],
+    term: &TermReading,
+    targets: &SourceHeldTargets,
+    linked: L,
+) -> bool {
+    match hops.split_first() {
+        None => relationship_instances(entity, term.attribute())
+            .filter(|instance| declaration(instance.metadata(InstanceMetadata::ObjectType)) == TargetDeclaration::Internal)
+            .flat_map(|instance| objects_among(instance.values()))
+            .any(|object| targets.names(object)),
+        Some((hop, further)) => hop_reaches(entity, hop, linked).any(|reached| names_target(reached, further, term, targets, linked)),
+    }
 }
 
 /// The linked entities one hop reaches from `entity`: those `linked` holds
 /// for the objects of its Relationship, of a type its guard admits.
 fn hop_reaches<'a, E: QueriedEntity<'a>, L: LinkedEntities<'a>>(entity: E, hop: &Hop, linked: L) -> impl Iterator<Item = L::Entity> {
-    relationship_objects(entity, hop.relationship())
-        .filter_map(move |object| linked.linked(object))
+    relationship_instances(entity, hop.relationship())
+        .flat_map(|instance| {
+            let declaration = declaration(instance.metadata(InstanceMetadata::ObjectType));
+            objects_among(instance.values()).map(move |object| (object, declaration))
+        })
+        .filter_map(move |(object, declaration)| linked.linked(object, declaration))
         .filter(|reached| admitted_by_guard(*reached, hop.guard_types()))
 }
 

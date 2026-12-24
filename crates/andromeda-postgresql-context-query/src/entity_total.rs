@@ -228,14 +228,14 @@ pub(crate) fn entity_total(
                     let after = walked_after(terms.iter().map(|keyed| keyed.read), keyed_page_bound);
                     let reads = terms
                         .into_iter()
-                        .map(|KeyedCandidates { term, select, read, .. }| {
+                        .map(|KeyedCandidates { conjunct, select, read, .. }| {
                             Ok(CountedRead {
                                 remainder: build_entity_conditions(
                                     source.query,
                                     source.names,
                                     source.rows,
                                     &relations.source,
-                                    QFilter::Except(term),
+                                    QFilter::Except(conjunct),
                                     GeoFilter::Probed,
                                     source.reading,
                                 )?,

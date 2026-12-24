@@ -78,6 +78,7 @@ mod tests {
     use andromeda_entity::{
         error::EntityError,
         port::{
+            linked_target::{ListedTargets, TargetListing},
             page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
             query::{EntityQueryStore, PageRead},
             retrieved_entity::RetrievedEntity,
@@ -192,6 +193,15 @@ mod tests {
 
         async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
             Ok(Vec::new())
+        }
+
+        async fn unheld_targets(
+            &self,
+            _target: &ContextTarget,
+            _compiled: &CompiledEntityQuery,
+            _listing: &TargetListing<'_>,
+        ) -> Result<ListedTargets, EntityError> {
+            Ok(ListedTargets::default())
         }
     }
 

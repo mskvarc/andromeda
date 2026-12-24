@@ -44,6 +44,8 @@ pub fn language_term(test: &Test, map: &LanguageMap, selection: LanguageSelectio
     match test {
         Test::Exists => map.holds(selection),
         Test::Value(value) => language_value_term(value, map, selection).into(),
+        // A `languageMap` holds texts, which name no entity.
+        Test::Names(_) => false_literal(),
     }
 }
 

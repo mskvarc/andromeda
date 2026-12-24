@@ -62,6 +62,8 @@ fn term_condition(term: &TermReading, document: &ColumnReference) -> Condition {
     match term.test() {
         Test::Exists => Condition::all().add(present(path.element(document))),
         Test::Value(value) => value_condition(value, path, document),
+        // A Context Source Property is no Relationship, so it names no entity.
+        Test::Names(_) => Condition::all().add(false_literal()),
     }
 }
 

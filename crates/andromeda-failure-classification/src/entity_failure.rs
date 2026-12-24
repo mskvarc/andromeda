@@ -35,6 +35,7 @@ pub fn classify_entity_error(error: &EntityError) -> ClassifiedReport {
         EntityError::AttributeNesting(source) => ClassifiedReport::public(NgsiLdErrorType::BadRequestData, source.to_string()),
         EntityError::JsonLd(source) => classify_jsonld_error(source),
         EntityError::Query(source) => classify_query_error(source),
+        EntityError::LinkedTargets(_) => ClassifiedReport::public(NgsiLdErrorType::TooManyResults, error.to_string()),
         EntityError::Request(source) => classify_parameter_error(source),
         EntityError::Representation(source) => ClassifiedReport::public(NgsiLdErrorType::BadRequestData, source.to_string()),
         // Backpressure, not a fault: shed as 503 with `Retry-After`, not a 500.

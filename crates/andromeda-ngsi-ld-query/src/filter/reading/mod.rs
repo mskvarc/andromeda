@@ -26,6 +26,7 @@ mod lowering_tests;
 pub mod operand;
 pub mod order_relation;
 pub mod scalar_test;
+pub mod source_held_targets;
 pub mod target_kind;
 pub mod term_reading;
 pub mod terminal;

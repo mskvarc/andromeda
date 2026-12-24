@@ -15,6 +15,7 @@
 use crate::query_names::QueryNames;
 use andromeda_ngsi_ld_query::filter::reading::{filter_reading::FilterReading, hop::Hop, term_reading::TermReading};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey};
+use std::slice::from_ref;
 
 /// The boolean structure of a filter whose every term is resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -76,6 +77,15 @@ impl<'r> ResolvedFilter<'r> {
                 (!kept.is_empty()).then_some(ResolvedFilter::Any(kept))
             }
             FilterReading::Term(term) => ResolvedTerm::of(term, names).map(ResolvedFilter::Term),
+        }
+    }
+
+    /// What must hold together, one for one with [`FilterReading::conjuncts`]
+    /// of the reading it resolves: a conjunction keeps each of its children.
+    pub(crate) const fn conjuncts(&self) -> &[ResolvedFilter<'r>] {
+        match self {
+            ResolvedFilter::All(children) => children.as_slice(),
+            ResolvedFilter::Any(_) | ResolvedFilter::Term(_) => from_ref(self),
         }
     }
 }

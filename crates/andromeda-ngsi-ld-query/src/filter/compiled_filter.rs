@@ -11,7 +11,11 @@
 //! disagree.
 
 use crate::{
-    filter::{Filter, language_matching::LanguageMatching, reading::filter_reading::FilterReading},
+    filter::{
+        Filter,
+        language_matching::LanguageMatching,
+        reading::{filter_reading::FilterReading, source_held_targets::SourceHeldTargets, term_reading::TermReading},
+    },
     name_stage::Expanded,
 };
 
@@ -34,6 +38,29 @@ impl CompiledFilter {
             reading: FilterReading::of(&filter, matching),
             filter,
         }
+    }
+
+    /// The filter whose hops also name the entities context sources hold, as
+    /// `held` gives them for a term and the depth of a hop
+    /// ([`FilterReading::reaching`]). The expanded filter is the one written:
+    /// what a source holds is known to the execution alone.
+    #[must_use]
+    pub fn reaching(&self, held: &impl Fn(&TermReading, usize) -> Option<SourceHeldTargets>) -> CompiledFilter {
+        CompiledFilter {
+            filter: self.filter.clone(), // clone: the compilation is shared by every page of the query
+            reading: self.reading.reaching(held),
+        }
+    }
+
+    /// What an entity's own state decides of the filter: its conjuncts that
+    /// follow no Relationship, `None` when it has none. An entity it does not
+    /// hold for is not one the filter holds for, whatever a hop reaches.
+    #[must_use]
+    pub fn without_hops(&self) -> Option<CompiledFilter> {
+        self.reading.without_hops().map(|reading| CompiledFilter {
+            filter: self.filter.clone(), // clone: the part keeps the filter it is a part of
+            reading,
+        })
     }
 
     /// The expanded filter.

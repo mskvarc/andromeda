@@ -226,9 +226,11 @@ mod tests {
     use crate::{
         configured_policy::{filter_complexity_limits, geometry_census_limits},
         port::{
+            linked_target::{LinkedTarget, ListedTargets, TargetListing},
             page_heads::{EntryStream, PageHead, PageHeads},
             query::{EntityQueryStore, PageRead},
             retrieved_entity_reader::RetrievedEntityReader,
+            target_coverage::TargetCoverage,
         },
         query::{core_linked_source::*, remote_linked::RemoteLinkedEntitySource},
         spatial_acceleration::SpatialAcceleration,
@@ -243,6 +245,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
+    use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
     use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
     use andromeda_ngsi_ld_query::{
         count_policy::CountPolicy,
@@ -399,6 +402,15 @@ mod tests {
         async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {
             Err(unsupported("query_ids"))
         }
+
+        async fn unheld_targets(
+            &self,
+            _target: &ContextTarget,
+            _compiled: &CompiledEntityQuery,
+            _listing: &TargetListing<'_>,
+        ) -> Result<ListedTargets, EntityError> {
+            Err(unsupported("unheld_targets"))
+        }
     }
 
     /// One recorded call into the remote Linked Entity source.
@@ -495,6 +507,22 @@ mod tests {
 
         fn concurrency(&self) -> NonZeroUsize {
             NonZeroUsize::MIN
+        }
+
+        fn reaches_sources(&self) -> bool {
+            false
+        }
+
+        fn target_limit(&self) -> NonZeroU32 {
+            NonZeroU32::MIN
+        }
+
+        async fn coverage(&self, _types: &[EntityTypeName]) -> Result<TargetCoverage, EntityError> {
+            Err(unsupported("coverage"))
+        }
+
+        async fn fetch_targets(&self, _targets: &[LinkedTarget]) -> Result<RemoteResolution<ReceivedState>, EntityError> {
+            Err(unsupported("fetch_targets"))
         }
     }
 
