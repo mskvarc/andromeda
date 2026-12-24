@@ -87,6 +87,9 @@ pub enum PostgresType {
     /// may take its text arguments as.
     #[iden = "cstring"]
     Cstring,
+    /// `tid`, the place of a row in its table.
+    #[iden = "tid"]
+    Tid,
     /// `xid8`, the 64-bit transaction identifier a write is stamped with.
     #[iden = "xid8"]
     Xid8,

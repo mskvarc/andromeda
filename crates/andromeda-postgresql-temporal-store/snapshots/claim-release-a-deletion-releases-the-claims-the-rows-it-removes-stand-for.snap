@@ -1,0 +1,58 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/claim_release.rs
+---
+DELETE FROM
+  "attribute_history_instance_claims"
+WHERE
+  "ctid" = ANY(
+    ARRAY (
+      SELECT
+        MAX("named"."claim")
+      FROM
+        (
+          SELECT
+            "ic"."entity_key" AS "entity_key",
+            "ic"."attribute_name_key" AS "attribute_name_key",
+            "ic"."verbatim_instance_id" AS "instance_id",
+            "ic"."ctid" AS "claim"
+          FROM
+            "attribute_history_instance_claims" AS "ic"
+          WHERE
+            "ic"."entity_key" = ANY(
+              ARRAY (
+                SELECT
+                  "entity_key"
+                FROM
+                  "temporal_attribute_streams"
+                WHERE
+                  "stream_key" = ANY($1)
+              )
+            )
+          UNION ALL
+          (
+            SELECT
+              "s"."entity_key",
+              "s"."attribute_name_key",
+              COALESCE(
+                "ah"."verbatim_instance_id",
+                ('urn:ngsi-ld:attribute:instance:') || ("ah"."generated_instance_id"::text)
+              ),
+              NULL::tid
+            FROM
+              "attribute_history" AS "ah"
+              JOIN "temporal_attribute_streams" AS "s" ON "s"."stream_key" = "ah"."stream_key"
+            WHERE
+              "ah"."stream_key" = ANY($2)
+          )
+        ) AS "named"
+      GROUP BY
+        "named"."entity_key",
+        "named"."attribute_name_key",
+        "named"."instance_id"
+      HAVING
+        COUNT("named"."claim") > (0)
+        AND (COUNT(*)) > COUNT("named"."claim")
+    )
+  )
+1: Array ARRAY [4,5]
+2: Array ARRAY [4,5]

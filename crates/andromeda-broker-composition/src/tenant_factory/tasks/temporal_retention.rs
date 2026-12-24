@@ -93,6 +93,7 @@ pub(super) fn register_temporal_retention(
                                     streams = sweep.streams,
                                     narrowed_shape_masks = sweep.narrowed_shape_masks,
                                     vacated_evolutions = sweep.vacated_evolutions,
+                                    released_claims = sweep.released_claims,
                                     "temporal retention swept storage older than the configured horizon"
                                 );
                                 Ok(())

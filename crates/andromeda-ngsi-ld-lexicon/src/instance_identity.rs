@@ -117,6 +117,15 @@ pub enum RenderedInstanceId<'a> {
     Verbatim(&'a Identifier),
 }
 
+impl RenderedInstanceId<'_> {
+    /// What the identifier of every generated instance starts with. The
+    /// hyphenated lowercase text of its UUID follows, and nothing after it.
+    #[must_use]
+    pub fn generated_prefix() -> String {
+        format!("{NGSI_LD_URN_PREFIX}{GENERATED_NSS_PREFIX}")
+    }
+}
+
 /// The namespace-specific prefix a broker-minted identifier carries.
 const GENERATED_NSS_PREFIX: &str = "attribute:instance:";
 
@@ -155,6 +164,10 @@ mod tests {
         pretty_assertions::assert_eq!(
             RenderedInstanceId::Generated(uuid).to_string(),
             "urn:ngsi-ld:attribute:instance:01942f6c-7f00-7000-8000-000000000001"
+        );
+        pretty_assertions::assert_eq!(
+            format!("{}{uuid}", RenderedInstanceId::generated_prefix()),
+            RenderedInstanceId::Generated(uuid).to_string()
         );
     }
 

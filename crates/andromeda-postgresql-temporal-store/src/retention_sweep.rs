@@ -7,14 +7,14 @@
 //! afterwards finds nothing is answering about storage the operator chose not
 //! to keep. Retention is therefore off unless an operator turns it on.
 //!
-//! The sweep has four parts, in order: attribute history chunks older than the
+//! The sweep has five parts, in order: attribute history chunks older than the
 //! horizon are dropped, and with them the stream buckets of `observedAt` that
 //! only their rows grew, the stream shapes no retained instance carries are
 //! pruned, the Scope events no instance retained after the horizon is read
-//! under are deleted, and the streams and Temporal Evolutions whose history
-//! left with them are garbage-collected. Each statement runs in a
-//! transaction of its own with no statement timeout: it removes however much
-//! has aged out, and no request waits on it.
+//! under are deleted, the streams and Temporal Evolutions whose history left
+//! with them are garbage-collected, and the claims of instances that left are
+//! released. Each statement runs in a transaction of its own with no statement
+//! timeout: it removes however much has aged out, and no request waits on it.
 //!
 //! Scope history is not dropped by age. Clause 4.18 keeps a Scope valid "from
 //! the time it has been set until the time it has been explicitly removed", so
@@ -154,6 +154,9 @@ pub struct TemporalRetentionSweep {
     pub narrowed_shape_masks: u64,
     /// Temporal Evolutions given up because nothing hangs off them any longer.
     pub vacated_evolutions: u64,
+    /// Claims released because the history holds no row of the instance any
+    /// longer.
+    pub released_claims: u64,
 }
 
 impl TemporalRepository {
@@ -185,6 +188,13 @@ impl TemporalRepository {
         };
         let scope_events = self.delete(&superseded_scope_events(cutoff)).await? + self.delete(&streamless_scope_events(cutoff)).await?;
         let vacated_evolutions = self.vacate_empty_evolutions().await?;
+        // The claims of a vacated Evolution went with it, and a sweep that
+        // dropped no chunk removed no instance.
+        let released_claims = if attribute_history_chunks == 0 {
+            0
+        } else {
+            self.release_departed_claims().await?
+        };
         Ok(TemporalRetentionOutcome::Swept(TemporalRetentionSweep {
             cutoff,
             attribute_history_chunks,
@@ -193,6 +203,7 @@ impl TemporalRepository {
             streams,
             narrowed_shape_masks,
             vacated_evolutions,
+            released_claims,
         }))
     }
 

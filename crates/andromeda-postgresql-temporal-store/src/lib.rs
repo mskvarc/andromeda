@@ -26,6 +26,8 @@ pub(crate) mod bounded_lock_wait;
 mod captured_history;
 /// Registering the columns chunk skipping keeps a per-chunk range of.
 pub(crate) mod chunk_skipping_enablement;
+/// Releasing the claims of instances that left the history.
+mod claim_release;
 /// Whether the attached `TimescaleDB` edition provides the hypercore columnstore.
 pub mod columnstore_capability;
 /// Converting aged history chunks to the columnstore, by the broker itself.

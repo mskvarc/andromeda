@@ -16,15 +16,16 @@
 //!
 //! Like [`crate::temporal_entity_deletion`], the hypertable carries no foreign
 //! key back to the catalogue, so the sequence is stated here inside one
-//! transaction: lock the entities, resolve the streams, delete the instances
-//! in the window, optionally remove the now-empty streams (only for an
-//! unbounded `deleteAll`, the clause 5.6.13 equivalent), and prune the shapes
-//! no instance left in a stream carries.
+//! transaction: lock the entities, resolve the streams, release the claims of
+//! the instances in the window, delete the instances, optionally remove the
+//! now-empty streams (only for an unbounded `deleteAll`, the clause 5.6.13
+//! equivalent), and prune the shapes no instance left in a stream carries.
 //! A window that cuts through a compressed batch has that batch decompressed,
 //! in proportion to what the request removes, so the transaction lifts the
 //! decompression limit for itself.
 
 use crate::{
+    claim_release::release_removed_claims,
     decompression_allowance::allow_confined_decompression,
     error::TemporalStoreError,
     repo::TemporalRepository,
@@ -129,6 +130,7 @@ impl TemporalRepository {
             return Ok(0);
         }
         allow_confined_decompression(&mut tx).await?;
+        release_removed_claims(&mut tx, schema.as_ref(), &stream_keys, |streams| windowed_rows(streams, &scope.window)).await?;
         let removed = windowed_delete_statement(schema.as_ref(), &stream_keys, &scope.window)
             .to_query()
             .execute(&mut *tx)

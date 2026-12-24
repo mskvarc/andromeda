@@ -9,6 +9,7 @@
 //! so a deletion that took the stream first would deadlock against it.
 
 use crate::{
+    claim_release::{release_attribute_claims, release_removed_claims},
     error::TemporalStoreError,
     history_lock::LockedHistory,
     history_removal::remove_stream_history,
@@ -20,11 +21,14 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_pool::idle_checkout::begin_idle;
-use andromeda_postgresql_schema::{current::Entities, temporal::TemporalAttributeStreams};
+use andromeda_postgresql_schema::{
+    current::Entities,
+    temporal::{AttributeHistory, TemporalAttributeStreams},
+};
 use andromeda_postgresql_seaquery::{branch::qualified, pg_array::is_any_of, statement::Statement, transaction::TransactionStart};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, dataset_key::DatasetKey};
-use andromeda_postgresql_temporal_query::alias::{S, Te};
-use sea_query::{DeleteStatement, DynIden, Expr, ExprTrait, LockType, Query, SelectStatement};
+use andromeda_postgresql_temporal_query::alias::{Ah, S, Te};
+use sea_query::{Condition, DeleteStatement, DynIden, Expr, ExprTrait, LockType, Query, SelectStatement};
 
 /// Which dataset instances of one attribute a deletion addresses.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,15 +69,22 @@ impl TemporalRepository {
         };
         let schema = schema_iden(target);
         let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
-        if LockedHistory::of(&mut tx, schema.as_ref(), entity_id).await?.is_none() {
+        let Some(history) = LockedHistory::of(&mut tx, schema.as_ref(), entity_id).await? else {
             tx.rollback().await?;
             return Ok(0);
-        }
+        };
         let select = select_attribute_streams_query(schema.as_ref(), entity_id.as_str(), attribute, dataset_selector);
         let stream_keys: Vec<i64> = select.to_query_scalar().fetch_all(&mut *tx).await?;
         if stream_keys.is_empty() {
             tx.rollback().await?;
             return Ok(0);
+        }
+        match dataset_selector {
+            DatasetSelector::AllStreams => release_attribute_claims(&mut tx, schema.as_ref(), history.key(), attribute).await?,
+            DatasetSelector::One(_) => {
+                let of_stream = |streams: &[i64]| Condition::all().add(is_any_of(Expr::col((Ah, AttributeHistory::StreamKey)), streams.iter().copied()));
+                release_removed_claims(&mut tx, schema.as_ref(), &stream_keys, of_stream).await?;
+            }
         }
         remove_stream_history(&mut tx, schema.as_ref(), &stream_keys).await?;
         let streams: i64 = counted_stream_removal(schema.as_ref(), delete_streams_query(schema.as_ref(), &stream_keys))
