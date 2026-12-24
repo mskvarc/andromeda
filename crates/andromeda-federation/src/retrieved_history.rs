@@ -70,7 +70,7 @@ impl FederationService {
             RetrieveReads::Settled(outcome) => return Ok(*outcome),
             RetrieveReads::Targets(targets) => targets,
         };
-        let asked_of = AskedRegistrations::of(&targets);
+        let asked_of = AskedRegistrations::of(targets.iter().map(|(registration, _)| registration));
         // One entity is retrieved, so the entity budget bounds nothing a source
         // answering it could exceed; the instances are what is bounded.
         let entities = ResultBudget::new(self.result_limits);

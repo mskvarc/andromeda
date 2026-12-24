@@ -43,6 +43,13 @@ pub(crate) enum SourceReadWarning<'a> {
         /// The registration that answered.
         registration: &'a Identifier,
     },
+    /// The `q` of a temporal query follows a Relationship, and the source does
+    /// not say it does so over a history, so it was not contacted.
+    #[error("context source {registration} was not asked: it does not advertise temporalLinkedRetrieval, which a q that follows a Relationship needs")]
+    HopsNotServed {
+        /// The registration the request was meant for.
+        registration: &'a Identifier,
+    },
 }
 
 impl SourceReadWarning<'_> {
@@ -50,10 +57,11 @@ impl SourceReadWarning<'_> {
     ///
     /// Table 6.3.17-1 sorts by what came back: an error response is 299, a
     /// response whose payload cannot be used is 111, and no response at all,
-    /// or a loop, is 199.
+    /// or a loop, is 199. A source that would refuse the request as it is written
+    /// is 299 too, as its refusal would be.
     pub(crate) fn into_warning(self) -> NgsiLdWarning {
         let code = match self {
-            SourceReadWarning::ErrorStatus { .. } => WarnCode::MiscellaneousPersistentWarning,
+            SourceReadWarning::ErrorStatus { .. } | SourceReadWarning::HopsNotServed { .. } => WarnCode::MiscellaneousPersistentWarning,
             SourceReadWarning::UnreadableContentRange { .. } => WarnCode::RevalidationFailed,
             SourceReadWarning::Transport { .. } | SourceReadWarning::Unprepared { .. } | SourceReadWarning::LoopDetected { .. } => {
                 WarnCode::MiscellaneousWarning

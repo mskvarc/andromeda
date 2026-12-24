@@ -16,7 +16,7 @@
 //! extension there, and is asked for the entity alone otherwise.
 
 use crate::linked_forwarding::{LinkedForwarding, linked_request, resolution, traversal_parameters::traversal_continuation};
-use andromeda_extensions::{advertisement::advertises, enabled::Extension};
+use andromeda_extensions::enabled::Extension;
 use andromeda_federation::{
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
     refused_aggregate::RefusedAggregate,
@@ -51,11 +51,7 @@ fn linked_temporal_retrieval_parameters(depth: NonZeroU32, held: HeldIdentifiers
 /// the whole remaining depth only when there is at least one and every one
 /// advertises the temporal Linked Entity retrieval extension.
 fn reach_of(configurations: &[SourceConfiguration]) -> RemoteReach {
-    let advertising = |configuration: &SourceConfiguration| match configuration {
-        SourceConfiguration::Described(extras) => advertises(extras.as_ref(), Extension::TemporalLinkedRetrieval),
-        SourceConfiguration::Undescribed => false,
-    };
-    if !configurations.is_empty() && configurations.iter().all(advertising) {
+    if !configurations.is_empty() && configurations.iter().all(|source| source.advertises(Extension::TemporalLinkedRetrieval)) {
         RemoteReach::Subgraph
     } else {
         RemoteReach::SingleEntity

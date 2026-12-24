@@ -60,7 +60,7 @@ use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, ke
 use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::DeserializeOwned, ser::SerializeMap};
-use std::{collections::HashMap, str::FromStr};
+use std::{collections::HashMap, convert::identity, str::FromStr};
 
 /// The Scope of a written Temporal Evolution.
 #[derive(Clone, Debug)]
@@ -159,7 +159,7 @@ impl WrittenTemporalEntity {
                     }
                     let before = structure_budget::mark(member);
                     structure_budget::spend(member, Recorded::Member);
-                    let (instances, listing) = instances_of(attribute, member).map_err(at)?;
+                    let (instances, listing) = instances_of(attribute, member, identity).map_err(at)?;
                     if listing == Listing::Single && !written.unarrayed.contains(&attribute_name) {
                         written.unarrayed.push(attribute_name.clone()); // clone: the list takes its own copy of the name, since the attribute map takes the original.
                     }

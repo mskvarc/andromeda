@@ -11,7 +11,7 @@
 use crate::{
     attribute::instance::{Attribute, AttributeValue},
     node_refusal::{NodeReadError, NodeRefusal},
-    temporal::simplified_unfold::instances_of,
+    temporal::{nested_linked_entities::left_out_of, simplified_unfold::instances_of},
 };
 use andromeda_ngsi_ld_lexicon::attribute_type::AttributeType;
 use andromeda_ngsi_ld_representation::compact_node::{CompactNode, NodeShape};
@@ -86,14 +86,15 @@ impl TemporalAttribute {
     /// simplified representation unfolded into the instances its pairs stand
     /// for. An empty array names the attribute and neither an instance nor a
     /// family: a peer writes one whose instances all lie past the cut of its
-    /// page (clause 6.3.10).
+    /// page (clause 6.3.10). The Linked Entities a holder's join nested in an
+    /// instance (clause 4.5.23) are left out.
     ///
     /// # Errors
     ///
     /// Returns the refusal of the first element that is neither an instance of
     /// any family nor a simplified attribute object, located at the element.
     pub fn from_node<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<TemporalAttribute, NodeReadError> {
-        Ok(TemporalAttribute::observed(instances_of(name, node)?.0))
+        Ok(TemporalAttribute::observed(instances_of(name, node, left_out_of)?.0))
     }
 
     /// The reified Scope history (clause 4.5.6) a compact object holds as its
@@ -245,5 +246,55 @@ mod tests {
     fn an_instance_of_no_family_is_refused_at_the_scope_member() {
         let refused = history_of(&json!({"scope": [{"type": "Nothing"}]})).expect_err("the instance is refused");
         pretty_assertions::assert_eq!(refused.path.to_string(), "/scope/0", "{refused:?}");
+    }
+
+    /// The instances of the attribute `room` a holder answered as `member`.
+    fn answered(member: &Value) -> Vec<Attribute> {
+        let raw = RawJson::validated(member.to_string()).expect("raw JSON");
+        match TemporalAttribute::from_node("room", raw.piece()) {
+            Ok(attribute) => attribute.into_instances(),
+            Err(error) => panic!("the attribute reads: {error:?}"),
+        }
+    }
+
+    /// Clause 4.5.23 under `temporal_linked_retrieval`: a holder nests the
+    /// Temporal Evolution of the entity an instance names, whose Scope is a
+    /// history (clause 4.5.6), and the instance is read without it.
+    #[test]
+    fn a_linked_evolution_nested_in_an_instance_is_left_out() {
+        let nested = json!({
+            "id": "urn:ngsi-ld:Room:1",
+            "type": "Room",
+            "scope": [{"type": "Property", "value": "/Madrid", "observedAt": "2020-01-01T00:00:00Z"}],
+            "level": [
+                {"type": "Property", "value": 9, "observedAt": "2020-01-01T00:00:00Z"},
+                {"type": "Property", "value": 8, "observedAt": "2020-01-02T00:00:00Z"}
+            ]
+        });
+        let one = json!({"type": "Relationship", "object": "urn:ngsi-ld:Room:1", "observedAt": "2020-01-01T00:00:00Z", "entity": nested});
+        let list = json!({"type": "ListRelationship", "objectList": [{"object": "urn:ngsi-ld:Room:1"}], "entityList": [nested]});
+        let read = [answered(&one), answered(&json!([one.clone(), one])), answered(&json!([list]))].concat();
+        pretty_assertions::assert_eq!(read.len(), 4);
+        for instance in read {
+            match instance {
+                Attribute::Relationship(relationship) => assert!(relationship.entity.is_none() && relationship.common.sub_attributes.is_empty()),
+                Attribute::ListRelationship(list) => assert!(list.entity_list.is_none() && list.common.sub_attributes.is_empty()),
+                other @ (Attribute::Property(_)
+                | Attribute::VocabProperty(_)
+                | Attribute::GeoProperty(_)
+                | Attribute::LanguageProperty(_)
+                | Attribute::JsonProperty(_)
+                | Attribute::ListProperty(_)) => panic!("a Relationship: {other:?}"),
+            }
+        }
+    }
+
+    /// Table 5.2.6-1 gives `entity` to a Relationship alone, so a Property that
+    /// holds one is refused and not read without it.
+    #[test]
+    fn a_property_nesting_a_linked_entity_is_refused() {
+        let property = json!([{"type": "Property", "value": 1, "entity": {"id": "urn:ngsi-ld:Room:1", "type": "Room"}}]);
+        let raw = RawJson::validated(property.to_string()).expect("raw JSON");
+        assert!(TemporalAttribute::from_node("room", raw.piece()).is_err());
     }
 }

@@ -129,14 +129,27 @@ pub(crate) enum Listing {
 /// The instances the member written under the attribute name `name` stands
 /// for, and how it listed them: its array, or its one object, each simplified
 /// attribute object unfolded and each other object read as the instance it
-/// is. Every node is shaped once.
+/// is. Every node is shaped once, and read as what `read_as` makes of its
+/// shape.
 ///
 /// # Errors
 ///
 /// Returns the refusal of the first element that is neither an instance nor a
 /// simplified attribute object, located at the element.
-pub(crate) fn instances_of<'n, N: CompactNode<'n>>(name: &str, node: N) -> Result<(Vec<Attribute>, Listing), NodeReadError> {
-    instances_of_shape(name, node, node.shape())
+pub(crate) fn instances_of<'n, N: CompactNode<'n>>(
+    name: &str,
+    node: N,
+    read_as: impl Fn(NodeShape<'n, Vec<N>, NodeMembers<'n, N>>) -> NodeShape<'n, Vec<N>, NodeMembers<'n, N>>,
+) -> Result<(Vec<Attribute>, Listing), NodeReadError> {
+    match node.shape() {
+        NodeShape::Array(items) => {
+            let shaped = items.into_iter().map(|item| (item, read_as(item.shape())));
+            listed_items(name, shaped).map(|instances| (instances, Listing::Array))
+        }
+        shape @ (NodeShape::Null | NodeShape::Boolean(_) | NodeShape::Number(_) | NodeShape::String(_) | NodeShape::Object(_) | NodeShape::Geometry(_)) => {
+            instances_of_shape(name, node, read_as(shape))
+        }
+    }
 }
 
 /// The instances the member `node` written under the attribute name `name`

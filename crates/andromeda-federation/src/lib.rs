@@ -22,7 +22,6 @@ pub mod asked_source;
 pub mod attribute_coverage;
 /// Cached forwarded GET responses (clause 6.3.17).
 pub mod cache;
-/// Federation operation configuration.
 /// Cooldown windows after failed forwarded requests, by endpoint and by registration (Table 5.2.34-1).
 pub mod cooldown;
 /// A failed read's cooldown, seen by the write that follows it.
@@ -54,7 +53,6 @@ pub mod entity_read;
 mod entity_reading;
 /// Current-entity response merging.
 pub mod entity_result;
-/// Dropping source entities a write to this broker would refuse (clause 6.3.17).
 /// Federation policy failures.
 pub mod error;
 /// A query's entity selectors with their type selections expanded.
@@ -252,8 +250,12 @@ pub mod temporal;
 mod temporal_answer_reading;
 /// Reading a source's temporal history to the end of its clause 6.3.10 pages.
 mod temporal_history_walk;
+#[cfg(test)]
+mod temporal_hop_forwarding_tests;
 /// Temporal response merging.
 pub mod temporal_result;
+/// Whom a temporal query is sent to, and whose source would refuse its `q`.
+mod temporal_targets;
 /// Expanding NGSI-LD names against one operation's inbound `@context`.
 mod term_resolver;
 /// Shared forwarding HTTP transport.
@@ -273,7 +275,6 @@ use crate::{
     local_source::LocalSource,
     result_budget::ResultLimits,
     source_identity::SourceIdentityCache,
-    split_entities::{SplitEntities, resolve_split_entities},
 };
 use andromeda_configuration::schema::federation::{FederationConfig, query::SplitEntitiesDefault};
 use andromeda_http_headers::{received_protocol::ReceivedProtocol, via::Via};
@@ -417,13 +418,6 @@ impl FederationService {
         self.aggregation_gathering
     }
 
-    /// Resolve a request's or subscription's `splitEntities` against the
-    /// deployment default (clauses 4.3.6.7 and 5.2.12).
-    #[must_use]
-    pub const fn split_entities(&self, explicit: Option<bool>) -> SplitEntities {
-        resolve_split_entities(self.split_entities_default, explicit)
-    }
-
     /// The JSON-LD engine forwarding expands and compacts with.
     #[must_use]
     pub const fn engine(&self) -> &JsonLdEngine {
@@ -464,6 +458,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-context-commit",
         "andromeda-context-space",
         "andromeda-entity-map",
+        "andromeda-extensions",
         "andromeda-fan-out",
         "andromeda-http-headers",
         "andromeda-json-literal",

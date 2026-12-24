@@ -85,16 +85,18 @@ pub(crate) struct AskedRegistrations {
 }
 
 impl AskedRegistrations {
-    /// The registrations of `targets`, each named once for every read it is sent.
-    pub(crate) fn of<Q>(targets: &[(ContextSourceRegistration, Q)]) -> AskedRegistrations {
-        AskedRegistrations {
-            reads: targets.len(),
+    /// The registrations of `reads`, one for each read it is sent.
+    pub(crate) fn of<'r>(reads: impl Iterator<Item = &'r ContextSourceRegistration>) -> AskedRegistrations {
+        let mut asked = AskedRegistrations {
+            reads: 0,
+            declared: IndexMap::new(),
+        };
+        for registration in reads {
+            asked.reads += 1;
             // clone: the registrations move into the fan-out that reads their answers back
-            declared: targets
-                .iter()
-                .map(|(registration, _)| (registration.id.clone(), declared_by(registration)))
-                .collect(),
+            asked.declared.insert(registration.id.clone(), declared_by(registration));
         }
+        asked
     }
 
     /// The outcome `answers` make, with what each source made of its reads.

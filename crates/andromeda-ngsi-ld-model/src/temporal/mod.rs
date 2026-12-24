@@ -28,6 +28,8 @@ pub mod aggregated_entity;
 pub mod aggregation_row;
 /// What identifies one instance of a Temporal Evolution.
 pub mod evolution_instance;
+/// Leaving out the Linked Entities a holder nested in an instance.
+mod nested_linked_entities;
 /// The members an observed instance carries beside its value.
 pub mod observation_metadata;
 /// The instance a simplified temporal pair stands for, read as a compact node.

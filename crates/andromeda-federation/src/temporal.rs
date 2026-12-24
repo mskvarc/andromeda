@@ -9,7 +9,7 @@ use crate::{
     explicit_page::{ExplicitPage, charged_pages},
     forwarded_query::client_query::ClientQuery,
     forwarding_context::BodyPresence,
-    forwarding_url::{build_temporal_query_url, build_temporal_retrieve_url},
+    forwarding_url::build_temporal_retrieve_url,
     late_scopes::LateEntities,
     linked_pages::LinkedPages,
     operation::ForwardingOperation,
@@ -18,12 +18,13 @@ use crate::{
     read_fan_out::{ForwardedGetConditions, ForwardedRead, expand_registration_targets},
     received_temporal_answer::{InstanceFiltering, ReceivedTemporalAnswer},
     refused_aggregate::RefusedAggregate,
-    registration_narrowing::{Narrowing, get_reads},
+    registration_narrowing::Narrowing,
     registration_selection::{RegistrationSelection, RegistrationServing},
     request::{ForwardRetrieveRequest, ForwardTemporalQueryRequest},
     retrieval_answer::settle_histories,
     source_paging::{SourcePaging, TemporalAnswer},
     split_entities::SplitEntities,
+    temporal_targets::{ForwardedHops, TemporalTargets, unasked_answer},
     term_resolver::TermResolver,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -67,7 +68,8 @@ impl FederationService {
     /// [`QueryForwardingError::Federation`], and
     /// [`QueryForwardingError::TooManyResults`] when the answers, walked or
     /// paged, exceed the request's budget (clause 4.12). A source that fails
-    /// to answer does not fail the call: its failure travels as a warning.
+    /// to answer does not fail the call: its failure travels as a warning, as
+    /// one that would refuse the `q` and is not asked is named by one.
     pub async fn forward_temporal_query(
         &self,
         target: &ContextTarget,
@@ -140,9 +142,6 @@ impl FederationService {
                 },
             )
             .await?;
-        // Clause 4.3.6.3: each information block that covers part of the query
-        // is a forwarded request of its own.
-        let mut targets = Vec::with_capacity(registrations.len());
         let resolver = TermResolver::new(&self.engine, context);
         let narrowing = Narrowing::builder()
             .client(client)
@@ -153,20 +152,13 @@ impl FederationService {
             .temporal_answer(paging.temporal_answer())
             .presence(BodyPresence::Absent)
             .build();
-        for registration in registrations {
-            let reads = match paging.linked_reads(&registration.id) {
-                Some(linked) => linked,
-                None => self
-                    .registration_queries(&registration, &narrowing)
-                    .await?
-                    .into_reads(|query| get_reads(&registration, query, build_temporal_query_url)),
-            };
-            expand_registration_targets(registration, reads, &mut targets);
-        }
-        if targets.is_empty() {
+        let TemporalTargets { asked: targets, unasked } = self
+            .temporal_targets(registrations, &narrowing, paging, ForwardedHops::of(client, split))
+            .await?;
+        if targets.is_empty() && unasked.is_empty() {
             return Ok((ForwardReadOutcome::empty(), LateEntities::default()));
         }
-        let asked_of = AskedRegistrations::of(&targets);
+        let asked_of = AskedRegistrations::of(targets.iter().map(|(registration, _)| registration).chain(&unasked));
         // Clause 6.3.17 allows caching for `/entities` only.
         let conditions = ForwardedGetConditions {
             context,
@@ -178,7 +170,7 @@ impl FederationService {
         };
         let asked = paging.temporal_answer().shape(client);
         let mut linked = LinkedPages::default();
-        let answers = match paging {
+        let mut answers = match paging {
             SourcePaging::Walk(budget) => {
                 let walked = self
                     .fan_out_walk::<ReceivedTemporalAnswer<ContextualEntity>>(targets, conditions, budget)
@@ -197,6 +189,7 @@ impl FederationService {
             }
         };
         let late = LateEntities::of(&answers);
+        answers.extend(unasked.into_iter().map(unasked_answer));
         let mut outcome = asked_of.outcome(answers);
         outcome.sources.linked = linked;
         let left_to_the_reader =
@@ -226,7 +219,7 @@ impl FederationService {
             RetrieveReads::Settled(outcome) => return Ok(*outcome),
             RetrieveReads::Targets(targets) => targets,
         };
-        let asked_of = AskedRegistrations::of(&targets);
+        let asked_of = AskedRegistrations::of(targets.iter().map(|(registration, _)| registration));
         let received = self
             .fan_out_read(
                 targets,

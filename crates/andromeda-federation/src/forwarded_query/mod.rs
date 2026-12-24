@@ -346,6 +346,7 @@ impl RegistrationForwarding<'_, '_> {
                             return Ok(None);
                         }
                         query.push_q(params.q.as_ref(), params.json_keys.as_deref(), self.names).await?;
+                        query.push_temporal_q_join(params.q.as_ref());
                         query.push_geo(params.geo.0.as_ref(), self.names).await?;
                         query.push_optional(ForwardedParameter::ScopeQ, params.scope_q.as_ref().map(ToString::to_string));
                     }
@@ -1003,10 +1004,10 @@ mod tests {
     }
 
     /// Clause 4.5.23 under `temporal_linked_retrieval`: a client's own
-    /// temporal query or retrieval has its Linked Entities walked by this
-    /// broker, so no source is sent `join`, `joinLevel` or `containedBy`; the
-    /// continuation of a walk is, to the holder that serves it, and as a
-    /// retrieval it still names no selection and no page.
+    /// temporal query whose `q` follows no Relationship, or its retrieval, has
+    /// its Linked Entities walked by this broker, so no source is sent `join`,
+    /// `joinLevel` or `containedBy`; the continuation of a walk is, to the holder
+    /// that serves it, and as a retrieval it still names no selection and no page.
     #[tokio::test]
     async fn only_a_temporal_retrieval_continuation_forwards_the_traversal() {
         let block = registration(&json!([{"entities": [{"type": VEHICLE}]}]));
@@ -1044,6 +1045,26 @@ mod tests {
             continuation,
             vec!["timerel=after&timeAt=2020-01-01T00%3A00%3A00Z&options=sysAttrs&join=inline&joinLevel=2&containedBy=urn%3Angsi-ld%3ABuilding%3A1".to_string()]
         );
+    }
+
+    /// Clause 5.7.4.4 under `temporal_linked_retrieval`: a temporal `q` crossing
+    /// a Relationship travels with the join it is read under, as deep as the `q`
+    /// and not as the client's join, whose Linked Entities this broker walks. A
+    /// split query holds both back.
+    #[tokio::test]
+    async fn a_temporal_q_crossing_a_relationship_travels_with_a_join_as_deep_as_it_is() {
+        let block = registration(&json!([{"entities": [{"type": VEHICLE}]}]));
+        let query = temporal_query("type=Vehicle&timerel=after&timeAt=2020-01-01T00:00:00Z&q=speed%3E5%7CisParkedIn%7Bcategory%7D&join=flat&joinLevel=4");
+        let whole = narrow(ClientQuery::TemporalQuery(&query), &block, SplitEntities::Complete).await;
+        pretty_assertions::assert_eq!(
+            whole
+                .iter()
+                .map(|query| (query.value_of(ForwardedParameter::Join), query.value_of(ForwardedParameter::JoinLevel)))
+                .collect::<Vec<_>>(),
+            vec![(Some("inline"), Some("1"))]
+        );
+        let split = narrow(ClientQuery::TemporalQuery(&query), &block, SplitEntities::Split).await;
+        assert!(split.iter().all(|query| query.value_of(ForwardedParameter::Join).is_none()), "{split:?}");
     }
 
     /// Clause 4.3.6.1: a source is asked for the names its registration declares

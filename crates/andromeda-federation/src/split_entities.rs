@@ -1,5 +1,6 @@
 //! What `splitEntities` resolves to for one request or subscription.
 
+use crate::FederationService;
 use andromeda_configuration::schema::federation::query::SplitEntitiesDefault;
 use andromeda_ngsi_ld_query::scope::scope_query::ScopeQuery;
 
@@ -36,6 +37,15 @@ impl SplitEntities {
             SplitEntities::Split => None,
             SplitEntities::Complete => scope_q,
         }
+    }
+}
+
+impl FederationService {
+    /// Resolve a request's or subscription's `splitEntities` against the
+    /// deployment default (clauses 4.3.6.7 and 5.2.12).
+    #[must_use]
+    pub const fn split_entities(&self, explicit: Option<bool>) -> SplitEntities {
+        resolve_split_entities(self.split_entities_default, explicit)
     }
 }
 

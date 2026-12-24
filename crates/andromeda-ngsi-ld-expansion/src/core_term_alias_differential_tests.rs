@@ -597,17 +597,23 @@ struct Row {
     comparison: Comparison,
 }
 
+/// The user contexts that define the term `t` for `iri`, by the name of the definition's kind.
+fn contexts(iri: &str) -> Vec<(&'static str, Value)> {
+    kinds(iri)
+        .into_iter()
+        .map(|(kind, definition)| (kind, json!({"t": definition})))
+        .chain([
+            ("language-null", json!({"@language": "fr", "t": {"@id": iri, "@language": null}})),
+            ("direction-null", json!({"@direction": "rtl", "t": {"@id": iri, "@direction": null}})),
+        ])
+        .collect()
+}
+
 /// Every row of the corpus.
 fn rows() -> Vec<Row> {
     let mut rows = Vec::new();
     for (position, comparison) in positions() {
-        let mut contexts: Vec<(&str, Value)> = kinds(&position.iri)
-            .into_iter()
-            .map(|(kind, definition)| (kind, json!({"t": definition})))
-            .collect();
-        contexts.push(("language-null", json!({"@language": "fr", "t": {"@id": position.iri, "@language": null}})));
-        contexts.push(("direction-null", json!({"@direction": "rtl", "t": {"@id": position.iri, "@direction": null}})));
-        for (kind, context) in contexts {
+        for (kind, context) in contexts(&position.iri) {
             for value in &position.values {
                 rows.push(Row {
                     label: format!("{} {kind} {value}", position.core),
@@ -865,11 +871,13 @@ async fn every_member_under_a_user_term_for_a_core_term_is_stored_as_the_process
 
 /// Every other entry point reads a member under a user term for a core term
 /// as the processor reads the body as written, with no difference of the core
-/// reading beyond the ones Create has, but one: a merge fragment, and the
+/// reading beyond the ones Create has, but two. A merge fragment, and the
 /// attribute fragment of clauses 5.6.4 and 5.6.19 read as one, leave the
 /// `entity` or `entityList` of a join (clause 4.5.23) written under the core
 /// term, or under a term that expands as it does, out as an output-only
-/// member, where the assembly refuses it. A Temporal Evolution's `scope` is
+/// member, where the assembly refuses it. The Temporal Evolution a peer
+/// answered with is read without either wherever the core term names it,
+/// because this broker joins once every peer has answered. Its `scope` is
 /// not compared: the typed reading reads it as the reified Scope (clauses
 /// 4.5.6, 4.5.7 and 4.18), a bare path the concise form of undated instances,
 /// where the processor reads the body as written.
@@ -892,6 +900,15 @@ async fn every_entry_point_stores_a_member_under_a_user_term_as_the_processor_re
                 .collect::<Vec<_>>()
         })
         .collect();
+    let answered_inline: Vec<String> = linked_positions()
+        .into_iter()
+        .flat_map(|position| {
+            contexts(&position.iri)
+                .into_iter()
+                .flat_map(|(kind, _)| position.values.iter().map(move |value| format!("{} {kind} {value}", position.core)))
+                .collect::<Vec<_>>()
+        })
+        .collect();
     let mut failures = Vec::new();
     for entry in ENTRIES.into_iter().filter(|entry| *entry != Entry::Create) {
         let (alias_differences, core_differences, compared) = differences(&engine, entry, &rows).await;
@@ -899,7 +916,8 @@ async fn every_entry_point_stores_a_member_under_a_user_term_as_the_processor_re
         let new: Vec<&String> = core_differences.iter().filter(|label| !create_core_differences.contains(label)).collect();
         let expected: Vec<&String> = match entry {
             Entry::Merge | Entry::Fragment => merged_inline.iter().collect(),
-            Entry::Create | Entry::Patch | Entry::Temporal | Entry::Notified | Entry::Received => Vec::new(),
+            Entry::Temporal => answered_inline.iter().collect(),
+            Entry::Create | Entry::Patch | Entry::Notified | Entry::Received => Vec::new(),
         };
         if !alias_differences.is_empty() || new != expected {
             failures.push(format!("{entry:?}\n{}\n  new core differences {new:?}", alias_differences.join("\n")));

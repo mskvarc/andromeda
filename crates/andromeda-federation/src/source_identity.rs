@@ -30,6 +30,7 @@ use crate::{
     transport::ForwardedRequest,
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_extensions::{advertisement::advertises, enabled::Extension};
 use andromeda_http_headers::media_type::ResponseMediaType;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -60,6 +61,18 @@ pub enum SourceConfiguration {
     Described(Option<JsonLiteral>),
     /// It could not be asked, or answered without an identity.
     Undescribed,
+}
+
+impl SourceConfiguration {
+    /// Whether the source says it serves `extension`; one that described nothing
+    /// says it serves none.
+    #[must_use]
+    pub fn advertises(&self, extension: Extension) -> bool {
+        match self {
+            SourceConfiguration::Described(extras) => advertises(extras.as_ref(), extension),
+            SourceConfiguration::Undescribed => false,
+        }
+    }
 }
 
 /// What one source a read reaches said about its configuration.
@@ -208,7 +221,7 @@ impl FederationService {
 
     /// What the source `registration` names says about its configuration,
     /// asked at most once per [`IDENTITY_LIFETIME`].
-    async fn source_configuration(&self, registration: &ContextSourceRegistration) -> SourceConfiguration {
+    pub(crate) async fn source_configuration(&self, registration: &ContextSourceRegistration) -> SourceConfiguration {
         let source = ProbedSource {
             registration: registration.id.clone(),
             endpoint: registration.access.endpoint.url().clone(),

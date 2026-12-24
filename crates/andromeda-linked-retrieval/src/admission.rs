@@ -146,7 +146,14 @@ impl LinkedReference {
     /// The filter reference `q` carries, if it hops.
     #[must_use]
     pub fn of_filter<S: NameStage>(q: Option<&Filter<S>>) -> Option<LinkedReference> {
-        NonZeroU32::new(q.map_or(0, Filter::linked_depth)).map(|depth| LinkedReference::Filter { depth })
+        LinkedReference::filter_depth(q).map(|depth| LinkedReference::Filter { depth })
+    }
+
+    /// How many Relationships the deepest path of `q` crosses, which is the least
+    /// `joinLevel` it is admitted beside; `None` when it crosses none.
+    #[must_use]
+    pub fn filter_depth<S: NameStage>(q: Option<&Filter<S>>) -> Option<NonZeroU32> {
+        NonZeroU32::new(q.map_or(0, Filter::linked_depth))
     }
 
     /// The join reference `join` carries, if it retrieves.

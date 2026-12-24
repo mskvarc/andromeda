@@ -10,6 +10,7 @@ use crate::{
     forwarded_parameter::ForwardedParameter,
     forwarded_query::ForwardedQuery,
 };
+use andromeda_linked_retrieval::admission::LinkedReference;
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::{filter::Filter, geo::geo_constraint::GeoConstraint, name_stage::Written};
 use andromeda_ngsi_ld_representation::join_mode::JoinMode;
@@ -47,8 +48,8 @@ impl ForwardedQuery {
     }
 
     /// Write the Linked Entity retrieval a `q` crossing a Relationship is
-    /// read under, `join=inline` at the client's `joinLevel`, and nothing for
-    /// a `q` that crosses none.
+    /// read under, `join=inline` at `join_level`, and nothing for a `q` that
+    /// crosses none.
     ///
     /// Clause 5.7.2.4 refuses a `q` over Linked Entity Attributes without a
     /// retrieval as deep as its hops as a too deep query, and the client's
@@ -63,6 +64,14 @@ impl ForwardedQuery {
             self.push(ForwardedParameter::Join, JoinMode::Inline.to_string());
             self.push_optional(ForwardedParameter::JoinLevel, join_level.map(|level| level.to_string()));
         }
+    }
+
+    /// Write the Linked Entity retrieval a temporal `q` crossing a Relationship is
+    /// read under, no deeper than the `q` itself, whatever `joinLevel` the client
+    /// gave: this broker walks the Linked Entities over the window, and reads none
+    /// of the ones a source nests.
+    pub(super) fn push_temporal_q_join(&mut self, q: Option<&Filter<Written>>) {
+        self.push_q_join(q, LinkedReference::filter_depth(q));
     }
 
     /// Write the context source filter, whose names are Context Source Property

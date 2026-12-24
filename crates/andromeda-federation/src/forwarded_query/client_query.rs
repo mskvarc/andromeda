@@ -39,7 +39,8 @@ pub enum ClientQuery<'a> {
     },
     /// A Query Temporal Evolution of Entities request (clause 5.7.4) a client
     /// sent. Its Linked Entities are walked by this broker once every holder
-    /// has answered, so no source is asked to walk them.
+    /// has answered, so a source is asked to walk them only as far as a `q` it
+    /// judges follows them.
     TemporalQuery(&'a TemporalQueryParameters),
     /// A Retrieve Temporal Evolution of an Entity request (clause 5.7.3),
     /// carrying the identifier of the target entity so a per-block narrowing
