@@ -145,6 +145,36 @@ pub enum ForwardedSubscriptionPlacements {
     ReplacementSubscriptionId,
 }
 
+/// The `reconsidered_registrations` table: the registrations that were updated in
+/// a member that decides on their copies.
+#[derive(Debug, Iden, Clone, Copy)]
+pub enum ReconsideredRegistrations {
+    /// Table name `reconsidered_registrations`
+    Table,
+    /// The registration.
+    RegistrationId,
+}
+
+/// The `registration_comparison` table: how far the companions were compared with
+/// the registrations that may have started to match them.
+#[derive(Debug, Iden, Clone, Copy)]
+pub enum RegistrationComparison {
+    /// Table name `registration_comparison`
+    Table,
+    /// The `modifiedAt` of the first registration written since the last walk
+    /// began that may call for a copy, NULL while there is none.
+    ChangedSince,
+    /// The same instant for the walk under way, NULL while there is none.
+    ComparingSince,
+    /// The key of the last local subscription whose companion the walk under way
+    /// has compared.
+    ComparedTo,
+    /// The highest key of a subscription when the walk under way began.
+    LastSubscriptionKey,
+    /// The key of the one row the table holds.
+    Singleton,
+}
+
 /// The tenant-scoped `withdrawn_subscription_copies` table, holding each copy
 /// that left the mappings and that its source has not confirmed the deletion
 /// of.
@@ -184,6 +214,8 @@ mod tests {
         ForwardedSubscriptionRedirects,
         ForwardedSubscriptionRoutes,
         ForwardedSubscriptions,
+        ReconsideredRegistrations,
+        RegistrationComparison,
         SubscriptionCompanionRedirects,
         SubscriptionCompanions,
         SubscriptionEncounteredSources,
@@ -213,6 +245,14 @@ mod tests {
             ForwardedSubscriptionPlacements::ReplacementSubscriptionId.to_string(),
             "replacement_subscription_id"
         );
+        assert_eq!(ReconsideredRegistrations::Table.to_string(), "reconsidered_registrations");
+        assert_eq!(ReconsideredRegistrations::RegistrationId.to_string(), "registration_id");
+        assert_eq!(RegistrationComparison::Table.to_string(), "registration_comparison");
+        assert_eq!(RegistrationComparison::ChangedSince.to_string(), "changed_since");
+        assert_eq!(RegistrationComparison::ComparingSince.to_string(), "comparing_since");
+        assert_eq!(RegistrationComparison::ComparedTo.to_string(), "compared_to");
+        assert_eq!(RegistrationComparison::LastSubscriptionKey.to_string(), "last_subscription_key");
+        assert_eq!(RegistrationComparison::Singleton.to_string(), "singleton");
         assert_eq!(WithdrawnSubscriptionCopies::Table.to_string(), "withdrawn_subscription_copies");
         assert_eq!(WithdrawnSubscriptionCopies::RemoteSubscriptionId.to_string(), "remote_subscription_id");
         assert_eq!(WithdrawnSubscriptionCopies::RegistrationId.to_string(), "registration_id");

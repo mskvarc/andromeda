@@ -307,14 +307,16 @@ pub(super) async fn find_matching(
     look_up(store, &RegistrationLookup::matching(preselect)).await
 }
 
-/// The identifiers of the registrations [`find_matching`] reads, in their order.
+/// The identifiers of the registrations [`find_matching`] reads, in their order,
+/// without those last modified before `modified_since`.
 /// Nothing else of a registration is read, so what the answer takes stays small
 /// however much each holds.
 pub(super) async fn find_matching_identifiers(
     store: &PostgresRegistrationStore,
     preselect: &RegistrationPreselect<'_>,
+    modified_since: Option<DateTime<Utc>>,
 ) -> Result<Vec<Identifier>, RegistrationError> {
-    let lookup = RegistrationLookup::identifiers_matching(preselect);
+    let lookup = RegistrationLookup::identifiers_matching(preselect, modified_since);
     let rows = store
         .reads
         .acquire_planned(PoolLane::Whole, lookup.planning)

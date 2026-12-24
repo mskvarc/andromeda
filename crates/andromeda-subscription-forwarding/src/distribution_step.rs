@@ -27,7 +27,7 @@ use andromeda_ngsi_ld_model::{entity_selector::EntitySelector, registration::Con
 use andromeda_ngsi_ld_query::csr::expanded_entity_specification::ExpandedEntitySpecification;
 use andromeda_registration::store::preselect::RegistrationPreselect;
 use andromeda_subscription::{compilation::compile_csource_subscription, error::SubscriptionError, forwarding_hook::ForwardedCopy};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use futures::{FutureExt, StreamExt, stream};
 use indexmap::IndexSet;
 use std::time::Duration;
@@ -127,7 +127,7 @@ impl SubscriptionForwardingService {
         };
         let compiled = compile_csource_subscription(&stored);
         let rule = CopyRule::new(compiled, state, &subscription);
-        let mut recorded: IndexSet<Identifier> = self.mappings.forwarded_of(local).await?.into_iter().map(|copy| copy.registration).collect();
+        let mut recorded = self.recorded_at(local).await?;
         self.claim_every_missing(&subscription, &rule, &mut recorded, lease).await?;
         if let Some(debt) = debt {
             self.redirects.companion_updated(local, debt).await?;
@@ -171,6 +171,13 @@ impl SubscriptionForwardingService {
     /// Propagates the failure to read the subscription and its companion.
     pub(crate) async fn standing_rule(&self, local: &Identifier) -> Result<Option<Box<CopyRule>>, SubscriptionForwardingError> {
         let _step = self.lifecycle_steps.async_lock(local.clone()).await;
+        Ok(self.mirrored_as_it_stands(local).await?.map(|(_, rule)| rule))
+    }
+
+    /// `local` with the rule its companion gives copies by, read as
+    /// [`SubscriptionForwardingService::standing_rule`] says by the step of `local`
+    /// that holds its lock.
+    async fn mirrored_as_it_stands(&self, local: &Identifier) -> Result<Option<(Subscription, Box<CopyRule>)>, SubscriptionForwardingError> {
         let Some(stored) = self.lookup.get(&self.live_target, local).await? else {
             return Ok(None);
         };
@@ -186,10 +193,87 @@ impl SubscriptionForwardingService {
                     return Ok(None);
                 };
                 let compiled = compile_csource_subscription(&stored_companion);
-                Ok(Some(Box::new(CopyRule::new(compiled, state, &stored.subscription))))
+                let rule = Box::new(CopyRule::new(compiled, state, &stored.subscription));
+                Ok(Some((stored.subscription, rule)))
             }
             Some(_) | None => Ok(None),
         }
+    }
+
+    /// Claim, under a claim of `lease`, a copy of `local` at each registration
+    /// written since `since` that calls for one and has none. A companion that is
+    /// behind is left to the step that brings it up to date, which compares it with
+    /// every registration.
+    ///
+    /// The registrations are asked for first, by the subscription alone, since most
+    /// subscriptions select the entities of none of them.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure to read the subscription, its companion and the
+    /// registrations, and to record a claim.
+    pub(crate) async fn compare_companion(&self, local: &Identifier, since: DateTime<Utc>, lease: Duration) -> Result<(), SubscriptionForwardingError> {
+        let _step = self.lifecycle_steps.async_lock(local.clone()).await;
+        let Some(stored) = self.lookup.get(&self.live_target, local).await? else {
+            return Ok(());
+        };
+        let candidates = self.candidates(&stored.subscription, Some(since)).await?;
+        if candidates.is_empty() {
+            return Ok(());
+        }
+        let Some((subscription, rule)) = self.mirrored_as_it_stands(local).await? else {
+            return Ok(());
+        };
+        let mut recorded = self.recorded_at(local).await?;
+        self.claim_missing_among(&subscription, candidates, &rule, &mut recorded, lease).await
+    }
+
+    /// The identifiers of the registrations written since `since` that have not
+    /// expired.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the registration store's failure.
+    pub(crate) async fn written_since(&self, since: DateTime<Utc>) -> Result<Vec<Identifier>, SubscriptionForwardingError> {
+        let every = RegistrationPreselect { entities: &[], geo: None };
+        Ok(self.routing.find_matching_identifiers(&every, Some(since)).await?)
+    }
+
+    /// The registrations a copy of `local` is recorded at.
+    async fn recorded_at(&self, local: &Identifier) -> Result<IndexSet<Identifier>, SubscriptionForwardingError> {
+        Ok(self.mappings.forwarded_of(local).await?.into_iter().map(|copy| copy.registration).collect())
+    }
+
+    /// The identifiers of the registrations of the entities `subscription` selects,
+    /// or of every one when it selects by nothing, that were written since `since`
+    /// when it is given.
+    async fn candidates(&self, subscription: &Subscription, since: Option<DateTime<Utc>>) -> Result<Vec<Identifier>, SubscriptionForwardingError> {
+        let selectors = subscription.selection.entities.as_deref().unwrap_or_default();
+        let entities: Vec<ExpandedEntitySpecification<'_>> = selectors.iter().map(EntitySelector::registration_specification).collect();
+        let preselect = RegistrationPreselect {
+            entities: &entities,
+            geo: None,
+        };
+        Ok(self.routing.find_matching_identifiers(&preselect, since).await?)
+    }
+
+    /// Claim a copy of `subscription` at each of `candidates` that is to be given
+    /// one and is not among `recorded`, adding each to it. A page of registrations
+    /// is held at a time.
+    async fn claim_missing_among(
+        &self,
+        subscription: &Subscription,
+        mut candidates: Vec<Identifier>,
+        rule: &CopyRule,
+        recorded: &mut IndexSet<Identifier>,
+        lease: Duration,
+    ) -> Result<(), SubscriptionForwardingError> {
+        candidates.retain(|registration| !recorded.contains(registration));
+        for page in candidates.chunks(REGISTRATION_PAGE as usize) {
+            let registrations = self.directory.get_active(page).await?;
+            self.claim_missing_at(subscription, &registrations, rule, recorded, lease).await?;
+        }
+        Ok(())
     }
 
     /// Claim a copy of `subscription` at every registration of the tenant that
@@ -206,22 +290,9 @@ impl SubscriptionForwardingService {
         recorded: &mut IndexSet<Identifier>,
         lease: Duration,
     ) -> Result<(), SubscriptionForwardingError> {
-        let selectors = subscription.selection.entities.as_deref().unwrap_or_default();
-        if !selectors.is_empty() {
-            let entities: Vec<ExpandedEntitySpecification<'_>> = selectors.iter().map(EntitySelector::registration_specification).collect();
-            let mut candidates = self
-                .routing
-                .find_matching_identifiers(&RegistrationPreselect {
-                    entities: &entities,
-                    geo: None,
-                })
-                .await?;
-            candidates.retain(|registration| !recorded.contains(registration));
-            for page in candidates.chunks(REGISTRATION_PAGE as usize) {
-                let registrations = self.directory.get_active(page).await?;
-                self.claim_missing_at(subscription, &registrations, rule, recorded, lease).await?;
-            }
-            return Ok(());
+        if !subscription.selection.entities.as_deref().unwrap_or_default().is_empty() {
+            let candidates = self.candidates(subscription, None).await?;
+            return self.claim_missing_among(subscription, candidates, rule, recorded, lease).await;
         }
         let mut after: Option<Identifier> = None;
         loop {
@@ -245,8 +316,8 @@ impl SubscriptionForwardingService {
         lease: Duration,
     ) -> Result<(), SubscriptionForwardingError> {
         for registration in registrations {
-            if rule.demand(registration) == CopyDemand::Wanted
-                && !recorded.contains(&registration.id)
+            if !recorded.contains(&registration.id)
+                && self.demand(rule, registration).await? == CopyDemand::Wanted
                 && self.claim_placement(&subscription.id, registration, lease).await? == ForwardedClaim::Claimed
             {
                 recorded.insert(registration.id.clone()); // clone: the registrations are only borrowed

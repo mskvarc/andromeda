@@ -1,6 +1,7 @@
 //! The service tying the distributed subscription side together.
 
 use crate::{
+    companion_comparison::CompanionComparison,
     mapping::{ForwardedSubscriptionRouter, SubscriptionForwardingStore},
     receiver::ReceiverEndpoint,
     redirect_ledger::RedirectLedger,
@@ -51,6 +52,8 @@ pub struct SubscriptionForwardingService {
     pub(crate) withdrawals: Arc<dyn WithdrawalLedger>,
     /// What has fallen due at each source.
     pub(crate) worklist: Arc<dyn SourceWorklist>,
+    /// How far the companions were compared with the registrations.
+    pub(crate) comparisons: Arc<dyn CompanionComparison>,
     /// The platform-wide route from minted identifiers to tenants.
     pub(crate) router: Arc<dyn ForwardedSubscriptionRouter>,
     /// The registrations copies are placed at: one read back by identifier,

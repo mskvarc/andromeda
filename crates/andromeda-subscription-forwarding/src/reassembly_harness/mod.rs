@@ -313,6 +313,7 @@ impl ReassemblyScene {
             .withdrawals(maps.clone())
             .left_copy_delay(Arc::new(ImmediateRetryDelay))
             .worklist(maps.clone())
+            .comparisons(maps.clone())
             .router(router.clone())
             .directory(store.clone())
             .routing(store.clone())

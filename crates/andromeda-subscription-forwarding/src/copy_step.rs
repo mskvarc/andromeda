@@ -24,7 +24,7 @@ use crate::{
     copy_sender::CopySender,
     error::SubscriptionForwardingError,
     forwarded_claim::{ForwardedClaim, OpenClaim},
-    mapping::RecordedCopy,
+    mapping::{RecordedCopy, RegistrationWrite},
     participation::stays_local,
     redirect_ledger::DebtKey,
     service::SubscriptionForwardingService,
@@ -62,13 +62,13 @@ enum CopyStep<'c> {
 const fn step_for(demand: CopyDemand, copy: Option<&RecordedCopy>) -> CopyStep<'_> {
     match (demand, copy) {
         (CopyDemand::Wanted, None) => CopyStep::Place,
-        (CopyDemand::Wanted | CopyDemand::Retained, Some(copy)) => match (&copy.claim, copy.debt) {
+        (CopyDemand::Wanted | CopyDemand::Retained | CopyDemand::WantedIfReconsidered, Some(copy)) => match (&copy.claim, copy.debt) {
             (Some(claim), _) => CopyStep::Resend(copy, claim),
             (None, Some(debt)) => CopyStep::Update(copy, debt),
             (None, None) => CopyStep::Leave,
         },
         (CopyDemand::Unwanted, Some(_)) => CopyStep::Withdraw,
-        (CopyDemand::Unwanted | CopyDemand::Retained, None) => CopyStep::Leave,
+        (CopyDemand::Unwanted | CopyDemand::Retained | CopyDemand::WantedIfReconsidered, None) => CopyStep::Leave,
     }
 }
 
@@ -152,12 +152,28 @@ impl SubscriptionForwardingService {
         };
         Ok(Some(CopySituation {
             copy,
-            demand: rule.demand(&registration),
+            demand: self.demand(rule, &registration).await?,
             subscription: stored.subscription,
             came_through: rule.came_through(),
             registration,
             sender,
         }))
+    }
+
+    /// Whether the source of `registration` is to hold a copy by `rule`, what
+    /// became of the registration being read where the rule asks for it.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the mapping store's failure.
+    pub(crate) async fn demand(&self, rule: &CopyRule, registration: &ContextSourceRegistration) -> Result<CopyDemand, SubscriptionForwardingError> {
+        match rule.demand(registration) {
+            CopyDemand::WantedIfReconsidered => Ok(match self.mappings.last_write_of(&registration.id).await? {
+                RegistrationWrite::Reconsidered => CopyDemand::Wanted,
+                RegistrationWrite::Renewed => CopyDemand::Retained,
+            }),
+            decided @ (CopyDemand::Wanted | CopyDemand::Retained | CopyDemand::Unwanted) => Ok(decided),
+        }
     }
 
     /// Whether the copy of `local` at `registration`, which a companion

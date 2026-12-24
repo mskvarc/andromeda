@@ -18,7 +18,7 @@
 //! A database of an earlier release does not say which sources a subscription
 //! came through. A source left without a copy may be one of them, so it is left
 //! without one until the subscription or its registration changes, as that
-//! release left it. A broker that placed the subscription here names itself in
+//! release left it. A renewal of the registration changes nothing here. A broker that placed the subscription here names itself in
 //! the request of each update, so a change that comes from it says so.
 
 use crate::{mapping::CompanionState, receiver::ReceiverEndpoint};
@@ -55,8 +55,25 @@ pub(crate) enum CopyDemand {
     Wanted,
     /// It keeps the one it holds and is given none.
     Retained,
+    /// It is to hold one if its registration was updated in a member that decides
+    /// on its copies, and keeps the one it holds if it was only renewed.
+    /// Something was written of it since the sources the subscription came through
+    /// turned out not to be known.
+    WantedIfReconsidered,
     /// It is to hold none.
     Unwanted,
+}
+
+/// What has become of a registration since the sources a subscription came
+/// through turned out not to be known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SinceFound {
+    /// They are known, or the subscription or the registration was written anew.
+    Superseded,
+    /// Something of the registration was written.
+    Written,
+    /// Nothing changed.
+    Unchanged,
 }
 
 /// Whether a subscription came here through the source of a registration.
@@ -125,8 +142,11 @@ impl CopyRule {
         match self.passage_through(registration) {
             Passage::Through => CopyDemand::Unwanted,
             Passage::Untold => CopyDemand::Retained,
-            Passage::Elsewhere if self.stands_as_found(registration) => CopyDemand::Retained,
-            Passage::Elsewhere => CopyDemand::Wanted,
+            Passage::Elsewhere => match self.since_found(registration) {
+                SinceFound::Superseded => CopyDemand::Wanted,
+                SinceFound::Written => CopyDemand::WantedIfReconsidered,
+                SinceFound::Unchanged => CopyDemand::Retained,
+            },
         }
     }
 
@@ -152,14 +172,19 @@ impl CopyRule {
             .map_or(Passage::Untold, |via| passage_through_tenant(via, registration.tenant.as_ref()))
     }
 
-    /// Whether neither the subscription nor `registration` has changed since the
-    /// sources the subscription came through turned out not to be recorded, and
-    /// none was learned.
-    fn stands_as_found(&self, registration: &ContextSourceRegistration) -> bool {
-        self.came_through.is_none()
-            && self
-                .origin_unknown_since
-                .is_some_and(|since| self.written <= since && registration.lifecycle.modified_at <= since)
+    /// What has become of `registration` since the sources the subscription came
+    /// through turned out not to be recorded.
+    fn since_found(&self, registration: &ContextSourceRegistration) -> SinceFound {
+        match (&self.came_through, self.origin_unknown_since) {
+            (None, Some(since)) if self.written <= since && registration.lifecycle.created_at <= since => {
+                if registration.lifecycle.modified_at <= since {
+                    SinceFound::Unchanged
+                } else {
+                    SinceFound::Written
+                }
+            }
+            (None | Some(_), Some(_) | None) => SinceFound::Superseded,
+        }
     }
 }
 
@@ -365,7 +390,8 @@ mod tests {
 
     /// A source without a copy may be one the subscription came through while
     /// those are not recorded, so it is given none until either side of the pair
-    /// is written again.
+    /// is written again. A renewal writes the registration as well, so what was
+    /// written of it decides.
     #[test]
     fn a_pair_nothing_changed_since_its_origin_was_found_unknown_keeps_what_it_has() {
         let members = json!({"entities": [{"type": "https://example.org/Device"}]});
@@ -376,10 +402,12 @@ mod tests {
             };
             rule_of(&members, state)
         };
-        let changed = json!({"modifiedAt": "2026-06-01T00:00:00Z"});
+        let written = json!({"modifiedAt": "2026-06-01T00:00:00Z"});
+        let created = json!({"createdAt": "2026-06-01T00:00:00Z", "modifiedAt": "2026-06-01T00:00:00Z"});
         for (since, registered, demand) in [
             ("2025-01-01T00:00:00Z", json!({}), CopyDemand::Retained),
-            ("2025-01-01T00:00:00Z", changed, CopyDemand::Wanted),
+            ("2025-01-01T00:00:00Z", written, CopyDemand::WantedIfReconsidered),
+            ("2025-01-01T00:00:00Z", created, CopyDemand::Wanted),
             ("2023-01-01T00:00:00Z", json!({}), CopyDemand::Wanted),
         ] {
             let registration = registration_with("https://example.org/Device", "inclusive", &registered);

@@ -1,0 +1,27 @@
+---
+source: crates/andromeda-postgresql-context-store/src/csource_registration/registration_lookup.rs
+---
+SELECT
+  "context_source_registrations"."id"
+FROM
+  "context_source_registrations"
+  LEFT JOIN "registration_delivery_state" ON "registration_delivery_state"."registration_id" = "context_source_registrations"."id"
+WHERE
+  (
+    "expires_at" IS NULL
+    OR "expires_at" > NOW()
+  )
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      "registration_information" AS "ri"
+    WHERE
+      "ri"."registration_id" = "context_source_registrations"."id"
+      AND (COALESCE("ri"."entity_types", '{*}') && $1)
+  )
+  AND "context_source_registrations"."modified_at" >= $2
+ORDER BY
+  "context_source_registrations"."id" ASC
+1: Array ARRAY ['https://example.org/Vehicle','*']
+2: ChronoDateTimeUtc '2026-12-24 03:00:00.000000 +00:00'

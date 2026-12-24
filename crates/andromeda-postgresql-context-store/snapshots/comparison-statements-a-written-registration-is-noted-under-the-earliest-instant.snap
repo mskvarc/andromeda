@@ -1,0 +1,7 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/comparison_statements.rs
+---
+UPDATE
+  "registration_comparison"
+SET
+  "changed_since" = LEAST("changed_since", NOW())

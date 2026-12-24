@@ -1,0 +1,11 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/comparison_statements.rs
+---
+SELECT
+  "comparing_since",
+  "compared_to",
+  "last_subscription_key"
+FROM
+  "registration_comparison"
+WHERE
+  "comparing_since" IS NOT NULL

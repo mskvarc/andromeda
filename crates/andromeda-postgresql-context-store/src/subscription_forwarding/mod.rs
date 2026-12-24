@@ -7,6 +7,11 @@ mod attempt_spacing;
 mod claim_statements;
 /// The link of a companion to its local subscription.
 pub(crate) mod companion_link;
+/// The statements over the walk that compares the companions with the
+/// registrations.
+pub(crate) mod comparison_statements;
+/// `CompanionComparison` implementation.
+pub mod comparison_store;
 /// The statements that name every copy a source may hold, or forget copies.
 pub(crate) mod copy_identifiers;
 /// The updates and deletions a change of a subscription or a registration owes,

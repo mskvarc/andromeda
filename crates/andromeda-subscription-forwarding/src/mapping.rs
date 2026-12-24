@@ -78,6 +78,15 @@ pub enum NotifyingRecord {
     Claimed,
 }
 
+/// What the updates of a registration since this broker records them wrote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegistrationWrite {
+    /// A member that decides on its copies.
+    Reconsidered,
+    /// Nothing but members that don't, such as a later `expiresAt`.
+    Renewed,
+}
+
 /// The tenant-scoped mappings of the distributed subscription side.
 ///
 /// A store removes a subscription's mappings together with the subscription,
@@ -142,6 +151,16 @@ pub trait SubscriptionForwardingStore: Send + Sync + 'static {
         'life0: 'async_trait,
         'life1: 'async_trait,
         'life2: 'async_trait,
+        Self: 'async_trait;
+
+    /// What the updates of `registration` wrote.
+    fn last_write_of<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        registration: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<RegistrationWrite, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
         Self: 'async_trait;
 
     /// The copy a notification under `remote_subscription` comes from, if this

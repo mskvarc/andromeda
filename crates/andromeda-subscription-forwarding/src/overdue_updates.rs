@@ -25,9 +25,13 @@
 //! sent before them: a page of them is owed its update once nothing else is due,
 //! and is sent before the next one is. They go to [`BACKLOG_SOURCES_AT_ONCE`]
 //! sources at once, so the requests of clients keep most of the tenant's
-//! connections while a long backlog is worked off.
+//! connections while a long backlog is worked off. The comparison of the companions
+//! with the registrations written
+//! ([`companion_comparison`](crate::companion_comparison)) takes turns with them,
+//! a page of [`OVERDUE_PAGE`] each time.
 
 use crate::{
+    companion_comparison::ComparisonPage,
     copy_sender::CopySender,
     distribution_step::Distribution,
     error::SubscriptionForwardingError,
@@ -75,10 +79,20 @@ const BACKLOG_SOURCES_AT_ONCE: usize = 4;
 /// sends what is due after it has claimed.
 const DUE_AT_ONCE: Duration = Duration::ZERO;
 
+/// What a pass compared of the companions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Compared {
+    /// A page of them.
+    APage,
+    /// None, since no walk is under way or due.
+    Nothing,
+}
+
 impl SubscriptionForwardingService {
     /// Bring up to date every companion and copy that has fallen due, delete
-    /// every withdrawn copy whose deletion has, and bring the copies placed under
-    /// earlier terms to the adopted ones, as far as the time of a pass allows.
+    /// every withdrawn copy whose deletion has, compare the companions with the
+    /// registrations written, and bring the copies placed under earlier terms to the
+    /// adopted ones, as far as the time of a pass allows.
     ///
     /// One that fails is logged and made due again as
     /// [`UPDATE_RETRY`](crate::update_retry::UPDATE_RETRY) spaces the attempts,
@@ -100,10 +114,42 @@ impl SubscriptionForwardingService {
         };
         let at_once = self.federation.forwarding_concurrency().get();
         self.visit_sources(&walk(at_once)).await?;
-        while Instant::now() < until && self.redirects.owe_adopted_terms(BACKLOG_PAGE).await? > 0 {
+        while Instant::now() < until {
+            let compared = self.compare_companions().await?;
+            let owed = self.redirects.owe_adopted_terms(BACKLOG_PAGE).await?;
+            if compared == Compared::Nothing && owed == 0 {
+                return Ok(());
+            }
             self.visit_sources(&walk(at_once.min(BACKLOG_SOURCES_AT_ONCE))).await?;
         }
         Ok(())
+    }
+
+    /// Compare a page of companions with the registrations written since the last
+    /// walk over them began, claiming each copy that is missing. The walk ends where
+    /// no such registration is left: one written from now on asks for the next.
+    ///
+    /// One that can't be compared is owed what a companion just linked is, so the
+    /// walk goes on and the companion is compared with every registration later.
+    async fn compare_companions(&self) -> Result<Compared, SubscriptionForwardingError> {
+        let Some(page) = self.comparisons.next_page(OVERDUE_PAGE).await? else {
+            return Ok(Compared::Nothing);
+        };
+        if self.written_since(page.start.since).await?.is_empty() {
+            self.comparisons.compared(&ComparisonPage { end: None, ..page }).await?;
+            return Ok(Compared::APage);
+        }
+        for local in &page.companions {
+            if let Err(error) = self.compare_companion(local, page.start.since, DUE_AT_ONCE).boxed().await {
+                warn!(subscription = %local, %error, "a companion could not be compared with the registrations written; it is compared later");
+                let state = self.mappings.companion_of(local).await?;
+                if let Some(companion) = state.and_then(|state| state.id) {
+                    self.mappings.link_companion(local, &companion).await?;
+                }
+            }
+        }
+        self.comparisons.compared(&page).await?;
+        Ok(Compared::APage)
     }
 
     /// Bring up to date the companions that have fallen due and then those linked

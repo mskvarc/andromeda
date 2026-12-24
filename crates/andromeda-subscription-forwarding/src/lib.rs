@@ -12,11 +12,15 @@
 pub mod carried_filters;
 /// The companion context source registration subscription of a local subscription.
 pub mod companion;
+/// The comparison of the companions with the registrations that may have started to match them.
+pub mod companion_comparison;
+/// What placing one reduced copy records, routes and keeps.
+#[cfg(test)]
+mod companion_comparison_tests;
 /// The members of a subscription a source may hold in its copy.
 pub mod copy_members;
 /// Placing one reduced copy, claimed before it is sent and settled by the answer.
 mod copy_placement;
-/// What placing one reduced copy records, routes and keeps.
 #[cfg(test)]
 mod copy_placement_tests;
 /// Which registrations are given a copy of a subscription.

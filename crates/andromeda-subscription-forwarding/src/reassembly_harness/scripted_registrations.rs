@@ -62,6 +62,8 @@ pub(crate) struct ScriptedRegistrations {
     failures_left: AtomicUsize,
     /// How many pages of every active registration were read.
     pages_read: AtomicUsize,
+    /// How often the registrations of a subscription's entities were asked for.
+    searches: AtomicUsize,
     /// The moment between a matching query's read and its answer.
     matched: HeldMoment,
 }
@@ -78,6 +80,7 @@ impl ScriptedRegistrations {
             sender,
             failures_left: AtomicUsize::new(failures),
             pages_read: AtomicUsize::new(0),
+            searches: AtomicUsize::new(0),
             matched: HeldMoment::default(),
         }
     }
@@ -121,6 +124,11 @@ impl ScriptedRegistrations {
     /// hold.
     pub(crate) const fn matched(&self) -> &HeldMoment {
         &self.matched
+    }
+
+    /// How often the registrations of a subscription's entities were asked for.
+    pub(crate) fn searches(&self) -> usize {
+        self.searches.load(Ordering::SeqCst)
     }
 
     /// How many pages of every active registration were read.
@@ -178,8 +186,24 @@ impl RegistrationRouting for ScriptedRegistrations {
         Ok(matching)
     }
 
-    async fn find_matching_identifiers(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<Identifier>, RegistrationError> {
-        let mut identifiers: Vec<Identifier> = self.find_matching(preselect).await?.into_iter().map(|registration| registration.id).collect();
+    async fn find_matching_identifiers(
+        &self,
+        preselect: &RegistrationPreselect<'_>,
+        modified_since: Option<DateTime<Utc>>,
+    ) -> Result<Vec<Identifier>, RegistrationError> {
+        // A read that names no entity asks what was written at all, and neither
+        // fails nor waits like one for a subscription.
+        let registrations = if preselect.entities.is_empty() {
+            self.held()
+        } else {
+            self.searches.fetch_add(1, Ordering::SeqCst);
+            self.find_matching(preselect).await?
+        };
+        let mut identifiers: Vec<Identifier> = registrations
+            .into_iter()
+            .filter(|registration| modified_since.is_none_or(|since| registration.lifecycle.modified_at >= since))
+            .map(|registration| registration.id)
+            .collect();
         identifiers.sort_unstable_by(|one, other| one.as_str().cmp(other.as_str()));
         Ok(identifiers)
     }

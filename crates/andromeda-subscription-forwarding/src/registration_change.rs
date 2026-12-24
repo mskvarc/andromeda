@@ -12,7 +12,34 @@
 //! source, which holds none, so each is withdrawn from the source it is at and
 //! another one placed.
 
-use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_federation::subscription::SubscriptionForwardAdmission;
+use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode};
+
+/// Whether the source of a registration can be given a copy at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyEligibility {
+    /// It can, if a subscription matches.
+    Eligible,
+    /// It can't: the registration is auxiliary or does not advertise the creation
+    /// of subscriptions (clause 5.8.1.4).
+    Ineligible,
+}
+
+impl CopyEligibility {
+    /// The eligibility of the source of `registration`.
+    #[must_use]
+    pub fn of(registration: &ContextSourceRegistration) -> CopyEligibility {
+        match (
+            registration.access.mode.unwrap_or_default(),
+            SubscriptionForwardAdmission::of_creation(registration),
+        ) {
+            (ForwardingMode::Auxiliary, _) | (_, SubscriptionForwardAdmission::NotAdvertised) => CopyEligibility::Ineligible,
+            (ForwardingMode::Inclusive | ForwardingMode::Exclusive | ForwardingMode::Redirect, SubscriptionForwardAdmission::Forwarded) => {
+                CopyEligibility::Eligible
+            }
+        }
+    }
+}
 
 /// Whether an update of a registration changes what the copies at its source
 /// are written from.
@@ -54,7 +81,7 @@ impl CopyRelevance {
 
 #[cfg(test)]
 mod tests {
-    use crate::registration_change::CopyRelevance;
+    use crate::registration_change::{CopyEligibility, CopyRelevance};
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
@@ -88,6 +115,18 @@ mod tests {
             "timesSent": 7
         }));
         pretty_assertions::assert_eq!(CopyRelevance::of_update(&registration(&json!({})), &renewed), CopyRelevance::Irrelevant);
+    }
+
+    #[test]
+    fn a_source_that_takes_no_copy_calls_for_no_comparison() {
+        for (members, eligibility) in [
+            (json!({"operations": ["federationOps"]}), CopyEligibility::Eligible),
+            (json!({"operations": ["createSubscription"], "mode": "redirect"}), CopyEligibility::Eligible),
+            (json!({"operations": ["retrieveOps"]}), CopyEligibility::Ineligible),
+            (json!({"operations": ["federationOps"], "mode": "auxiliary"}), CopyEligibility::Ineligible),
+        ] {
+            pretty_assertions::assert_eq!(CopyEligibility::of(&registration(&members)), eligibility, "{members}");
+        }
     }
 
     /// Clause 4.14: each tenant is a source of its own.

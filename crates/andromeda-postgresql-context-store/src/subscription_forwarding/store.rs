@@ -6,6 +6,7 @@ use crate::{
     subscription_forwarding::{
         claim_statements::{claim_replacement_statement, lease_claim_statement, settle_claim_statement, settle_claimed_debt_statement},
         companion_link::{CompanionRow, companion_of_statement, companion_state, link_companion_statement, local_of_companion_statement, owe_linked_statement},
+        comparison_statements::is_reconsidered_statement,
         copy_identifiers::{CopySelection, identifiers_statement},
         redirect_statements::copy_updated_statement,
         repo::{SubscriptionForwardingRepository, committed, execute},
@@ -28,7 +29,7 @@ use andromeda_subscription::{error::SubscriptionError, forwarding_hook::Forwarde
 use andromeda_subscription_forwarding::{
     error::SubscriptionForwardingError,
     forwarded_claim::{ForwardedClaim, HeldCopy, PlacementRecord, SettledPlacement},
-    mapping::{CompanionState, NotifyingCopy, NotifyingRecord, RecordedCopy, SubscriptionForwardingStore},
+    mapping::{CompanionState, NotifyingCopy, NotifyingRecord, RecordedCopy, RegistrationWrite, SubscriptionForwardingStore},
     redirect_ledger::{CopyStanding, DebtKey},
 };
 use chrono::{DateTime, Utc};
@@ -173,6 +174,30 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
             .await
             .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
             row.map(recorded_copy).transpose()
+        })
+    }
+
+    fn last_write_of<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        registration: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<RegistrationWrite, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let statement = &is_reconsidered_statement(registration);
+            let is_reconsidered: bool = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_scalar().fetch_one(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            Ok(if is_reconsidered {
+                RegistrationWrite::Reconsidered
+            } else {
+                RegistrationWrite::Renewed
+            })
         })
     }
 

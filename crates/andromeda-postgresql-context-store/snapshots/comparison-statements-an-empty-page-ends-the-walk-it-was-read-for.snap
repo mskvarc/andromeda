@@ -1,0 +1,14 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/comparison_statements.rs
+---
+UPDATE
+  "registration_comparison"
+SET
+  "comparing_since" = NULL,
+  "compared_to" = NULL,
+  "last_subscription_key" = NULL
+WHERE
+  "comparing_since" = $1
+  AND "compared_to" = $2
+1: ChronoDateTimeUtc '2026-12-24 03:00:00.000000 +00:00'
+2: BigInt 700

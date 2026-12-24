@@ -22,7 +22,7 @@
 use crate::fixtures::{
     registrations::insert_registration,
     rehearsal::at,
-    statements::{insert, insert_returning, instant, json_document, read_column, smallint},
+    statements::{insert, insert_returning, instant, json_document, name, read_column, smallint},
     test_error::UpgradeTestError,
 };
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
@@ -36,12 +36,14 @@ use andromeda_postgresql_context_store::{
     subscription_forwarding::repo::SubscriptionForwardingRepository,
 };
 use andromeda_postgresql_name_dictionary::{name_cache::NameCache, schema_epoch::SchemaEpoch};
+use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_subscription::{
     forwarding_hook::ForwardedCopy,
     notifying_since::{NotifyingRestart, SinceRestart},
     store::{SubscriptionFields, subscription_records::SubscriptionRecords},
 };
 use andromeda_subscription_forwarding::{
+    companion_comparison::CompanionComparison,
     copy_members::CopyMember,
     forwarded_claim::{ForwardedClaim, HeldCopy, OpenClaim, PlacementRecord, SettledPlacement},
     mapping::{NotifyingRecord, RecordedCopy, SubscriptionForwardingStore},
@@ -50,13 +52,13 @@ use andromeda_subscription_forwarding::{
     redirect_ledger::{CopyStanding, DebtKey, RedirectLedger, RedirectTarget},
     reduced_copy::FilterCarriage,
     source_worklist::{DueWork, SourceWorklist},
-    withdrawal_ledger::{CopyArrival, SourceDeletions, WithdrawalLedger},
+    withdrawal_ledger::{CopyAbsence, CopyArrival, SourceDeletions, WithdrawalLedger},
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
-use chrono::Utc;
+use chrono::{DateTime, TimeDelta, Utc};
 use enumset::EnumSet;
 use pretty_assertions::assert_eq;
-use sea_query::{Expr, SimpleExpr};
+use sea_query::{Expr, Query, SimpleExpr};
 use sonic_rs::json;
 use sqlx::PgPool;
 use std::{
@@ -649,6 +651,92 @@ async fn the_copies_of_a_deleted_and_of_an_expired_subscription_are_owed_their_w
         .await?
         .ok_or(UpgradeTestError::Missing { what: "the companion" })?;
     assert!(owing.debt.is_some(), "the companion of an expired subscription is owed its withdrawal");
+    database.drop_database().await?;
+    Ok(())
+}
+
+/// The answer of a source that it holds none ends the deletion of a copy that can
+/// no longer be on its way there. What is owed at a registration outlives it no
+/// further than its row.
+#[tokio::test]
+async fn a_deletion_ends_once_the_copy_cannot_arrive_or_its_registration_is_gone() -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(SealedRelease::V1_1_1).await?;
+    insert_registration(database.pool(), SOURCE, &json!({})).await?;
+    database.migrate_to_current().await?;
+    let ledger = SubscriptionForwardingRepository::new(database.pool());
+    let (awaited, settled, orphan) = (uri(COPY)?, uri(SECOND_COPY)?, uri(REPLACEMENT)?);
+
+    ledger.owe_withdrawal(&copy(SOURCE, COPY)?, CopyArrival::OpenFor(LEASE)).await?;
+    ledger.owe_withdrawal(&copy(SOURCE, SECOND_COPY)?, CopyArrival::Settled).await?;
+    ledger.owe_withdrawal(&copy(SECOND_SOURCE, REPLACEMENT)?, CopyArrival::Settled).await?;
+    assert_eq!(ledger.await_arrival(&awaited).await?, CopyAbsence::Open);
+    assert_eq!(ledger.await_arrival(&settled).await?, CopyAbsence::Final);
+
+    assert_eq!(ledger.forget_orphan(&settled).await?, CopyAbsence::Open, "its registration has a row");
+    assert_eq!(ledger.forget_orphan(&orphan).await?, CopyAbsence::Final);
+    let mut owed: Vec<String> = read_column(database.pool(), "withdrawn_subscription_copies", "remote_subscription_id").await?;
+    owed.sort_unstable();
+    let mut left = vec![COPY.to_owned(), SECOND_COPY.to_owned()];
+    left.sort_unstable();
+    assert_eq!(owed, left);
+    database.drop_database().await?;
+    Ok(())
+}
+
+/// Have a registration noted as written at `at`, as its transaction does.
+async fn note_registration_at(pool: &PgPool, at: DateTime<Utc>) -> Result<(), UpgradeTestError> {
+    Query::update()
+        .table(name("registration_comparison"))
+        .value(name("changed_since"), at)
+        .to_owned()
+        .to_query()
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// One walk over the companions serves every registration written before it began.
+/// What is written meanwhile is for the next one, and a page counts once it was
+/// compared.
+#[tokio::test]
+async fn the_companions_are_walked_once_for_the_registrations_written_before() -> Result<(), UpgradeTestError> {
+    let (mut database, _) = at(SealedRelease::V1_1_1).await?;
+    for (local, companion) in [(LOCAL, COMPANION), (STATED, DELETED_COMPANION)] {
+        insert_subscription(database.pool(), local, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
+        insert_subscription(database.pool(), companion, 2, V1_0_0_RECEIVER, Vec::new()).await?;
+    }
+    database.migrate_to_current().await?;
+    let ledger = SubscriptionForwardingRepository::new(database.pool());
+    for (local, companion) in [(LOCAL, COMPANION), (STATED, DELETED_COMPANION)] {
+        ledger.link_companion(&uri(local)?, &uri(companion)?).await?;
+    }
+    assert_eq!(ledger.next_page(1).await?, None, "the upgrade asks for no walk");
+
+    let first = DateTime::UNIX_EPOCH + TimeDelta::days(20_000);
+    let second = first + TimeDelta::minutes(5);
+    note_registration_at(database.pool(), first).await?;
+    let mut walked = Vec::new();
+    for noted in [None, Some(second), None, None, None, None] {
+        let Some(page) = ledger.next_page(1).await? else {
+            break;
+        };
+        assert_eq!(
+            ledger.next_page(1).await?.as_ref(),
+            Some(&page),
+            "a page not recorded as compared is read again"
+        );
+        if let Some(noted) = noted {
+            note_registration_at(database.pool(), noted).await?;
+        }
+        ledger.compared(&page).await?;
+        walked.push((page.start.since, page.companions));
+    }
+    let walk = |since| -> Result<_, UpgradeTestError> { Ok([(since, vec![uri(LOCAL)?]), (since, vec![uri(STATED)?]), (since, Vec::new())]) };
+    assert_eq!(walked, [walk(first)?, walk(second)?].concat());
+    assert_eq!(ledger.next_page(1).await?, None);
+
+    note_registration_at(database.pool(), Utc::now()).await?;
+    assert_eq!(ledger.next_page(1).await?, None, "its notification is given a minute");
     database.drop_database().await?;
     Ok(())
 }

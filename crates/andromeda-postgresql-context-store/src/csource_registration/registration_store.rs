@@ -163,8 +163,12 @@ impl RegistrationRouting for PostgresRegistrationStore {
         registration_read::find_matching(self, preselect).await
     }
 
-    async fn find_matching_identifiers(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<Identifier>, RegistrationError> {
-        registration_read::find_matching_identifiers(self, preselect).await
+    async fn find_matching_identifiers(
+        &self,
+        preselect: &RegistrationPreselect<'_>,
+        modified_since: Option<DateTime<Utc>>,
+    ) -> Result<Vec<Identifier>, RegistrationError> {
+        registration_read::find_matching_identifiers(self, preselect, modified_since).await
     }
 
     async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {

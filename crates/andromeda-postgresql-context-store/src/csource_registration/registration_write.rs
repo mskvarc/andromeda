@@ -54,7 +54,7 @@ use andromeda_registration::{
         written_registration::WrittenRegistration,
     },
 };
-use andromeda_subscription_forwarding::registration_change::CopyRelevance;
+use andromeda_subscription_forwarding::registration_change::{CopyEligibility, CopyRelevance};
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
@@ -203,6 +203,10 @@ async fn create(
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let registration = written(&mut transaction, id, &information.key_names()).await?;
+    match CopyEligibility::of(&registration) {
+        CopyEligibility::Eligible => owe::<RegistrationError>(&mut transaction, &ContextTarget::Live, OwingChange::RegistrationCreated).await?,
+        CopyEligibility::Ineligible => {}
+    }
     let revision = advance_and_commit::<RegistrationError>(transaction).await?;
     Ok(WrittenRegistration {
         revision,

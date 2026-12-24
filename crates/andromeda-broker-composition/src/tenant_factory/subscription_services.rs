@@ -21,6 +21,7 @@ use andromeda_subscription::{
     store::{notification_accounting::NotificationAccounting, subscription_lookup::SubscriptionLookup, subscription_records::SubscriptionRecords},
 };
 use andromeda_subscription_forwarding::{
+    companion_comparison::CompanionComparison,
     mapping::{ForwardedSubscriptionRouter, SubscriptionForwardingStore},
     placement_terms::PlacementTerms,
     receiver::ReceiverEndpoint,
@@ -212,6 +213,7 @@ fn compose_subscription_forwarding(
             .redirects(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn RedirectLedger>)
             .withdrawals(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn WithdrawalLedger>)
             .worklist(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn SourceWorklist>)
+            .comparisons(Arc::new(SubscriptionForwardingRepository::new(&storage.serving.pool)) as Arc<dyn CompanionComparison>)
             .router(Arc::clone(edge.router))
             .directory(Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationDirectory>)
             .routing(Arc::clone(&storage.serving.registrations) as Arc<dyn RegistrationRouting>)

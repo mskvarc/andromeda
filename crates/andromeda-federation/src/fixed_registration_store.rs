@@ -203,6 +203,7 @@ impl RegistrationRouting for FixedRegistrationStore {
     fn find_matching_identifiers<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         preselect: &'life1 RegistrationPreselect<'life2>,
+        _modified_since: Option<DateTime<Utc>>,
     ) -> BoxFuture<'async_trait, Result<Vec<Identifier>, RegistrationError>>
     where
         'life0: 'async_trait,

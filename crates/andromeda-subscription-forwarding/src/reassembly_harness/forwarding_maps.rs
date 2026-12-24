@@ -5,6 +5,7 @@
 //! owes a test asks for.
 
 use crate::{
+    companion_comparison::ComparisonStart,
     copy_members::CopyMember,
     minted_subscription_id::mint_subscription_id,
     placement_terms::PlacementTerms,
@@ -25,6 +26,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The mappings as the ledger of the comparison.
+mod comparisons;
 /// The mappings as the subscription forwarding store.
 mod mappings;
 /// The mappings as the redirect ledger.
@@ -156,6 +159,12 @@ struct Rows {
     copies: Vec<CopyRecord>,
     /// The withdrawn copies.
     withdrawals: Vec<Withdrawal>,
+    /// The registrations updated in a member that decides on their copies.
+    reconsidered: Vec<Identifier>,
+    /// Since when a registration was written no companion was compared with.
+    changed_since: Option<DateTime<Utc>>,
+    /// The walk under way over the companions.
+    walk: Option<ComparisonStart>,
     /// The registrations that have expired and that no sweep has removed yet.
     unswept: Vec<Identifier>,
     /// The terms adopted last.
@@ -356,6 +365,24 @@ impl ForwardingMaps {
     /// and the source's answer to it leave it.
     pub(crate) fn forget(&self, registration: &Identifier) {
         self.rows().copies.retain(|copy| copy.registration != *registration);
+    }
+
+    /// Record that `registration` was updated in a member that decides on its
+    /// copies, as its transaction does.
+    pub(crate) fn reconsider(&self, registration: &Identifier) {
+        self.rows().reconsidered.push(registration.clone());
+    }
+
+    /// Record that a registration was written at `at`, as its transaction does.
+    pub(crate) fn note_registration(&self, at: DateTime<Utc>) {
+        let mut rows = self.rows();
+        rows.changed_since = Some(rows.changed_since.map_or(at, |since| since.min(at)));
+    }
+
+    /// Whether the companions are still to be compared with a registration.
+    pub(crate) fn is_to_be_compared(&self) -> bool {
+        let rows = self.rows();
+        rows.changed_since.is_some() || rows.walk.is_some()
     }
 
     /// Keep the row of the expired `registration` until its sweep.

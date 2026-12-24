@@ -40,12 +40,13 @@ pub trait RegistrationRouting: Send + Sync + 'static {
         Self: 'async_trait;
 
     /// The identifiers of the registrations
-    /// [`RegistrationRouting::find_matching`] answers, in the order of the
-    /// identifiers, for a caller that reads the registrations themselves a page at
+    /// [`RegistrationRouting::find_matching`] answers, those last modified before
+    /// `modified_since` left out when it is given, in the order of the identifiers, for a caller that reads the registrations themselves a page at
     /// a time ([`RegistrationDirectory::get_active`](crate::store::registration_directory::RegistrationDirectory::get_active)).
     fn find_matching_identifiers<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         preselect: &'life1 RegistrationPreselect<'life2>,
+        modified_since: Option<DateTime<Utc>>,
     ) -> BoxFuture<'async_trait, Result<Vec<Identifier>, RegistrationError>>
     where
         'life0: 'async_trait,

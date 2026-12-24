@@ -27,7 +27,8 @@ use andromeda_postgresql_context_query::csr::{
 use andromeda_postgresql_schema::csr::Csr;
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use andromeda_registration::store::preselect::RegistrationPreselect;
-use sea_query::{Order, SelectStatement};
+use chrono::{DateTime, Utc};
+use sea_query::{Expr, ExprTrait, Order, SelectStatement};
 use std::slice::from_ref;
 
 /// How both lookups are planned: once per connection without their values,
@@ -54,14 +55,16 @@ impl RegistrationLookup {
     }
 
     /// The identifiers of the registrations [`RegistrationLookup::matching`]
-    /// reads, in their order.
-    pub(super) fn identifiers_matching(preselect: &RegistrationPreselect<'_>) -> RegistrationLookup {
+    /// reads, in their order, without those last modified before
+    /// `modified_since`.
+    pub(super) fn identifiers_matching(preselect: &RegistrationPreselect<'_>, modified_since: Option<DateTime<Utc>>) -> RegistrationLookup {
         let RegistrationLookup { mut select, planning } = RegistrationLookup::matching(preselect);
         select
             .clear_selects()
             .column((Csr::Table, Csr::Id))
             .clear_order_by()
-            .order_by((Csr::Table, Csr::Id), Order::Asc);
+            .order_by((Csr::Table, Csr::Id), Order::Asc)
+            .and_where_option(modified_since.map(|since| Expr::col((Csr::Table, Csr::ModifiedAt)).gte(since)));
         RegistrationLookup { select, planning }
     }
 }
@@ -135,9 +138,15 @@ mod tests {
             entity_type: Some(&vehicles),
             ..ExpandedEntitySpecification::default()
         }];
+        let preselect = RegistrationPreselect { entities: &by_type, geo: None };
         assert_statement_snapshot!(
             "registration-lookup-the-identifiers-a-lookup-finds-are-read-without-the-registrations",
-            RegistrationLookup::identifiers_matching(&RegistrationPreselect { entities: &by_type, geo: None }).select
+            RegistrationLookup::identifiers_matching(&preselect, None).select
+        );
+        let since = "2026-12-24T03:00:00Z".parse().expect("an instant");
+        assert_statement_snapshot!(
+            "registration-lookup-the-identifiers-a-lookup-finds-can-be-those-of-registrations-modified-since",
+            RegistrationLookup::identifiers_matching(&preselect, Some(since)).select
         );
     }
 

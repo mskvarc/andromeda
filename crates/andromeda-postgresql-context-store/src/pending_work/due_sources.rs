@@ -15,7 +15,10 @@
 
 use crate::{
     snapshot::{reap::orphan_branch_keys_statement, status_code::stored_status as stored_snapshot_status},
-    subscription_forwarding::terms_statements::{is_split_by_default, owed_terms_select},
+    subscription_forwarding::{
+        comparison_statements::comparison_due_select,
+        terms_statements::{is_split_by_default, owed_terms_select},
+    },
     subscription_store::status_code::status_is_not,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -188,16 +191,18 @@ pub(crate) fn obligations_select(forwarding: Option<&PlacementTerms>) -> SelectS
 /// The obligations of the distributed subscription side, which places its
 /// copies under `terms`: a copy placement no answer settled is sent again once
 /// its claim's lease ends, a companion or copy owed an update is sent it and a
-/// withdrawn copy is deleted when either falls due, and terms other than the
-/// ones adopted last are adopted at once and carried to what was placed before. A copy whose update or deletion has no
-/// instant it is due at is no obligation.
-fn forwarding_due(terms: &PlacementTerms) -> [SimpleExpr; 5] {
+/// withdrawn copy is deleted when either falls due, terms other than the ones
+/// adopted last are adopted at once and carried to what was placed before, and the
+/// companions are compared with the registrations written. A copy whose update or
+/// deletion has no instant it is due at is no obligation.
+fn forwarding_due(terms: &PlacementTerms) -> [SimpleExpr; 6] {
     [
         earliest_min(ForwardedSubscriptionPlacements::Table, ForwardedSubscriptionPlacements::LeaseUntil),
         earliest_min(SubscriptionCompanionRedirects::Table, SubscriptionCompanionRedirects::RedirectDueAt),
         present_min(ForwardedSubscriptionRedirects::Table, ForwardedSubscriptionRedirects::RedirectDueAt),
         present_min(WithdrawnSubscriptionCopies::Table, WithdrawnSubscriptionCopies::WithdrawalDueAt),
         terms_change_due(terms),
+        scalar(comparison_due_select()),
     ]
 }
 
@@ -539,7 +544,7 @@ mod tests {
     /// deletion has no such instant and keeps no tenant due.
     #[test]
     fn the_probe_reads_the_earliest_owed_deletion_of_a_withdrawn_copy() {
-        let [_, _, _, deletion, _] = forwarding_due(&terms());
+        let [_, _, _, deletion, _, _] = forwarding_due(&terms());
         assert_statement_snapshot!(
             "due-sources-the-probe-reads-the-earliest-owed-deletion-of-a-withdrawn-copy",
             Query::select().expr(deletion).to_owned()
@@ -573,6 +578,7 @@ mod tests {
             "forwarded_subscription_redirects",
             "withdrawn_subscription_copies",
             "subscription_placement_terms",
+            "registration_comparison",
         ] {
             assert!(!sql.contains(table), "{table} in {sql}");
         }

@@ -58,6 +58,15 @@
 -- The placements no source has confirmed are carried over, since a copy that
 -- never reached its source is sent only while one is open.
 --
+-- A registration that starts to match calls for copies nothing names yet. The
+-- broker is notified of it as the receiver of every companion, and a stop or a
+-- failed delivery can lose that notification. So the transaction that creates
+-- a registration, or changes what decides on its copies, also says so in the
+-- one row of `registration_comparison`. The background pass then compares the
+-- companions with the registrations changed since, a page at a time in the
+-- order of their local Subscriptions, and claims each copy that is missing. A
+-- thousand registrations written meanwhile cost one such walk.
+--
 -- Codes:
 --
 --   subscriptions.kind: 1 entity
@@ -143,13 +152,24 @@ create table subscription_encountered_sources (
 -- The sources an existing Subscription came through were not recorded, so a
 -- source without a copy may be one of them. Its companion is marked with the
 -- instant that is found, and such a source is given no copy until the
--- Subscription or its registration is written after it. NULL for a companion
--- linked from now on.
+-- Subscription is written after it or a member of its registration changes that
+-- decides on its copies. NULL for a companion linked from now on.
 alter table subscription_companions
     add column origin_unknown_since timestamptz default now();
 
 alter table subscription_companions
     alter column origin_unknown_since drop default;
+
+-- A renewal writes a registration as well, and moves its `modified_at`, without
+-- changing anything that decides on its copies. So the ones updated in a member
+-- that does are named here. A registration created since says so by its
+-- `created_at`.
+create table reconsidered_registrations (
+    registration_id text compression lz4 collate "C" not null,
+    constraint pk_reconsidered_registrations primary key (registration_id),
+    constraint fk_reconsidered_registrations_registration foreign key (registration_id) references context_source_registrations (id) on delete cascade,
+    constraint chk_reconsidered_registrations_registration_id_length check (octet_length(registration_id) <= 1024)
+);
 
 -- The Subscription members the source may hold, by name. NULL when they are not
 -- known, and the source may then hold every member a copy can carry.
@@ -274,6 +294,26 @@ create table withdrawn_subscription_copies (
     constraint chk_withdrawn_subscription_copies_remote_length check (octet_length(remote_subscription_id) <= 1024),
     constraint chk_withdrawn_subscription_copies_registration_id_length check (octet_length(registration_id) <= 1024)
 );
+
+create table registration_comparison (
+    -- The `modifiedAt` of the first registration written since the last walk
+    -- began that may call for a copy. NULL while there is none.
+    changed_since timestamptz,
+    -- The same instant for the walk under way. NULL while there is none.
+    comparing_since timestamptz,
+    -- The key of the last local Subscription whose companion the walk under way
+    -- has compared.
+    compared_to bigint,
+    -- The highest key of a Subscription when that walk began. A later one is
+    -- compared with every registration when it is given its companion.
+    last_subscription_key bigint,
+    singleton boolean not null default true,
+    constraint pk_registration_comparison primary key (singleton),
+    constraint chk_registration_comparison_singleton check (singleton),
+    constraint chk_registration_comparison_walk check ((comparing_since is null) = (compared_to is null) and (comparing_since is null) = (last_subscription_key is null))
+);
+
+insert into registration_comparison default values;
 
 -- The obligation read reads the earliest instant of each table, and the pass
 -- the companions due, the earliest first.

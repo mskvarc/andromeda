@@ -12,6 +12,7 @@ use crate::{
     subscription_forwarding::{
         claim_statements::{claim_moved_copies_statement, reopen_claims_statement},
         companion_link::record_encountered_statement,
+        comparison_statements::{note_registration_statement, reconsider_statement},
         copy_identifiers::{CopySelection, RegistrationSelection, hold_copies_statement, mint_copies_statement},
         redirect_statements::{CompanionChange, CopyChange, after_the_step, owe_companions_statement, owe_copies_statement},
         withdrawal_statements::{owe_withdrawals_statement, reopen_withdrawals_statement},
@@ -45,6 +46,9 @@ pub(crate) enum OwingChange<'c> {
     /// A registration was updated in something its copies are written from, and
     /// each copy held at its source is reduced to what it matches.
     RegistrationUpdated(&'c Identifier),
+    /// A registration was created whose source may be given copies. No companion
+    /// was compared with it yet.
+    RegistrationCreated,
     /// A registration was updated to name another context source. Each copy it
     /// recorded is owed its deletion at the one before and is recorded anew, due
     /// its placement at the one it names now.
@@ -65,6 +69,8 @@ enum DebtStatement {
     Reopen(UpdateStatement),
     /// Records copies under other identifiers.
     Mint(UpdateStatement),
+    /// Has the companions compared with the registrations written.
+    Compare(UpdateStatement),
 }
 
 /// The record that the local subscription of the surrogate key `subscription`
@@ -116,13 +122,18 @@ impl OwingChange<'_> {
                 DebtStatement::Owe(owe_copies_statement(CopyChange::Registration(registration), after_the_step())?),
                 DebtStatement::Reopen(reopen_claims_statement(registration)),
                 DebtStatement::Reopen(reopen_withdrawals_statement(RegistrationSelection::One(registration))),
+                DebtStatement::Owe(reconsider_statement(registration)?),
+                DebtStatement::Compare(note_registration_statement()),
             ]),
+            OwingChange::RegistrationCreated => Ok(vec![DebtStatement::Compare(note_registration_statement())]),
             OwingChange::RegistrationMoved(registration) => {
                 let at = RegistrationSelection::One(registration);
                 let mut debts = vec![DebtStatement::Reopen(reopen_withdrawals_statement(at))];
                 debts.extend(withdrawn(CopySelection::AtEach(at))?);
                 debts.push(DebtStatement::Mint(mint_copies_statement(registration)));
                 debts.push(DebtStatement::Owe(claim_moved_copies_statement(registration)?));
+                debts.push(DebtStatement::Owe(reconsider_statement(registration)?));
+                debts.push(DebtStatement::Compare(note_registration_statement()));
                 Ok(debts)
             }
             OwingChange::RegistrationsDeleted(registrations) => {
@@ -151,7 +162,7 @@ pub(crate) async fn owe<E: From<PersistenceFailure>>(connection: &mut PgConnecti
         let query = match &debt {
             DebtStatement::Hold(hold) => hold.to_query(),
             DebtStatement::Owe(owe) => owe.to_query(),
-            DebtStatement::Reopen(write) | DebtStatement::Mint(write) => write.to_query(),
+            DebtStatement::Reopen(write) | DebtStatement::Mint(write) | DebtStatement::Compare(write) => write.to_query(),
         };
         query.execute(&mut *connection).await.map_err(|error| persistence_error::<E>(error))?;
     }
@@ -178,6 +189,7 @@ mod tests {
                     DebtStatement::Owe(owe) => ("owe", owe.to_string(PostgresQueryBuilder)),
                     DebtStatement::Reopen(reopen) => ("reopen", reopen.to_string(PostgresQueryBuilder)),
                     DebtStatement::Mint(mint) => ("mint", mint.to_string(PostgresQueryBuilder)),
+                    DebtStatement::Compare(compare) => ("compare", compare.to_string(PostgresQueryBuilder)),
                 };
                 let table = [
                     "subscription_encountered_sources",
@@ -186,6 +198,8 @@ mod tests {
                     "forwarded_subscription_placements",
                     "withdrawn_subscription_copies",
                     "forwarded_subscriptions",
+                    "registration_comparison",
+                    "reconsidered_registrations",
                 ]
                 .into_iter()
                 .filter_map(|table| Some((sql.find(&format!("\"{table}\""))?, table)))
@@ -235,6 +249,8 @@ mod tests {
                     "owe forwarded_subscription_redirects",
                     "reopen forwarded_subscription_placements",
                     "reopen withdrawn_subscription_copies",
+                    "owe reconsidered_registrations",
+                    "compare registration_comparison",
                 ],
             ),
             (
@@ -245,8 +261,11 @@ mod tests {
                     "owe withdrawn_subscription_copies",
                     "mint forwarded_subscriptions",
                     "owe forwarded_subscription_placements",
+                    "owe reconsidered_registrations",
+                    "compare registration_comparison",
                 ],
             ),
+            (OwingChange::RegistrationCreated, vec!["compare registration_comparison"]),
             (
                 OwingChange::RegistrationsDeleted(&registrations),
                 [&["reopen withdrawn_subscription_copies"], deleted.as_slice()].concat(),

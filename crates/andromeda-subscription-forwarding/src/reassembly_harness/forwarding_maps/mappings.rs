@@ -3,7 +3,7 @@
 use crate::{
     error::SubscriptionForwardingError,
     forwarded_claim::{ForwardedClaim, HeldCopy, OpenClaim, PlacementRecord, SettledPlacement},
-    mapping::{CompanionState, NotifyingCopy, NotifyingRecord, RecordedCopy, SubscriptionForwardingStore},
+    mapping::{CompanionState, NotifyingCopy, NotifyingRecord, RecordedCopy, RegistrationWrite, SubscriptionForwardingStore},
     reassembly_harness::forwarding_maps::{
         CompanionLinks,
         CopyRecord,
@@ -68,6 +68,14 @@ impl SubscriptionForwardingStore for ForwardingMaps {
                 .map(|claim| claim.replacement.clone().map_or(OpenClaim::Recorded, OpenClaim::Replacement)),
             refused_since: copy.claim.as_ref().and_then(|claim| claim.refused_since),
         }))
+    }
+
+    async fn last_write_of(&self, registration: &Identifier) -> Result<RegistrationWrite, SubscriptionForwardingError> {
+        Ok(if self.rows().reconsidered.contains(registration) {
+            RegistrationWrite::Reconsidered
+        } else {
+            RegistrationWrite::Renewed
+        })
     }
 
     async fn notifying_copy(&self, remote_subscription: &Identifier) -> Result<Option<NotifyingCopy>, SubscriptionForwardingError> {
