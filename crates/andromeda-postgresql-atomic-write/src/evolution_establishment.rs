@@ -147,7 +147,7 @@ mod tests {
     use andromeda_postgresql_context_store::entity::written_evolution::{HeldEvolution, WrittenEvolution};
     use andromeda_postgresql_stored_values::entity_type_name_key::EntityTypeNameKey;
     use andromeda_postgresql_temporal_store::intent_application::established_evolution::{EstablishedEvolution, EstablishedMemberships};
-    use andromeda_temporal::append_intent::TemporalAppendIntent;
+    use andromeda_temporal::{append_intent::TemporalAppendIntent, write_purpose::TemporalWritePurpose};
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
@@ -218,6 +218,7 @@ mod tests {
             base_ordinal: WriteOrdinal::at(0),
             entity_id: vehicle(index),
             entity_types: types,
+            purpose: TemporalWritePurpose::Observation,
             entries: Vec::new(),
         }
     }

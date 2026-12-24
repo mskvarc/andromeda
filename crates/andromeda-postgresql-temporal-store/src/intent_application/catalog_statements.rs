@@ -10,7 +10,10 @@ use crate::intent_application::{
 };
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents};
 use andromeda_postgresql_seaquery::{branch::qualified, pg_array::has_elements, unnest::unnest_of};
-use andromeda_postgresql_stored_form::{entity_sides::holds_evolution, tombstone::entry_carries_a_value};
+use andromeda_postgresql_stored_form::{
+    entity_sides::holds_evolution,
+    tombstone::{entry_carries_a_value, entry_ends_the_scope},
+};
 use andromeda_postgresql_temporal_query::alias::Te;
 use sea_query::{Cond, DynIden, Expr, ExprTrait, Order, Query, SelectStatement, WithClause, WithQuery, error::Error as SeaQueryError};
 
@@ -42,15 +45,16 @@ pub(crate) fn evolutions_and_memberships_statement(source: &StagedSource, schema
 ///
 /// Read after the evolutions are written, so an intent the same source gives
 /// an evolution through an earlier typed intent is not among them. An intent
-/// observes when it holds no entry or any entry that does not end an
-/// instance: clause 4.5.1 requires only `id` and `type` of an Entity, so a
+/// observes when it holds no entry or any entry that ends neither an instance
+/// nor the Scope: clause 4.5.1 requires only `id` and `type` of an Entity, so a
 /// write observing one with no attribute still extends its evolution.
 pub(crate) fn untyped_observations_statement(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
-    let mut ends_nothing = Query::select();
-    ends_nothing
+    let mut extending = Query::select();
+    extending
         .expr(Expr::val(1))
         .from_function(unnest_of(intent(TemporalAppendIntents::Entries)), E)
-        .and_where(entry_carries_a_value(E));
+        .and_where(entry_carries_a_value(E))
+        .and_where(entry_ends_the_scope(E).not());
     let mut evolution = Query::select();
     evolution
         .expr(Expr::val(1))
@@ -67,7 +71,7 @@ pub(crate) fn untyped_observations_statement(source: &StagedSource, schema: Opti
         .cond_where(
             Cond::any()
                 .add(has_elements(intent(TemporalAppendIntents::Entries)).not())
-                .add(Expr::exists(ends_nothing)),
+                .add(Expr::exists(extending)),
         )
         .and_where(Expr::exists(evolution).not())
         .order_by((I, TemporalAppendIntents::IntentKey), Order::Asc);

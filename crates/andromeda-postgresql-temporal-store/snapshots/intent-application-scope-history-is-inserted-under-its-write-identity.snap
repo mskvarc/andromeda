@@ -52,6 +52,17 @@ WHERE
   AND "te"."evolution_created_at" IS NOT NULL
   AND "e"."entry_kind" IN (3, 4)
   AND (
+    NOT (
+      "e"."entry_kind" = (3)
+      AND "e"."value_kind" = (0)
+      AND "te"."entity_key" = ANY(ARRAY[7, 9])
+      AND (
+        "i"."first_typed_intent" IS NULL
+        OR "i"."first_typed_intent" > "i"."intent_key"
+      )
+    )
+  )
+  AND (
     "e"."entry_kind" <> 4
     OR (
       NOT (

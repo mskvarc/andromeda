@@ -113,7 +113,7 @@ mod tests {
     use crate::behind_queue::{EntitySplit, split_behind};
     use andromeda_context_commit::{write_ordinal::WriteOrdinal, write_record::WriteRecord};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_temporal::append_intent::TemporalAppendIntent;
+    use andromeda_temporal::{append_intent::TemporalAppendIntent, write_purpose::TemporalWritePurpose};
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use std::collections::HashSet;
@@ -129,6 +129,7 @@ mod tests {
             base_ordinal: WriteOrdinal::at(base),
             entity_id: vehicle(index),
             entity_types: Vec::new(),
+            purpose: TemporalWritePurpose::Observation,
             entries: Vec::new(),
         }
     }

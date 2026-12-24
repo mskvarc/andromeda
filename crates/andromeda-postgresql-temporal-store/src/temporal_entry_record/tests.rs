@@ -38,6 +38,7 @@ use andromeda_temporal::{
     instance_naming::InstanceNaming,
     scope_entry_kind::ScopeEntryKind,
     scope_observation::ScopeObservation,
+    write_purpose::TemporalWritePurpose,
 };
 use bigdecimal::BigDecimal;
 use chrono::{DateTime, TimeZone, Utc};
@@ -57,13 +58,24 @@ fn observed_at() -> DateTime<Utc> {
     Utc.timestamp_opt(1_699_999_000, 0).single().expect("a representable instant")
 }
 
-/// One intent over `urn:ngsi-ld:Vehicle:1`, a Vehicle, carrying `entries`.
+/// One intent over `urn:ngsi-ld:Vehicle:1`, a Vehicle, carrying `entries`: a
+/// deletion when they are tombstones alone.
 pub(crate) fn intent(entries: Vec<TemporalAppendEntry>) -> TemporalAppendIntent {
+    let ends_only = !entries.is_empty()
+        && entries.iter().all(|entry| match entry {
+            TemporalAppendEntry::Tombstone { .. } => true,
+            TemporalAppendEntry::Observation { .. } | TemporalAppendEntry::Scope { .. } => false,
+        });
     TemporalAppendIntent {
         record: WriteRecord::restored(WriteId::mint(), recorded_at()),
         base_ordinal: WriteOrdinal::at(4),
         entity_id: "urn:ngsi-ld:Vehicle:1".parse().expect("valid entity URI"),
         entity_types: vec![VEHICLE.parse::<EntityTypeName>().expect("an entity type")],
+        purpose: if ends_only {
+            TemporalWritePurpose::Deletion
+        } else {
+            TemporalWritePurpose::Observation
+        },
         entries,
     }
 }
@@ -203,6 +215,37 @@ fn an_instance_id_supplied_in_the_form_the_broker_mints_is_looked_up_as_any_othe
     );
     let record = TemporalIntentRecord::of(&intent, &keys(&intent)).expect("the intent is storable");
     assert!(record.reaches(TemporalIntentReach::VerbatimInstance));
+}
+
+/// Clause 4.18: the end of a Scope closes the validity of one that was set, so
+/// an intent recording it alone needs no Temporal Evolution, as one ending an
+/// instance needs none, while one that sets a Scope does.
+#[test]
+fn an_untyped_intent_ending_the_scope_observes_nothing() {
+    let scope = |observation: ScopeObservation| TemporalAppendEntry::Scope {
+        observation,
+        kind: ScopeEntryKind::Event,
+        observed_at: Some(recorded_at()),
+        times: EntryTimes::at(recorded_at()),
+    };
+    let tombstone = TemporalAppendEntry::Tombstone {
+        attribute_name: "https://example.com/owner".parse().expect("an attribute name"),
+        dataset_id: None,
+        attribute_type: AttributeType::Relationship,
+        instance: InstanceIdentity::generate(),
+    };
+    let set = scope(ScopeObservation::Path("/Madrid".parse::<ScopePath>().expect("a scope path")));
+    for (entries, observes) in [
+        (vec![scope(ScopeObservation::Deleted)], false),
+        (vec![tombstone, scope(ScopeObservation::Deleted)], false),
+        (vec![scope(ScopeObservation::Deleted), set], true),
+    ] {
+        let mut intent = intent(entries);
+        intent.entity_types = Vec::new();
+        let record = TemporalIntentRecord::of(&intent, &keys(&intent)).expect("the intent is storable");
+        assert_eq!(record.reaches(TemporalIntentReach::UntypedObservation), observes, "{:?}", record.entries);
+        assert!(record.reaches(TemporalIntentReach::ScopeEntry));
+    }
 }
 
 /// Clause 4.5.8: a deleted Relationship is recorded as an instance of the

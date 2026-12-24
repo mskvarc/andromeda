@@ -52,7 +52,7 @@ use andromeda_postgresql_stored_form::{
     history_entry_values::{attribute_entry_values, scope_entry_values},
     history_grain::HistoryGrain,
     scope_assertion::{EVENT_COLUMNS, held_in_force, path_set},
-    tombstone::entry_carries_a_value,
+    tombstone::{entry_carries_a_value, entry_ends_the_scope},
     type_list_union::{TypeListColumn, type_list_union},
 };
 use andromeda_postgresql_stored_values::temporal_entry_kind::TemporalEntryKind;
@@ -133,8 +133,9 @@ pub(crate) fn types_queued_for(entity_id: SimpleExpr) -> SimpleExpr {
 
 /// Whether the entry under `pe` is written when its intent is applied: its
 /// Entity has a Temporal Evolution recorded in `schema` or a queued intent
-/// stating types, no later than the entry's own for the end of an instance.
-fn applied(schema: Option<&DynIden>) -> Condition {
+/// stating types, no later than the entry's own unless `extends` holds for the
+/// entry: an ending finds nothing to end in an evolution that comes after it.
+fn applied(schema: Option<&DynIden>, extends: SimpleExpr) -> Condition {
     let mut recorded = Query::select();
     recorded
         .expr(int_literal(1))
@@ -149,7 +150,7 @@ fn applied(schema: Option<&DynIden>) -> Condition {
         .and_where(has_elements(Expr::col((TypedIntent, TemporalAppendIntents::EntityTypeNameKeys))))
         .cond_where(
             Condition::any()
-                .add(entry_carries_a_value(PendingEntry))
+                .add(extends)
                 .add(Expr::col((TypedIntent, TemporalAppendIntents::IntentKey)).lte(entry(TemporalAppendEntries::IntentKey))),
         );
     Condition::any().add(Expr::exists(recorded)).add(Expr::exists(typed))
@@ -225,7 +226,7 @@ pub(crate) fn attribute_rows(schema: Option<&DynIden>, of: &HistoryOf) -> Select
     select
         .from_as(TemporalAppendEntries::Table, PendingEntry)
         .and_where(entry_kind_in(PendingEntry, &ATTRIBUTE_KINDS))
-        .cond_where(applied(schema))
+        .cond_where(applied(schema, entry_carries_a_value(PendingEntry)))
         .cond_where(lands(schema, of));
     of.narrow(&mut select, entry(TemporalAppendEntries::EntityId));
     select
@@ -266,7 +267,7 @@ pub(crate) fn stream_rows(schema: Option<&DynIden>, of: &HistoryOf) -> SelectSta
         .expr_as(typed_null(PostgresType::Bigint), HistoryGrain::StreamKey)
         .from_as(TemporalAppendEntries::Table, PendingEntry)
         .and_where(entry_kind_in(PendingEntry, &ATTRIBUTE_KINDS))
-        .cond_where(applied(schema))
+        .cond_where(applied(schema, entry_carries_a_value(PendingEntry)))
         .and_where(Expr::exists(recorded).not());
     of.narrow(&mut select, entry(TemporalAppendEntries::EntityId));
     select
@@ -295,7 +296,7 @@ pub(crate) fn scope_rows(schema: Option<&DynIden>, of: &HistoryOf) -> SelectStat
     select
         .from_as(TemporalAppendEntries::Table, PendingEntry)
         .and_where(entry_kind_in(PendingEntry, &SCOPE_KINDS))
-        .cond_where(applied(schema))
+        .cond_where(applied(schema, entry_ends_the_scope(PendingEntry).not()))
         .and_where(recorded.not())
         .cond_where(
             Condition::any()

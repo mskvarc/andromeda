@@ -65,7 +65,12 @@ WHERE
                   "pt"."entity_id" = "pe"."entity_id"
                   AND cardinality("pt"."entity_type_name_keys") > 0
                   AND (
-                    "pe"."entry_kind" <> (2)
+                    (
+                      NOT (
+                        "pe"."entry_kind" = (3)
+                        AND "pe"."value_kind" = (0)
+                      )
+                    )
                     OR "pt"."intent_key" <= "pe"."intent_key"
                   )
               )

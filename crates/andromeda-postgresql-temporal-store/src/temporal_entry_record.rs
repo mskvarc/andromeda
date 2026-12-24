@@ -124,7 +124,8 @@ pub struct TemporalEntryRecord {
 pub struct TemporalIntentRecord {
     /// `entity_id`.
     pub entity_id: String,
-    /// `entity_type_name_keys`, empty for an intent that only ends instances.
+    /// `entity_type_name_keys`, empty for an intent that only ends what its
+    /// Entity held.
     pub entity_type_name_keys: Vec<i32>,
     /// `base_ordinal`.
     pub base_ordinal: i32,
@@ -139,7 +140,7 @@ pub struct TemporalIntentRecord {
 /// may bring an evolution into being, each entry's attribute name, and the
 /// names its observations' metadata holds.
 pub fn mention_intent(intent: &TemporalAppendIntent, mentioned: &mut MentionedNames) {
-    match intent.write_purpose() {
+    match intent.purpose {
         TemporalWritePurpose::Observation => mentioned.types.extend(intent.entity_types.iter().cloned()),
         TemporalWritePurpose::Deletion => {}
     }
@@ -162,8 +163,8 @@ impl TemporalIntentRecord {
     /// The record `intent` is enqueued as, every name held as its key in
     /// `keys`.
     ///
-    /// An intent that only ends instances carries no types: clauses 4.5.7 and
-    /// 4.5.8 record an ending in an evolution that exists, so its types
+    /// An intent that only ends what its Entity held carries no types: clauses
+    /// 4.5.7, 4.5.8 and 4.18 record an ending in an evolution that exists, so its types
     /// neither create one nor replace the types of one.
     ///
     /// # Errors
@@ -172,7 +173,7 @@ impl TemporalIntentRecord {
     /// entry's ordinal or value cannot be stored, or a sub-attribute does not
     /// flatten.
     pub fn of(intent: &TemporalAppendIntent, keys: &NameKeys) -> Result<TemporalIntentRecord, TemporalStoreError> {
-        let entity_type_name_keys = match intent.write_purpose() {
+        let entity_type_name_keys = match intent.purpose {
             TemporalWritePurpose::Observation => intent
                 .entity_types
                 .iter()

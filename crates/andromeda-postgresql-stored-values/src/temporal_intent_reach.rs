@@ -18,9 +18,9 @@ compact_code_registry! {
             /// The intent states types, which bring a Temporal Evolution into
             /// being (clause 4.5.6).
             TypedIntent = 1, "typed-intent";
-            /// The intent states no type and holds no entry or one that does
-            /// not end an instance, so it needs an evolution that exists
-            /// (clause 4.5.1).
+            /// The intent states no type and holds no entry, or one that ends
+            /// neither an instance nor the Scope, so it needs an evolution
+            /// that exists (clause 4.5.1).
             UntypedObservation = 2, "untyped-observation";
             /// An attribute observation or the end of an attribute instance.
             AttributeEntry = 3, "attribute-entry";

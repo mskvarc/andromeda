@@ -1,0 +1,7 @@
+---
+source: crates/andromeda-postgresql-stored-form/src/tombstone.rs
+---
+SELECT
+WHERE
+  "pe"."entry_kind" = (3)
+  AND "pe"."value_kind" = (0)

@@ -9,6 +9,7 @@ use crate::{
     reified_scope::scope_observations,
     scope_entry_kind::ScopeEntryKind,
     scope_observation::ScopeObservation,
+    write_purpose::TemporalWritePurpose,
     written_instance::{DeletedInstance, WrittenInstance},
 };
 use andromeda_context_commit::{
@@ -131,6 +132,7 @@ pub(crate) fn prepare(
         base_ordinal,
         entity_id: entity_id.clone(),
         entity_types: entity_types.to_vec(),
+        purpose: TemporalWritePurpose::of(history),
         entries,
     }))
 }

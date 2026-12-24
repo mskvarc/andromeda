@@ -589,6 +589,7 @@ fn the_reach_of_claimed_intents_is_read_without_their_entries() {
 fn each_statement_reads_no_entry_field_beyond_what_it_is_bound() {
     let identity = BTreeSet::from([
         "entry_kind",
+        "value_kind",
         "attribute_name_key",
         "dataset_key",
         "generated_instance_id",
@@ -1045,7 +1046,11 @@ fn an_observation_without_evolution_or_types_is_named_by_the_pre_check() {
     assert!(sql.contains(r#"(NOT cardinality("i"."entity_type_name_keys") > 0)"#), "{sql}");
     assert!(
         sql.contains(r#""e"."entry_kind" <> (2)"#),
-        "an intent holding an entry that ends nothing observes: {sql}"
+        "an intent holding an entry that ends no instance observes: {sql}"
+    );
+    assert!(
+        sql.contains(r#"(NOT ("e"."entry_kind" = (3) AND "e"."value_kind" = (0)))"#),
+        "an intent holding the end of the Scope alone observes nothing: {sql}"
     );
     assert!(
         sql.contains(r#"(NOT EXISTS(SELECT 1 FROM "entities" AS "te" WHERE "te"."id" = "i"."entity_id" AND "te"."evolution_created_at" IS NOT NULL))"#),
@@ -1193,16 +1198,24 @@ fn the_grains_of_a_created_evolution_leave_out_the_ends_of_an_instance_before_it
     );
 }
 
-/// A Scope entry needs an evolution but no order among the intents, as the
-/// read judges it, so the Scope insert reads no created key.
+/// Clause 4.18 ends a Scope that has been set, so a batch drops the end of the
+/// Scope of an evolution it created before the first intent of its Entity
+/// stating types, as it drops the end of an instance and as the read judges it.
+/// Every other Scope entry needs an evolution but no order among the intents.
 #[test]
-fn a_scope_entry_is_not_judged_by_the_evolutions_created() {
+fn the_end_of_a_scope_is_judged_by_the_evolutions_created() {
     let scopes = scope_insert();
-    assert!(!scopes.contains(CREATED_ARRAY) && !scopes.contains(r#""i"."first_typed_intent""#), "{scopes}");
+    assert!(
+        scopes.contains(concat!(
+            r#"(NOT ("e"."entry_kind" = (3) AND "e"."value_kind" = (0) AND "te"."entity_key" = ANY(ARRAY [7,9]) AND "#,
+            r#"("i"."first_typed_intent" IS NULL OR "i"."first_typed_intent" > "i"."intent_key")))"#
+        )),
+        "{scopes}"
+    );
 }
 
-/// Only the statements that decide the end of an instance by the evolutions the
-/// application created name their keys, in the drain and in a commit alike.
+/// Only the statements that decide an ending by the evolutions the application
+/// created name their keys, in the drain and in a commit alike.
 #[test]
 fn only_the_statements_after_the_evolutions_name_the_created_keys() {
     let record = WriteRecord::restored(WriteId::mint(), recorded_at());
@@ -1231,7 +1244,7 @@ fn only_the_statements_after_the_evolutions_name_the_created_keys() {
                 (StepRole::Write, true),
                 (StepRole::Claim, true),
                 (StepRole::Write, true),
-                (StepRole::Write, false),
+                (StepRole::Write, true),
             ]
         );
     }

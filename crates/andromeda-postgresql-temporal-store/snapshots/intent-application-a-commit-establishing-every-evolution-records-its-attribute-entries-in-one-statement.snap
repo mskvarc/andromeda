@@ -132,7 +132,7 @@ WITH
           PARTITION BY
             "input"."entity_id") AS "first_typed_intent"
       FROM
-        UNNEST($39::temporal_intent[])
+        UNNEST($40::temporal_intent[])
       WITH
       ORDINALITY AS "input"
     ) AS "i",
@@ -913,7 +913,7 @@ WITH
           PARTITION BY
             "input"."entity_id") AS "first_typed_intent"
       FROM
-        UNNEST($39::temporal_intent[])
+        UNNEST($40::temporal_intent[])
       WITH
       ORDINALITY AS "input"
     ) AS "i",
@@ -926,7 +926,18 @@ WITH
     AND "te"."evolution_created_at" IS NOT NULL
     AND "e"."entry_kind" IN ($18, $19)
     AND (
-      "e"."entry_kind" <> $20
+      NOT (
+        "e"."entry_kind" = (3)
+        AND "e"."value_kind" = (0)
+        AND "te"."entity_key" = ANY($20)
+        AND (
+          "i"."first_typed_intent" IS NULL
+          OR "i"."first_typed_intent" > "i"."intent_key"
+        )
+      )
+    )
+    AND (
+      "e"."entry_kind" <> $21
       OR (
         NOT (
           (
@@ -953,15 +964,15 @@ WITH
                       FROM
                         (
                           SELECT
-                            $21::uuid AS "write_id",
-                            $22::timestamptz AS "recorded_at",
+                            $22::uuid AS "write_id",
+                            $23::timestamptz AS "recorded_at",
                             "input"."entity_id",
                             "input"."entity_type_name_keys",
                             "input"."base_ordinal",
                             "input"."entries",
                             "input"."ordinality" AS "intent_key"
                           FROM
-                            UNNEST($39::temporal_intent[])
+                            UNNEST($40::temporal_intent[])
                           WITH
                           ORDINALITY AS "input"
                         ) AS "sj",
@@ -969,7 +980,7 @@ WITH
                       WHERE
                         "sj"."entity_id" = "i"."entity_id"
                         AND "sj"."intent_key" < "i"."intent_key"
-                        AND "se"."entry_kind" IN ($23, $24)
+                        AND "se"."entry_kind" IN ($24, $25)
                     )
                   ) AS "sas"
                 WHERE
@@ -996,15 +1007,15 @@ WITH
                           FROM
                             (
                               SELECT
-                                $25::uuid AS "write_id",
-                                $26::timestamptz AS "recorded_at",
+                                $26::uuid AS "write_id",
+                                $27::timestamptz AS "recorded_at",
                                 "input"."entity_id",
                                 "input"."entity_type_name_keys",
                                 "input"."base_ordinal",
                                 "input"."entries",
                                 "input"."ordinality" AS "intent_key"
                               FROM
-                                UNNEST($39::temporal_intent[])
+                                UNNEST($40::temporal_intent[])
                               WITH
                               ORDINALITY AS "input"
                             ) AS "sj",
@@ -1012,7 +1023,7 @@ WITH
                           WHERE
                             "sj"."entity_id" = "i"."entity_id"
                             AND "sj"."intent_key" < "i"."intent_key"
-                            AND "se"."entry_kind" IN ($27, $28)
+                            AND "se"."entry_kind" IN ($28, $29)
                         )
                       ) AS "sah"
                     WHERE
@@ -1034,7 +1045,7 @@ WITH
                 FROM
                   UNNEST("i"."entries") AS "sa"
                 WHERE
-                  "sa"."entry_kind" = $29
+                  "sa"."entry_kind" = $30
                 ORDER BY
                   ("sa"."verbatim_scope_path") COLLATE "C" ASC
               )
@@ -1064,15 +1075,15 @@ WITH
                       FROM
                         (
                           SELECT
-                            $30::uuid AS "write_id",
-                            $31::timestamptz AS "recorded_at",
+                            $31::uuid AS "write_id",
+                            $32::timestamptz AS "recorded_at",
                             "input"."entity_id",
                             "input"."entity_type_name_keys",
                             "input"."base_ordinal",
                             "input"."entries",
                             "input"."ordinality" AS "intent_key"
                           FROM
-                            UNNEST($39::temporal_intent[])
+                            UNNEST($40::temporal_intent[])
                           WITH
                           ORDINALITY AS "input"
                         ) AS "sj",
@@ -1080,7 +1091,7 @@ WITH
                       WHERE
                         "sj"."entity_id" = "i"."entity_id"
                         AND "sj"."intent_key" < "i"."intent_key"
-                        AND "se"."entry_kind" IN ($32, $33)
+                        AND "se"."entry_kind" IN ($33, $34)
                     )
                   ) AS "sas"
                 WHERE
@@ -1107,15 +1118,15 @@ WITH
                           FROM
                             (
                               SELECT
-                                $34::uuid AS "write_id",
-                                $35::timestamptz AS "recorded_at",
+                                $35::uuid AS "write_id",
+                                $36::timestamptz AS "recorded_at",
                                 "input"."entity_id",
                                 "input"."entity_type_name_keys",
                                 "input"."base_ordinal",
                                 "input"."entries",
                                 "input"."ordinality" AS "intent_key"
                               FROM
-                                UNNEST($39::temporal_intent[])
+                                UNNEST($40::temporal_intent[])
                               WITH
                               ORDINALITY AS "input"
                             ) AS "sj",
@@ -1123,7 +1134,7 @@ WITH
                           WHERE
                             "sj"."entity_id" = "i"."entity_id"
                             AND "sj"."intent_key" < "i"."intent_key"
-                            AND "se"."entry_kind" IN ($36, $37)
+                            AND "se"."entry_kind" IN ($37, $38)
                         )
                       ) AS "sah"
                     WHERE
@@ -1145,7 +1156,7 @@ WITH
                 FROM
                   UNNEST("i"."entries") AS "sa"
                 WHERE
-                  "sa"."entry_kind" = $38
+                  "sa"."entry_kind" = $39
                 ORDER BY
                   ("sa"."verbatim_scope_path") COLLATE "C" ASC
               )

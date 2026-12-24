@@ -166,7 +166,7 @@ fn refuse_foreign_records(record: &WriteRecord, intents: &[TemporalAppendIntent]
 mod tests {
     use crate::{error::TemporalStoreError, recorder::refuse_foreign_records};
     use andromeda_context_commit::{write_ordinal::WriteOrdinal, write_record::WriteRecord};
-    use andromeda_temporal::append_intent::TemporalAppendIntent;
+    use andromeda_temporal::{append_intent::TemporalAppendIntent, write_purpose::TemporalWritePurpose};
     use chrono::{TimeZone, Utc};
 
     /// An intent for one entity, stamped with `record`.
@@ -176,6 +176,7 @@ mod tests {
             base_ordinal: WriteOrdinal::at(0),
             entity_id: "urn:ngsi-ld:Vehicle:1".parse().expect("a valid entity URI"),
             entity_types: Vec::new(),
+            purpose: TemporalWritePurpose::Observation,
             entries: Vec::new(),
         }
     }

@@ -143,6 +143,9 @@ pub struct TemporalAppendIntent {
     /// member, so a fragment names none while the Entity names several. Empty
     /// only when the write states no Entity at all, which is every deletion.
     pub entity_types: Vec<EntityTypeName>,
+    /// What the write is for, which decides what an absent Temporal Evolution
+    /// means for it.
+    pub purpose: TemporalWritePurpose,
     /// Entries in semantic write order.
     pub entries: Vec<TemporalAppendEntry>,
 }
@@ -178,55 +181,20 @@ impl TemporalAppendIntent {
         prepare(entity_id, entity_types, history, record, base_ordinal)
     }
 
-    /// Whether `history`, before it is interpreted, is sure to prepare an
-    /// intent whose [`write_purpose`](TemporalAppendIntent::write_purpose) is
-    /// [`TemporalWritePurpose::Observation`], and so one stating the write's
-    /// types.
+    /// Whether `history` is sure to state the write's types and ends nothing: it
+    /// holds a record, and none that is the end of an instance or of the Scope.
     ///
-    /// A record that is not the end of an instance yields no ending among the
-    /// entries, so a history holding at least one record and no ending
-    /// prepares an observation whatever its records hold. A history ending an
-    /// instance observes only where another record yields an entry, which
-    /// [`from_history`](TemporalAppendIntent::from_history) alone tells, so it
-    /// answers false for it.
+    /// The evolution of such a write can be written beside the current state
+    /// before its history is applied. One that ends something beside what it
+    /// observes states the types too, and leaves its evolution to the
+    /// application.
     #[must_use]
     pub fn surely_observes(history: &[HistoryRecord]) -> bool {
         !history.is_empty()
             && history.iter().all(|record| match record {
-                HistoryRecord::Tombstone(_) => false,
-                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(..) | HistoryRecord::ScopeRemoval => {
-                    true
-                }
+                HistoryRecord::Tombstone(_) | HistoryRecord::ScopeRemoval => false,
+                HistoryRecord::Observations(_) | HistoryRecord::EvolutionInstances(_) | HistoryRecord::CapturedInstances(..) => true,
             })
-    }
-
-    /// What this intent's entries are for.
-    ///
-    /// An intent whose every entry ends an instance records only endings: it is
-    /// the temporal half of a deletion, and clauses 4.5.7 and 4.5.8 give it
-    /// nothing to record when the Temporal Evolution it would have ended an
-    /// instance of is not there. One carrying any observation or scope entry
-    /// extends the evolution instead.
-    ///
-    /// An intent with no entries at all is an observation rather than a
-    /// deletion. A deletion with no instance to end produces no history
-    /// consequence and therefore no intent at all; what does reach here with no
-    /// entries is a write that observed an Entity holding no Attribute, and
-    /// clause 4.5.1 requires only `id` and `type` of an Entity while clause
-    /// 4.5.6 gives that Entity a Temporal Evolution all the same: one its own
-    /// write has to be able to establish.
-    #[must_use]
-    pub fn write_purpose(&self) -> TemporalWritePurpose {
-        let ends_only = !self.entries.is_empty()
-            && self.entries.iter().all(|entry| match entry {
-                TemporalAppendEntry::Tombstone { .. } => true,
-                TemporalAppendEntry::Observation { .. } | TemporalAppendEntry::Scope { .. } => false,
-            });
-        if ends_only {
-            TemporalWritePurpose::Deletion
-        } else {
-            TemporalWritePurpose::Observation
-        }
     }
 
     /// Iterate only attribute-history entries with their stable intent ordinals.
@@ -251,10 +219,7 @@ impl TemporalAppendIntent {
 mod tests {
     use crate::{
         append_intent::{TemporalAppendEntry, TemporalAppendIntent, TemporalObservationIdentity},
-        entry_times::EntryTimes,
         instance_naming::InstanceNaming,
-        scope_entry_kind::ScopeEntryKind,
-        scope_observation::ScopeObservation,
         write_purpose::TemporalWritePurpose,
     };
     use andromeda_context_commit::{
@@ -270,7 +235,6 @@ mod tests {
         entity_type_name::EntityTypeName,
         identifier::Identifier,
         instance_identity::InstanceIdentity,
-        scope::path::ScopePath,
     };
     use andromeda_ngsi_ld_model::temporal::{TemporalValue, evolution_instance::EvolutionInstance};
     use andromeda_ngsi_ld_number::JsonNumber;
@@ -354,7 +318,7 @@ mod tests {
         .expect("valid history")
         .expect("non-empty intent");
         pretty_assertions::assert_eq!(intent.entity_types, vehicle_types());
-        pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);
+        pretty_assertions::assert_eq!(intent.purpose, TemporalWritePurpose::Observation);
     }
 
     /// Clause 5.6.16 lets a client delete the Temporal Evolution of an Entity
@@ -381,7 +345,7 @@ mod tests {
         )
         .expect("valid history")
         .expect("the tombstones produce an intent");
-        pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Deletion);
+        pretty_assertions::assert_eq!(intent.purpose, TemporalWritePurpose::Deletion);
     }
 
     /// A write that observes anything extends the evolution, so it needs one:
@@ -405,7 +369,7 @@ mod tests {
         )
         .expect("valid history")
         .expect("the payload produces an intent");
-        pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);
+        pretty_assertions::assert_eq!(intent.purpose, TemporalWritePurpose::Observation);
     }
 
     /// Clause 4.5.1 requires only `id` and `type` of an Entity, so a create
@@ -428,29 +392,66 @@ mod tests {
         .expect("valid history")
         .expect("an observation produces an intent even with nothing to record");
         pretty_assertions::assert_eq!(intent.entries, Vec::new());
-        pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);
+        pretty_assertions::assert_eq!(intent.purpose, TemporalWritePurpose::Observation);
+    }
+
+    /// Clause 4.18 ends a Scope "from the time it has been set", so its removal
+    /// has nothing to end in an evolution that is not there, exactly as the end
+    /// of an instance has not: alone, beside a tombstone, and whatever types the
+    /// write states. A write that observes the Entity too extends the evolution.
+    #[test]
+    fn the_removal_of_a_scope_is_a_deletion_unless_the_write_observes() {
+        let entity_id = "urn:ngsi-ld:Vehicle:1".parse::<Identifier>().expect("valid entity ID");
+        let colour = "https://example.com/colour".parse::<AttributeName>().expect("valid attribute name");
+        let recorded_at = Utc.timestamp_opt(1_700_000_000, 0).single().expect("valid instant");
+        let attributeless = state(&json!([{"@id": entity_id, "@type": [VEHICLE]}]));
+        for (history, purpose) in [
+            (vec![HistoryRecord::ScopeRemoval], TemporalWritePurpose::Deletion),
+            (
+                vec![tombstone(&colour, None, AttributeType::Property), HistoryRecord::ScopeRemoval],
+                TemporalWritePurpose::Deletion,
+            ),
+            (
+                vec![HistoryRecord::Observations(attributeless), HistoryRecord::ScopeRemoval],
+                TemporalWritePurpose::Observation,
+            ),
+        ] {
+            let intent = TemporalAppendIntent::from_history(
+                &entity_id,
+                &vehicle_types(),
+                &history,
+                WriteRecord::restored(WriteId::mint(), recorded_at),
+                WriteOrdinal::at(0),
+            )
+            .expect("valid history")
+            .expect("a history prepares an intent");
+            pretty_assertions::assert_eq!(intent.purpose, purpose, "{history:?}");
+        }
     }
 
     /// Clause 4.5.6 represents the Scope of a Temporal Evolution as a temporal
-    /// Property of its own, so a scope entry extends the evolution exactly as an
-    /// attribute observation does, deleted scope included.
+    /// Property of its own, so a Scope the write observes extends the evolution
+    /// exactly as an attribute observation does.
     #[test]
-    fn an_intent_carrying_only_a_scope_entry_is_an_observation() {
+    fn an_intent_observing_only_a_scope_is_an_observation() {
         let entity_id = "urn:ngsi-ld:Vehicle:1".parse::<Identifier>().expect("valid entity ID");
         let recorded_at = Utc.timestamp_opt(1_700_000_000, 0).single().expect("valid instant");
-        let intent = TemporalAppendIntent {
-            record: WriteRecord::restored(WriteId::mint(), recorded_at),
-            base_ordinal: WriteOrdinal::at(0),
-            entity_types: Vec::new(),
-            entity_id,
-            entries: vec![TemporalAppendEntry::Scope {
-                observation: ScopeObservation::Path("/Madrid".parse::<ScopePath>().expect("a valid scope path")),
-                kind: ScopeEntryKind::Event,
-                observed_at: Some(recorded_at),
-                times: EntryTimes::at(recorded_at),
-            }],
-        };
-        pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);
+        let scoped = state(&json!([{
+            "@id": entity_id,
+            "@type": [VEHICLE],
+            "https://uri.etsi.org/ngsi-ld/scope": [{"@value": "/Madrid"}]
+        }]));
+        let intent = TemporalAppendIntent::from_history(
+            &entity_id,
+            &vehicle_types(),
+            &[HistoryRecord::Observations(scoped)],
+            WriteRecord::restored(WriteId::mint(), recorded_at),
+            WriteOrdinal::at(0),
+        )
+        .expect("valid history")
+        .expect("a Scope prepares an intent");
+        pretty_assertions::assert_eq!(intent.entries.len(), 1);
+        pretty_assertions::assert_eq!(intent.purpose, TemporalWritePurpose::Observation);
     }
 
     #[test]
@@ -460,7 +461,7 @@ mod tests {
         let attributeless = state(&json!([{"@id": entity_id, "@type": [VEHICLE]}]));
         for history in [
             vec![HistoryRecord::Observations(speed_payload(&entity_id))],
-            vec![HistoryRecord::Observations(attributeless), HistoryRecord::ScopeRemoval],
+            vec![HistoryRecord::Observations(attributeless)],
         ] {
             assert!(TemporalAppendIntent::surely_observes(&history), "{history:?}");
             let intent = TemporalAppendIntent::from_history(
@@ -472,12 +473,12 @@ mod tests {
             )
             .expect("valid history")
             .expect("a history prepares an intent");
-            pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);
+            pretty_assertions::assert_eq!(intent.purpose, TemporalWritePurpose::Observation);
         }
     }
 
-    /// An ending beside a record whose entries are known only once prepared
-    /// may prepare a deletion, so the answer is false even where it observes.
+    /// The answer is false for a history that ends something, even where it
+    /// observes beside it.
     #[test]
     fn a_history_ending_an_instance_or_holding_nothing_is_not_sure_to_observe() {
         let entity_id = "urn:ngsi-ld:Vehicle:1".parse::<Identifier>().expect("valid entity ID");
@@ -488,6 +489,7 @@ mod tests {
                 HistoryRecord::Observations(speed_payload(&entity_id)),
                 tombstone(&colour, None, AttributeType::Property),
             ],
+            vec![HistoryRecord::Observations(speed_payload(&entity_id)), HistoryRecord::ScopeRemoval],
             Vec::new(),
         ] {
             assert!(!TemporalAppendIntent::surely_observes(&history), "{history:?}");

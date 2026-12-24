@@ -193,7 +193,7 @@ WITH
                     "entity_id" = ANY($10)
                 )
               ) THEN NULL
-              ELSE $49::temporal_intent[]
+              ELSE $50::temporal_intent[]
             END
           )
         )
@@ -990,7 +990,7 @@ WITH
                     "entity_id" = ANY($22)
                 )
               ) THEN NULL
-              ELSE $49::temporal_intent[]
+              ELSE $50::temporal_intent[]
             END
           )
         )
@@ -1006,7 +1006,18 @@ WITH
     AND "te"."evolution_created_at" IS NOT NULL
     AND "e"."entry_kind" IN ($23, $24)
     AND (
-      "e"."entry_kind" <> $25
+      NOT (
+        "e"."entry_kind" = (3)
+        AND "e"."value_kind" = (0)
+        AND "te"."entity_key" = ANY($25)
+        AND (
+          "i"."first_typed_intent" IS NULL
+          OR "i"."first_typed_intent" > "i"."intent_key"
+        )
+      )
+    )
+    AND (
+      "e"."entry_kind" <> $26
       OR (
         NOT (
           (
@@ -1033,8 +1044,8 @@ WITH
                       FROM
                         (
                           SELECT
-                            $26::uuid AS "write_id",
-                            $27::timestamptz AS "recorded_at",
+                            $27::uuid AS "write_id",
+                            $28::timestamptz AS "recorded_at",
                             "input"."entity_id",
                             "input"."entity_type_name_keys",
                             "input"."base_ordinal",
@@ -1051,10 +1062,10 @@ WITH
                                       FROM
                                         "temporal_append_intents"
                                       WHERE
-                                        "entity_id" = ANY($28)
+                                        "entity_id" = ANY($29)
                                     )
                                   ) THEN NULL
-                                  ELSE $49::temporal_intent[]
+                                  ELSE $50::temporal_intent[]
                                 END
                               )
                             )
@@ -1065,7 +1076,7 @@ WITH
                       WHERE
                         "sj"."entity_id" = "i"."entity_id"
                         AND "sj"."intent_key" < "i"."intent_key"
-                        AND "se"."entry_kind" IN ($29, $30)
+                        AND "se"."entry_kind" IN ($30, $31)
                     )
                   ) AS "sas"
                 WHERE
@@ -1092,8 +1103,8 @@ WITH
                           FROM
                             (
                               SELECT
-                                $31::uuid AS "write_id",
-                                $32::timestamptz AS "recorded_at",
+                                $32::uuid AS "write_id",
+                                $33::timestamptz AS "recorded_at",
                                 "input"."entity_id",
                                 "input"."entity_type_name_keys",
                                 "input"."base_ordinal",
@@ -1110,10 +1121,10 @@ WITH
                                           FROM
                                             "temporal_append_intents"
                                           WHERE
-                                            "entity_id" = ANY($33)
+                                            "entity_id" = ANY($34)
                                         )
                                       ) THEN NULL
-                                      ELSE $49::temporal_intent[]
+                                      ELSE $50::temporal_intent[]
                                     END
                                   )
                                 )
@@ -1124,7 +1135,7 @@ WITH
                           WHERE
                             "sj"."entity_id" = "i"."entity_id"
                             AND "sj"."intent_key" < "i"."intent_key"
-                            AND "se"."entry_kind" IN ($34, $35)
+                            AND "se"."entry_kind" IN ($35, $36)
                         )
                       ) AS "sah"
                     WHERE
@@ -1146,7 +1157,7 @@ WITH
                 FROM
                   UNNEST("i"."entries") AS "sa"
                 WHERE
-                  "sa"."entry_kind" = $36
+                  "sa"."entry_kind" = $37
                 ORDER BY
                   ("sa"."verbatim_scope_path") COLLATE "C" ASC
               )
@@ -1176,8 +1187,8 @@ WITH
                       FROM
                         (
                           SELECT
-                            $37::uuid AS "write_id",
-                            $38::timestamptz AS "recorded_at",
+                            $38::uuid AS "write_id",
+                            $39::timestamptz AS "recorded_at",
                             "input"."entity_id",
                             "input"."entity_type_name_keys",
                             "input"."base_ordinal",
@@ -1194,10 +1205,10 @@ WITH
                                       FROM
                                         "temporal_append_intents"
                                       WHERE
-                                        "entity_id" = ANY($39)
+                                        "entity_id" = ANY($40)
                                     )
                                   ) THEN NULL
-                                  ELSE $49::temporal_intent[]
+                                  ELSE $50::temporal_intent[]
                                 END
                               )
                             )
@@ -1208,7 +1219,7 @@ WITH
                       WHERE
                         "sj"."entity_id" = "i"."entity_id"
                         AND "sj"."intent_key" < "i"."intent_key"
-                        AND "se"."entry_kind" IN ($40, $41)
+                        AND "se"."entry_kind" IN ($41, $42)
                     )
                   ) AS "sas"
                 WHERE
@@ -1235,8 +1246,8 @@ WITH
                           FROM
                             (
                               SELECT
-                                $42::uuid AS "write_id",
-                                $43::timestamptz AS "recorded_at",
+                                $43::uuid AS "write_id",
+                                $44::timestamptz AS "recorded_at",
                                 "input"."entity_id",
                                 "input"."entity_type_name_keys",
                                 "input"."base_ordinal",
@@ -1253,10 +1264,10 @@ WITH
                                           FROM
                                             "temporal_append_intents"
                                           WHERE
-                                            "entity_id" = ANY($44)
+                                            "entity_id" = ANY($45)
                                         )
                                       ) THEN NULL
-                                      ELSE $49::temporal_intent[]
+                                      ELSE $50::temporal_intent[]
                                     END
                                   )
                                 )
@@ -1267,7 +1278,7 @@ WITH
                           WHERE
                             "sj"."entity_id" = "i"."entity_id"
                             AND "sj"."intent_key" < "i"."intent_key"
-                            AND "se"."entry_kind" IN ($45, $46)
+                            AND "se"."entry_kind" IN ($46, $47)
                         )
                       ) AS "sah"
                     WHERE
@@ -1289,7 +1300,7 @@ WITH
                 FROM
                   UNNEST("i"."entries") AS "sa"
                 WHERE
-                  "sa"."entry_kind" = $47
+                  "sa"."entry_kind" = $48
                 ORDER BY
                   ("sa"."verbatim_scope_path") COLLATE "C" ASC
               )
@@ -1308,7 +1319,7 @@ SELECT
     FROM
       "temporal_append_intents"
     WHERE
-      "entity_id" = ANY($48)
+      "entity_id" = ANY($49)
   ) AS "queued",
   "o".*
 FROM

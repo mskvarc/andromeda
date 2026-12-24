@@ -1,7 +1,7 @@
-//! Which ends of an instance an application records.
+//! Which ends of an instance or of the Scope an application records.
 //!
-//! The end of an instance a Core API write deleted is recorded only in a
-//! Temporal Evolution that exists when its intent is applied: clause 5.6.16
+//! The end of what a Core API write deleted is recorded only in a Temporal
+//! Evolution that exists when its intent is applied: clause 5.6.16
 //! removes an evolution entirely, and clause 4.5.6 makes the evolution the
 //! Entity of clause 4.5.1, which only an intent stating types brings into
 //! being. Applied on its own, an intent finds the evolution its Entity held
@@ -10,9 +10,9 @@
 //! every intent of the source at once, so a statement after the evolution
 //! upsert also sees an evolution a later intent of the Entity created. The
 //! upsert therefore returns the keys of the evolutions it created, and an end
-//! of an instance of one of them is dropped unless an intent stating types
+//! recorded in one of them is dropped unless an intent stating types
 //! comes at or before its own. A temporal read of the queue judges a queued
-//! end of an instance by the same rule, so the history a temporal query
+//! end by the same rule, so the history a temporal query
 //! answers with (clause 5.7.4) is the same before the drain and after it,
 //! however the drain groups the intents.
 //!
@@ -23,22 +23,35 @@
 //! that cost.
 
 use crate::intent_application::{
-    intent_source::{FirstTypedIntent, I, entry, intent},
+    intent_source::{E, FirstTypedIntent, I, entry, intent},
     staged_source::StagedSource,
 };
 use andromeda_postgresql_schema::{current::Entities, queue::TemporalAppendIntents, temporal_intent::TemporalEntry};
+use andromeda_postgresql_stored_form::tombstone::entry_ends_the_scope;
 use andromeda_postgresql_stored_values::temporal_entry_kind::TemporalEntryKind;
 use andromeda_postgresql_temporal_query::alias::Te;
 use sea_query::{Expr, ExprTrait, SimpleExpr};
 
-/// Whether the entry under `e`, of the intent under `i`, ends an instance of
-/// a Temporal Evolution the application created (`created` holds for it)
-/// before any intent of the source stating types for its Entity, so it
+/// Whether the attribute entry under `e`, of the intent under `i`, ends an
+/// instance of a Temporal Evolution the application created (`created` holds
+/// for it) before any intent of the source stating types for its Entity, so it
 /// records nothing.
 pub(crate) fn ended_before_evolution(created: SimpleExpr) -> SimpleExpr {
+    before_evolution(entry(TemporalEntry::EntryKind).eq(TemporalEntryKind::Tombstone.code()), created)
+}
+
+/// Whether the Scope entry under `e` ends the Scope as an attribute entry ends
+/// an instance ([`ended_before_evolution`]), so it records nothing.
+pub(crate) fn scope_ended_before_evolution(created: SimpleExpr) -> SimpleExpr {
+    before_evolution(entry_ends_the_scope(E), created)
+}
+
+/// Whether the entry under `e` is an ending, which `ending` tells, of an
+/// evolution the application created before any intent of the source stating
+/// types for its Entity.
+fn before_evolution(ending: SimpleExpr, created: SimpleExpr) -> SimpleExpr {
     let first_typed = || Expr::col((I, FirstTypedIntent));
-    entry(TemporalEntry::EntryKind)
-        .eq(TemporalEntryKind::Tombstone.code())
+    ending
         .and(created)
         .and(first_typed().is_null().or(first_typed().gt(intent(TemporalAppendIntents::IntentKey))))
 }

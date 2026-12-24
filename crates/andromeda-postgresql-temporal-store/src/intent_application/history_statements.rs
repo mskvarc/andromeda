@@ -11,6 +11,7 @@
 //! (clause 4.18).
 
 use crate::intent_application::{
+    deletion_judgement::{created_by_application, scope_ended_before_evolution},
     intent_source::{E, entry, entry_kind_in, intent, intent_entity_key, write_ordinal},
     recorded_entries::{entries_with_evolution, recorded_attribute_entries},
     replaced_rows::REPLACED_ROW_COLUMNS,
@@ -258,13 +259,16 @@ pub(crate) fn claims_statement(source: &StagedSource, schema: Option<&DynIden>) 
 }
 
 /// The Scope entries of Entities with a Temporal Evolution, events and
-/// assertions alike.
+/// assertions alike, without the end of a Scope the evolution came after
+/// ([`scope_ended_before_evolution`]).
 fn scope_entries(source: &StagedSource, schema: Option<&DynIden>) -> SelectStatement {
-    entries_with_evolution(
+    let mut select = entries_with_evolution(
         source,
         schema,
         entry_kind_in(&[TemporalEntryKind::Scope.code(), TemporalEntryKind::ScopeAssertion.code()]),
-    )
+    );
+    select.and_where(scope_ended_before_evolution(created_by_application(source)).not());
+    select
 }
 
 /// The `scope_history` row of every Scope entry the application records

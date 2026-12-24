@@ -413,7 +413,7 @@ fn an_evolution_stating_only_a_deletion_is_an_observation() {
     let intent = prepare(&entity_id(), &[], &history, record(recorded_at()), WriteOrdinal::at(0))
         .expect("the history prepares")
         .expect("the history produces an intent");
-    pretty_assertions::assert_eq!(intent.write_purpose(), TemporalWritePurpose::Observation);
+    pretty_assertions::assert_eq!(intent.purpose, TemporalWritePurpose::Observation);
 }
 
 /// The end of an instance a Core write deleted is recorded by its tombstone.

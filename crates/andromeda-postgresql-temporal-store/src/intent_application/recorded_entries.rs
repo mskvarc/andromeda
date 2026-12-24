@@ -4,8 +4,8 @@
 //! Every statement reading entries joins them to their Entity's Temporal
 //! Evolution, so an entry of an Entity without one records nothing; the
 //! catalogue statements ran first and refused the only entries that would
-//! have needed one. An attribute entry is read only when the application
-//! records it: the end of an instance of an evolution the application created
+//! have needed one. An entry is read only when the application records it: the
+//! end of an instance or of the Scope in an evolution the application created
 //! before every intent of its Entity stating types records nothing, as
 //! applying the intents one after the other leaves it.
 //!
