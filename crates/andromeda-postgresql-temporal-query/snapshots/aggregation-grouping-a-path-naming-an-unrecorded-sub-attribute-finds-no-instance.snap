@@ -1,71 +1,265 @@
 ---
 source: crates/andromeda-postgresql-temporal-query/src/aggregation_grouping.rs
 ---
-SELECT
-  COALESCE("gk0"."group_key_0", '@none') AS "group_key_0",
-  COALESCE("gk0"."group_key_form_0", 0) AS "group_key_form_0"
-FROM
-  "rows" AS "ah"
-  LEFT JOIN LATERAL (
-    SELECT
-      COALESCE(
+WITH
+"value_in_effect_0" AS MATERIALIZED (
+  SELECT
+    array_agg("span"."opens_at"
+      ORDER BY
+        "span"."opens_at") AS "opens_at",
+    array_agg(
+      "span"."key_place"::integer
+      ORDER BY
+        "span"."opens_at"
+    ) AS "key_place",
+    to_jsonb(
+      array_agg("span"."key_text"
+        ORDER BY
+          "span"."key_place")
+    ) AS "key_text",
+    array_agg("span"."key_form"
+      ORDER BY
+        "span"."key_place") AS "key_form"
+  FROM
+    (
+      SELECT
+        "opens_at",
+        "key_text",
+        "key_form",
+        RANK() OVER (
+          ORDER BY
+            "key_text" ASC, "key_form" ASC) AS "key_place"
+      FROM
         (
-          CASE
-            WHEN ("ahk0"."value_kind" = (9)) THEN regexp_replace("ahk0"."value_string", E'(\\.000000|000)Z$', 'Z')
-          END
-        ),
-        regexp_replace(
-          regexp_replace(
-            to_char(
-              "ahk0"."value_date_time" AT TIME ZONE ('UTC'),
-              'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC'
-            ),
-            '^0001(.*)BC$',
-            E'0000\\1AD'
-          ),
-          E'(\\.000000|000)?ZAD$',
-          'Z'
-        ),
-        COALESCE(
-          "ahk0"."value_number"::text,
-          "ahk0"."value_string"::text,
-          "ahk0"."value_boolean"::text,
-          "ahk0"."value_geometry"::text,
-          COALESCE(
-            (
-              CASE
-                WHEN ("ahk0"."attribute_kind" = (5)) THEN (
-                  CASE
-                    WHEN (jsonb_array_length("ahk0"."value_object") > (1)) THEN to_jsonb(
-                      ARRAY (
-                        SELECT
-                          "ahk0"."value_object" -> "position"
-                        FROM
-                          generate_series(
-                            0,
-                            jsonb_array_length("ahk0"."value_object") - (1)
-                          ) AS "position"
-                        ORDER BY
-                          (
-                            ("ahk0"."value_object" -> "position") ->> ('@language')
-                          ) COLLATE "C" ASC,
-                          "position" ASC
-                      )
-                    )
-                  END
-                )
-              END
-            ),
-            COALESCE(
+          SELECT
+            '-infinity'::timestamptz AS "opens_at",
+            '@none' AS "key_text",
+            0 AS "key_form"
+          UNION ALL
+          (
+            SELECT
+              "change"."opens_at",
+              COALESCE("change"."key_text", '@none'),
+              COALESCE("change"."key_form", 0)
+            FROM
               (
-                CASE
-                  WHEN (
-                    "ahk0"."attribute_kind" = (1)
-                    AND ("ahk0"."value_object" ->> ('@type')) = ('@json')
-                  ) THEN "ahk0"."value_object" -> ('@value')
-                END
-              ),
-              "ahk0"."value_object"
-            )
-          ) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text), 'urn:ngsi-ld:null') AS "group_key_0", (CASE WHEN ("ahk0"."value_geometry" IS NOT NULL OR jsonb_typeof(COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) = ('object') OR jsonb_typeof(COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) = ('array')) THEN 2 WHEN ("ahk0"."attribute_kind" = (4)) THEN 1 ELSE 0 END) AS "group_key_form_0" FROM (SELECT DISTINCT ON ("ahk0"."dataset_key") "ahk0".* FROM (SELECT "re"."id" AS "entity_id", "rs"."attribute_name_key" AS "attribute_name_key", "rs"."dataset_key" AS "dataset_key", "rh"."recorded_at", "rh"."write_id", "rh"."write_ordinal", "rh"."attribute_kind", "rh"."value_kind", "rh"."observed_at", "rh"."created_at", "rh"."modified_at", "rh"."deleted_at", "rh"."value_date_time", "rh"."expires_at", "rh"."generated_instance_id", "rh"."value_type_key", "rh"."value_datatype_key", "rh"."unit_code_id", "rh"."value_boolean", "rh"."verbatim_instance_id", "rh"."value_number", "rh"."value_string", "rh"."value_language", "rh"."value_geometry", "rh"."value_geometry_valid", "rh"."value_geometry_reach", "rh"."value_geometry_members", "rh"."value_object", "rh"."value_uri", "rh"."object_type_keys", "rh"."sub_attributes" FROM "attribute_history" AS "rh" JOIN "temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key" JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key" WHERE "re"."id" = $1) AS "ahk0" WHERE (FALSE) AND COALESCE("ahk0"."observed_at", "ahk0"."deleted_at") <= "ah"."observed_at" ORDER BY "ahk0"."dataset_key" ASC, COALESCE("ahk0"."observed_at", "ahk0"."deleted_at") DESC, "ahk0"."modified_at" DESC NULLS LAST, "ahk0"."value_number" ASC NULLS LAST, "ahk0"."value_string" ASC NULLS LAST, "ahk0"."value_boolean" ASC NULLS LAST, "ahk0"."value_object" ASC NULLS LAST, "ahk0"."value_date_time" ASC NULLS LAST, "ahk0"."value_uri" ASC NULLS LAST, "ahk0"."generated_instance_id" ASC NULLS LAST, "ahk0"."verbatim_instance_id" ASC NULLS LAST) AS "ahk0" WHERE "ahk0"."value_kind" <> (0) ORDER BY COALESCE("ahk0"."observed_at", "ahk0"."deleted_at") DESC, "ahk0"."dataset_key" ASC LIMIT 1) AS "gk0" ON TRUE GROUP BY COALESCE("gk0"."group_key_0", '@none'), COALESCE("gk0"."group_key_form_0", 0)
+                WITH
+                "standing" AS MATERIALIZED (
+                  SELECT
+                    "ahk"."dataset_key",
+                    "ahk"."opens_at",
+                    "ahk"."placed_at",
+                    "ahk"."value_kind" <> (0) AS "has_value",
+                    LEAD("ahk"."opens_at") OVER (
+                      PARTITION BY
+                        "ahk"."dataset_key"
+                      ORDER BY
+                        "ahk"."opens_at" ASC
+                    ) AS "closes_at",
+                    "key"."key_text",
+                    "key"."key_form"
+                  FROM
+                    (
+                      SELECT DISTINCT
+                        ON ("ahk"."dataset_key", "opens_at") "ahk".*,
+                        COALESCE("ahk"."observed_at", "ahk"."deleted_at") AS "placed_at",
+                        COALESCE("ahk"."observed_at", "ahk"."deleted_at") AS "opens_at"
+                      FROM
+                        (
+                          SELECT
+                            "ah".*
+                          FROM
+                            (
+                              SELECT
+                                "re"."id" AS "entity_id",
+                                "rs"."attribute_name_key" AS "attribute_name_key",
+                                "rs"."dataset_key" AS "dataset_key",
+                                "rs"."stream_key" AS "stream_key"
+                              FROM
+                                "temporal_attribute_streams" AS "rs"
+                                JOIN "entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
+                              WHERE
+                                "re"."id" = $1
+                            ) AS "st"
+                            JOIN LATERAL (
+                              SELECT
+                                "part".*
+                              FROM
+                                (
+                                  SELECT
+                                    "ah".*
+                                  FROM
+                                    (
+                                      SELECT
+                                        "st"."entity_id" AS "entity_id",
+                                        "st"."attribute_name_key" AS "attribute_name_key",
+                                        "st"."dataset_key" AS "dataset_key",
+                                        "rh"."recorded_at",
+                                        "rh"."write_id",
+                                        "rh"."write_ordinal",
+                                        "rh"."attribute_kind" AS "attribute_kind",
+                                        "rh"."value_kind" AS "value_kind",
+                                        "rh"."observed_at" AS "observed_at",
+                                        "rh"."created_at" AS "created_at",
+                                        "rh"."modified_at" AS "modified_at",
+                                        "rh"."deleted_at" AS "deleted_at",
+                                        "rh"."value_date_time" AS "value_date_time",
+                                        "rh"."expires_at" AS "expires_at",
+                                        "rh"."generated_instance_id" AS "generated_instance_id",
+                                        "rh"."value_type_key" AS "value_type_key",
+                                        "rh"."value_datatype_key" AS "value_datatype_key",
+                                        "rh"."unit_code_id" AS "unit_code_id",
+                                        "rh"."value_boolean" AS "value_boolean",
+                                        "rh"."verbatim_instance_id" AS "verbatim_instance_id",
+                                        "rh"."value_number" AS "value_number",
+                                        "rh"."value_string" AS "value_string",
+                                        "rh"."value_language" AS "value_language",
+                                        "rh"."value_geometry" AS "value_geometry",
+                                        "rh"."value_geometry_valid" AS "value_geometry_valid",
+                                        "rh"."value_geometry_reach" AS "value_geometry_reach",
+                                        "rh"."value_geometry_members" AS "value_geometry_members",
+                                        "rh"."value_object" AS "value_object",
+                                        "rh"."value_uri" AS "value_uri",
+                                        "rh"."object_type_keys" AS "object_type_keys",
+                                        "rh"."sub_attributes" AS "sub_attributes"
+                                      FROM
+                                        "attribute_history" AS "rh"
+                                      WHERE
+                                        "rh"."stream_key" = "st"."stream_key"
+                                    ) AS "ah"
+                                  WHERE
+                                    "ah"."observed_at" IS NOT NULL
+                                ) AS "part"
+                              UNION ALL
+                              (
+                                SELECT
+                                  "part".*
+                                FROM
+                                  (
+                                    SELECT
+                                      "ah".*
+                                    FROM
+                                      (
+                                        SELECT
+                                          "st"."entity_id" AS "entity_id",
+                                          "st"."attribute_name_key" AS "attribute_name_key",
+                                          "st"."dataset_key" AS "dataset_key",
+                                          "rh"."recorded_at",
+                                          "rh"."write_id",
+                                          "rh"."write_ordinal",
+                                          "rh"."attribute_kind" AS "attribute_kind",
+                                          "rh"."value_kind" AS "value_kind",
+                                          "rh"."observed_at" AS "observed_at",
+                                          "rh"."created_at" AS "created_at",
+                                          "rh"."modified_at" AS "modified_at",
+                                          "rh"."deleted_at" AS "deleted_at",
+                                          "rh"."value_date_time" AS "value_date_time",
+                                          "rh"."expires_at" AS "expires_at",
+                                          "rh"."generated_instance_id" AS "generated_instance_id",
+                                          "rh"."value_type_key" AS "value_type_key",
+                                          "rh"."value_datatype_key" AS "value_datatype_key",
+                                          "rh"."unit_code_id" AS "unit_code_id",
+                                          "rh"."value_boolean" AS "value_boolean",
+                                          "rh"."verbatim_instance_id" AS "verbatim_instance_id",
+                                          "rh"."value_number" AS "value_number",
+                                          "rh"."value_string" AS "value_string",
+                                          "rh"."value_language" AS "value_language",
+                                          "rh"."value_geometry" AS "value_geometry",
+                                          "rh"."value_geometry_valid" AS "value_geometry_valid",
+                                          "rh"."value_geometry_reach" AS "value_geometry_reach",
+                                          "rh"."value_geometry_members" AS "value_geometry_members",
+                                          "rh"."value_object" AS "value_object",
+                                          "rh"."value_uri" AS "value_uri",
+                                          "rh"."object_type_keys" AS "object_type_keys",
+                                          "rh"."sub_attributes" AS "sub_attributes"
+                                        FROM
+                                          "attribute_history" AS "rh"
+                                        WHERE
+                                          "rh"."stream_key" = "st"."stream_key"
+                                      ) AS "ah"
+                                    WHERE
+                                      "ah"."deleted_at" IS NOT NULL
+                                      AND "ah"."observed_at" IS NULL
+                                  ) AS "part"
+                              )
+                            ) AS "ah" ON TRUE
+                          WHERE
+                            FALSE
+                        ) AS "ahk"
+                      ORDER BY
+                        "ahk"."dataset_key" ASC,
+                        "opens_at" ASC,
+                        COALESCE("ahk"."observed_at", "ahk"."deleted_at") DESC,
+                        "ahk"."modified_at" DESC NULLS LAST,
+                        "ahk"."value_number" ASC NULLS LAST,
+                        "ahk"."value_string" ASC NULLS LAST,
+                        "ahk"."value_boolean" ASC NULLS LAST,
+                        "ahk"."value_object" ASC NULLS LAST,
+                        "ahk"."value_date_time" ASC NULLS LAST,
+                        "ahk"."value_uri" ASC NULLS LAST,
+                        "ahk"."generated_instance_id" ASC NULLS LAST,
+                        "ahk"."verbatim_instance_id" ASC NULLS LAST
+                    ) AS "ahk"
+                    LEFT JOIN LATERAL (
+                      SELECT
+                        COALESCE(
+                          (
+                            CASE
+                              WHEN ("ahk"."value_kind" = (9)) THEN regexp_replace("ahk"."value_string", E'(\\.000000|000)Z$', 'Z')
+                            END
+                          ),
+                          regexp_replace(
+                            regexp_replace(
+                              to_char(
+                                "ahk"."value_date_time" AT TIME ZONE ('UTC'),
+                                'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC'
+                              ),
+                              '^0001(.*)BC$',
+                              E'0000\\1AD'
+                            ),
+                            E'(\\.000000|000)?ZAD$',
+                            'Z'
+                          ),
+                          COALESCE(
+                            "ahk"."value_number"::text,
+                            "ahk"."value_string"::text,
+                            "ahk"."value_boolean"::text,
+                            "ahk"."value_geometry"::text,
+                            COALESCE(
+                              (
+                                CASE
+                                  WHEN ("ahk"."attribute_kind" = (5)) THEN (
+                                    CASE
+                                      WHEN (jsonb_array_length("ahk"."value_object") > (1)) THEN to_jsonb(
+                                        ARRAY (
+                                          SELECT
+                                            "ahk"."value_object" -> "position"
+                                          FROM
+                                            generate_series(
+                                              0,
+                                              jsonb_array_length("ahk"."value_object") - (1)
+                                            ) AS "position"
+                                          ORDER BY
+                                            (
+                                              ("ahk"."value_object" -> "position") ->> ('@language')
+                                            ) COLLATE "C" ASC,
+                                            "position" ASC
+                                        )
+                                      )
+                                    END
+                                  )
+                                END
+                              ),
+                              COALESCE(
+                                (
+                                  CASE
+                                    WHEN (
+                                      "ahk"."attribute_kind" = (1)
+                                      AND ("ahk"."value_object" ->> ('@type')) = ('@json')
+                                    ) THEN "ahk"."value_object" -> ('@value')
+                                  END
+                                ),
+                                "ahk"."value_object"
+                              )
+                            ) #>> ('{}'), "ahk"."value_date_time"::text, "ahk"."value_uri"::text), 'urn:ngsi-ld:null') AS "key_text", (CASE WHEN ("ahk"."value_geometry" IS NOT NULL OR jsonb_typeof(COALESCE((CASE WHEN ("ahk"."attribute_kind" = (1) AND ("ahk"."value_object" ->> ('@type')) = ('@json')) THEN "ahk"."value_object" -> ('@value') END), "ahk"."value_object")) = ('object') OR jsonb_typeof(COALESCE((CASE WHEN ("ahk"."attribute_kind" = (1) AND ("ahk"."value_object" ->> ('@type')) = ('@json')) THEN "ahk"."value_object" -> ('@value') END), "ahk"."value_object")) = ('array')) THEN 2 WHEN ("ahk"."attribute_kind" = (4)) THEN 1 ELSE 0 END) AS "key_form" WHERE "ahk"."value_kind" <> (0)) AS "key" ON TRUE) , "deletions" AS  MATERIALIZED (SELECT array_agg("deletions"."opens_at" ORDER BY "deletions"."opens_at") AS "opens_at" FROM (SELECT "standing"."opens_at" FROM "standing" GROUP BY "standing"."opens_at" HAVING NOT BOOL_OR("standing"."has_value")) AS "deletions") SELECT DISTINCT ON ("standing"."opens_at") "standing"."opens_at", "standing"."key_text", "standing"."key_form" FROM (SELECT "standing"."opens_at", "standing"."placed_at", "standing"."has_value", "standing"."dataset_key", "standing"."key_text", "standing"."key_form" FROM "standing" UNION ALL (SELECT "outlasted"."opens_at", "standing"."placed_at", "standing"."has_value", "standing"."dataset_key", "standing"."key_text", "standing"."key_form" FROM "standing" JOIN LATERAL (SELECT ( (SELECT "opens_at" FROM "deletions") )[ "position" ] AS "opens_at" FROM generate_series(width_bucket("standing"."opens_at", (SELECT "opens_at" FROM "deletions")) + (1), width_bucket(COALESCE("standing"."closes_at", 'infinity'::timestamptz), (SELECT "opens_at" FROM "deletions"))) AS "position") AS "outlasted" ON TRUE WHERE "standing"."has_value" AND "outlasted"."opens_at" < COALESCE("standing"."closes_at", 'infinity'::timestamptz))) AS "standing" ORDER BY "standing"."opens_at" ASC, "standing"."has_value" DESC, "standing"."placed_at" DESC, "standing"."dataset_key" ASC) AS "change")) AS "change") AS "span") SELECT (SELECT "key_text" FROM "value_in_effect_0") ->> ("gk0"."key_place" - (1)) AS "group_key_0", ( (SELECT "key_form" FROM "value_in_effect_0") )[ "gk0"."key_place" ] AS "group_key_form_0" FROM "rows" AS "ah" JOIN LATERAL (SELECT ( (SELECT "key_place" FROM "value_in_effect_0") )[ width_bucket("ah"."observed_at", (SELECT "opens_at" FROM "value_in_effect_0")) ] AS "key_place") AS "gk0" ON TRUE GROUP BY "gk0"."key_place"
 1: String 'urn:ngsi-ld:Van:1'

@@ -84,8 +84,9 @@ fn a_part_narrowed_after_the_merge_joins_whole() {
     assert_statement_snapshot!("copied-history-a-part-narrowed-after-the-merge", copy);
 }
 
-/// Of the attributes whose value in effect keys the groups, the rows before the
-/// window are copied too, and none after it.
+/// Of the attributes whose value in effect keys the groups, the instance standing
+/// as the window opens is copied too, and the deletions that lie in it. Those of
+/// the window come once, with the part.
 #[test]
 fn the_keys_of_the_groups_are_copied_from_before_the_window() {
     let snapshot = Alias::new("snap_7").into_iden();

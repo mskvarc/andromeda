@@ -28,13 +28,13 @@ const fn averages_by(grouping: &str) -> [(&str, &str); 6] {
     ]
 }
 
-/// The groups `node` nests below the keys `above`, each as its keys joined by ` / ` beside the average of every period
+/// The groups `node` nests below the keys `above`, each as its keys joined by ` / ` beside the aggregate of every period
 /// it has, added to `groups`.
 fn collect(node: &Value, above: &str, groups: &mut BTreeMap<String, Vec<Option<f64>>>) {
     let Some(below) = node.as_object() else {
         let periods = node.as_array().map_or(&[][..], |periods| periods.as_slice());
-        let averages = periods.iter().map(|period| period.get(0).and_then(Value::as_f64)).collect();
-        groups.insert(above.to_owned(), averages);
+        let aggregates = periods.iter().map(|period| period.get(0).and_then(Value::as_f64)).collect();
+        groups.insert(above.to_owned(), aggregates);
         return;
     };
     for (key, node) in below {
@@ -43,12 +43,12 @@ fn collect(node: &Value, above: &str, groups: &mut BTreeMap<String, Vec<Option<f
     }
 }
 
-/// The groups the first Entity of `answer` holds the average speed of.
-fn averages(answer: &Response<Bytes>) -> Result<BTreeMap<String, Vec<Option<f64>>>> {
+/// The groups the first Entity of `answer` holds the aggregate `method` of its speed of.
+fn aggregates(answer: &Response<Bytes>, method: &str) -> Result<BTreeMap<String, Vec<Option<f64>>>> {
     let document: Value = sonic_rs::from_slice(answer.body())?;
     let entity = document.as_array().map_or(Some(&document), |entities| entities.first()).or_fail()?;
     let mut groups = BTreeMap::new();
-    collect(entity.get("speed").and_then(|speed| speed.get("avg")).or_fail()?, "", &mut groups);
+    collect(entity.get("speed").and_then(|speed| speed.get(method)).or_fail()?, "", &mut groups);
     Ok(groups)
 }
 
@@ -71,11 +71,37 @@ pub async fn expect_averages(broker: &BrokerClient, room: &Room, grouping: &str,
 ///
 /// Returns the error of a request that cannot be written, sent or read.
 pub async fn expect_averages_asking(broker: &BrokerClient, room: &Room, parameters: &[(&str, &str)], expected: &[(&str, f64)]) -> Result<()> {
-    let expected: BTreeMap<String, Vec<Option<f64>>> = expected.iter().map(|(keys, average)| ((*keys).to_owned(), vec![Some(*average)])).collect();
+    expect_aggregates(broker, room, parameters, "avg", expected).await
+}
+
+/// Requires Retrieve and Query of `room` over the time relation `relation` of `instant`, as `groupedValues` totalCount
+/// naming attrs=speed and aggrGroupBy=`grouping`, to answer exactly the groups of `expected`, each beside the number of
+/// speeds it has.
+///
+/// # Errors
+///
+/// Returns the error of a request that cannot be written, sent or read.
+pub async fn expect_counts(broker: &BrokerClient, room: &Room, [relation, instant]: [(&str, &str); 2], grouping: &str, expected: &[(&str, f64)]) -> Result<()> {
+    let counting = [
+        relation,
+        instant,
+        ("attrs", "speed"),
+        ("format", "groupedValues"),
+        ("aggrMethods", "totalCount"),
+        ("aggrGroupBy", grouping),
+    ];
+    expect_aggregates(broker, room, &counting, "totalCount", expected).await
+}
+
+/// Requires Retrieve and Query of `room` with `parameters`, which ask for the aggregate `method` of the speed as
+/// `groupedValues`, to answer exactly the groups of `expected`, each beside its aggregate over the one period its speeds
+/// lie in.
+async fn expect_aggregates(broker: &BrokerClient, room: &Room, parameters: &[(&str, &str)], method: &str, expected: &[(&str, f64)]) -> Result<()> {
+    let expected: BTreeMap<String, Vec<Option<f64>>> = expected.iter().map(|(keys, aggregate)| ((*keys).to_owned(), vec![Some(*aggregate)])).collect();
     for (answer, answered) in room.read(broker, parameters).await? {
         expect_that!(answer.status(), eq(StatusCode::OK), "{parameters:?} at {answered}: {:?}", answer.body());
         if answer.status() == StatusCode::OK {
-            expect_that!(averages(&answer)?, eq(&expected), "{parameters:?} at {answered}");
+            expect_that!(aggregates(&answer, method)?, eq(&expected), "{parameters:?} at {answered}");
         }
     }
     Ok(())
@@ -98,7 +124,7 @@ pub async fn expect_no_group(broker: &BrokerClient, room: &Room, grouping: &str,
 
 #[cfg(test)]
 mod tests {
-    use crate::grouped_averages::averages;
+    use crate::grouped_averages::aggregates;
     use bytes::Bytes;
     use googletest::prelude::*;
     use http::Response;
@@ -107,7 +133,7 @@ mod tests {
     #[gtest]
     fn every_group_is_read_under_the_keys_that_nest_it() -> Result<()> {
         let nested = r#"[{"id":"urn:ngsi-ld:Room:1","speed":{"type":"Property","avg":{"Delft":{"Markt":[[20,"a","b"],[25,"b","c"]],"@none":[]},"@none":{"@none":[[10,"a","b"]]}}}}]"#;
-        let groups = averages(&Response::new(Bytes::from_static(nested.as_bytes())))?;
+        let groups = aggregates(&Response::new(Bytes::from_static(nested.as_bytes())), "avg")?;
         let expected = [
             ("Delft / Markt", vec![Some(20.0), Some(25.0)]),
             ("Delft / @none", vec![]),

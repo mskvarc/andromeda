@@ -15,7 +15,7 @@
 //! ([`crate::group_key_term`]).
 
 use crate::value_text::value_text;
-use andromeda_ngsi_ld_vocabulary::{keyword, ngsi_ld_null::NULL_URI};
+use andromeda_ngsi_ld_vocabulary::ngsi_ld_null::NULL_URI;
 use andromeda_postgresql_query::temporal_operand::served_instant;
 use andromeda_postgresql_schema::temporal::AttributeHistory;
 use andromeda_postgresql_seaquery::{
@@ -48,17 +48,11 @@ pub(crate) fn value_key_text(row: impl IntoIden) -> SimpleExpr {
     .into()
 }
 
-/// `key`, or `@none` where no value is in effect and it is SQL `NULL`.
-#[must_use]
-pub(crate) fn or_absent_key(key: SimpleExpr) -> SimpleExpr {
-    Func::coalesce([key, text_literal(keyword::NONE)]).into()
-}
-
 #[cfg(test)]
 mod tests {
-    use crate::group_key_text::{or_absent_key, value_key_text};
+    use crate::group_key_text::value_key_text;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use sea_query::{Alias, Expr, Query};
+    use sea_query::{Alias, Query};
 
     /// RFC 8259 section 4: one text, one member, so every value that is stored
     /// in another form than it is served in is keyed in the served one.
@@ -66,11 +60,5 @@ mod tests {
     fn a_time_and_an_instant_are_keyed_in_the_spelling_they_are_served_in() {
         let statement = Query::select().expr(value_key_text(Alias::new("ahk0"))).to_owned();
         assert_statement_snapshot!("group-key-text-a-time-and-an-instant-are-keyed-in-the-spelling-they-are-served-in", statement);
-    }
-
-    #[test]
-    fn no_value_in_effect_is_keyed_as_the_text_none() {
-        let statement = Query::select().expr(or_absent_key(Expr::col(Alias::new("group_key_0")))).to_owned();
-        assert_statement_snapshot!("group-key-text-no-value-in-effect-is-keyed-as-the-text-none", statement);
     }
 }

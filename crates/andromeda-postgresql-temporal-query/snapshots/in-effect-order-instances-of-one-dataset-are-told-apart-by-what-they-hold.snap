@@ -1,0 +1,18 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/in_effect_order.rs
+---
+SELECT
+  *
+FROM
+  "ahk"
+ORDER BY
+  COALESCE("ahk"."observed_at", "ahk"."deleted_at") DESC,
+  "ahk"."modified_at" DESC NULLS LAST,
+  "ahk"."value_number" ASC NULLS LAST,
+  "ahk"."value_string" ASC NULLS LAST,
+  "ahk"."value_boolean" ASC NULLS LAST,
+  "ahk"."value_object" ASC NULLS LAST,
+  "ahk"."value_date_time" ASC NULLS LAST,
+  "ahk"."value_uri" ASC NULLS LAST,
+  "ahk"."generated_instance_id" ASC NULLS LAST,
+  "ahk"."verbatim_instance_id" ASC NULLS LAST

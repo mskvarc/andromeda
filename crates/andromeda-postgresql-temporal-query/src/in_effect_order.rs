@@ -28,28 +28,35 @@
 //! source chooses the one it answers, and it may choose another.
 
 use andromeda_postgresql_schema::temporal::AttributeHistory;
-use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
+use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
 use andromeda_postgresql_stored_values::value_placement::ValueField;
-use sea_query::{Alias, Asterisk, Expr, Func, IntoIden, NullOrdering, Order, Query, SelectStatement, SimpleExpr};
+use sea_query::{DynIden, Expr, Func, Iden, IntoIden, NullOrdering, Order, SelectStatement, SimpleExpr};
 use strum::IntoEnumIterator;
+
+/// Column `placed_at`: where an instance is placed.
+#[derive(Iden, Clone, Copy)]
+#[iden = "placed_at"]
+pub(crate) struct PlacedAt;
+
+/// Column `has_value`: whether an instance has a value, which a deletion has not.
+#[derive(Iden, Clone, Copy)]
+#[iden = "has_value"]
+pub(crate) struct HasValue;
 
 /// Where the instance under `row` is placed on `axis`, SQL `NULL` where it has no
 /// place there.
-#[must_use]
-pub fn placed_on(row: impl IntoIden, axis: AttributeHistory) -> SimpleExpr {
+pub(crate) fn placed_on(row: impl IntoIden, axis: AttributeHistory) -> SimpleExpr {
     let row = row.into_iden();
     Func::coalesce([Expr::col((row.clone(), axis)), Expr::col((row, AttributeHistory::DeletedAt))]).into()
 }
 
-/// The one of the instances `earlier` reads under `row` that is in effect on
-/// `axis` after all of them, no row when none is. `earlier` projects nothing, and
-/// the answer reads its columns under `row` and projects nothing either.
+/// Order the instances of one dataset under `row` so that the one that stands
+/// after all of them on `axis` comes first.
 ///
 /// Every key is a column of the row, so the ones after the first are compared
-/// only between instances of one instant. The grain key of the default instance is
-/// the empty string, which sorts before every identifier. A geometry orders
-/// nothing: it names no group, so two of them are refused alike.
-pub(crate) fn in_effect_among(mut earlier: SelectStatement, row: &Alias, axis: AttributeHistory) -> SelectStatement {
+/// only between instances of one instant. A geometry orders nothing: it names no
+/// group, so two of them are refused alike.
+pub(crate) fn standing_first(instances: &mut SelectStatement, row: &DynIden, axis: AttributeHistory) {
     let value_columns = ValueField::iter()
         .filter(|field| match field {
             ValueField::Number | ValueField::String | ValueField::Boolean | ValueField::DateTime | ValueField::Uri | ValueField::Object => true,
@@ -57,44 +64,54 @@ pub(crate) fn in_effect_among(mut earlier: SelectStatement, row: &Alias, axis: A
         })
         .map(ValueField::in_history);
     let identity = [AttributeHistory::GeneratedInstanceId, AttributeHistory::VerbatimInstanceId];
-    earlier
-        .column((row.clone(), Asterisk))
-        .distinct_on([(row.clone(), HistoryGrain::DatasetKey)])
-        .order_by((row.clone(), HistoryGrain::DatasetKey), Order::Asc)
-        .order_by_expr(placed_on(row.clone(), axis), Order::Desc)
-        .order_by_with_nulls((row.clone(), AttributeHistory::ModifiedAt), Order::Desc, NullOrdering::Last);
+    instances.order_by_expr(placed_on(row.clone(), axis), Order::Desc).order_by_with_nulls(
+        (row.clone(), AttributeHistory::ModifiedAt),
+        Order::Desc,
+        NullOrdering::Last,
+    );
     for column in value_columns.chain(identity) {
-        earlier.order_by_with_nulls((row.clone(), column), Order::Asc, NullOrdering::Last);
+        instances.order_by_with_nulls((row.clone(), column), Order::Asc, NullOrdering::Last);
     }
-    let mut in_effect = Query::select();
-    in_effect
-        .from_subquery(earlier, row.clone())
-        .and_where(carries_a_value(row.clone()))
-        .order_by_expr(placed_on(row.clone(), axis), Order::Desc)
-        .order_by((row.clone(), HistoryGrain::DatasetKey), Order::Asc)
-        .limit(1);
-    in_effect
+}
+
+/// Order the instances under `row`, each standing in its dataset and named by
+/// [`PlacedAt`], [`HasValue`] and its dataset, so that the one in effect comes
+/// first.
+///
+/// The grain key of the default instance is the empty string, which sorts before
+/// every identifier.
+pub(crate) fn in_effect_first(standing: &mut SelectStatement, row: impl IntoIden) {
+    let row = row.into_iden();
+    standing
+        .order_by((row.clone(), HasValue), Order::Desc)
+        .order_by((row.clone(), PlacedAt), Order::Desc)
+        .order_by((row, HistoryGrain::DatasetKey), Order::Asc);
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::in_effect_order::in_effect_among;
+    use crate::in_effect_order::{in_effect_first, standing_first};
     use andromeda_postgresql_schema::temporal::AttributeHistory;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use sea_query::{Alias, Asterisk, Query};
+    use sea_query::{Alias, Asterisk, IntoIden, Query, SelectStatement};
 
-    /// A deletion ends its own dataset alone, so it is left out only once each
-    /// dataset has its latest instance. Nothing the staging of a merged Entity
-    /// gives a row of its own orders the instances, so an Entity in parts has the
-    /// key it has in one.
+    fn instances() -> SelectStatement {
+        Query::select().column(Asterisk).from(Alias::new("ahk")).to_owned()
+    }
+
+    /// Nothing the staging of a merged Entity gives a row of its own orders the
+    /// instances, so an Entity in parts has the key it has in one.
     #[test]
-    fn the_latest_instance_of_each_dataset_stands_and_the_last_one_with_a_value_is_in_effect() {
-        let row = Alias::new("ahk0");
-        let earlier = Query::select().from_as(Alias::new("rows"), row.clone()).to_owned();
-        let in_effect = in_effect_among(earlier, &row, AttributeHistory::ObservedAt).column(Asterisk).to_owned();
-        assert_statement_snapshot!(
-            "in-effect-order-the-latest-instance-of-each-dataset-stands-and-the-last-one-with-a-value-is-in-effect",
-            in_effect
-        );
+    fn instances_of_one_dataset_are_told_apart_by_what_they_hold() {
+        let mut instances = instances();
+        standing_first(&mut instances, &Alias::new("ahk").into_iden(), AttributeHistory::ObservedAt);
+        assert_statement_snapshot!("in-effect-order-instances-of-one-dataset-are-told-apart-by-what-they-hold", instances);
+    }
+
+    #[test]
+    fn of_the_datasets_the_last_one_placed_with_a_value_is_in_effect() {
+        let mut instances = instances();
+        in_effect_first(&mut instances, Alias::new("ahk"));
+        assert_statement_snapshot!("in-effect-order-of-the-datasets-the-last-one-placed-with-a-value-is-in-effect", instances);
     }
 }

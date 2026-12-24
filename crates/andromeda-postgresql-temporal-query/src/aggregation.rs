@@ -25,12 +25,11 @@ use crate::{
     aggregated_page::{StreamRows, aggregated_stream_read},
     aggregated_value::{arithmetic_numeric_expr, average_time_expr, distinct_value_expr, ordered_instant_expr, ordered_text_expr, sized_numeric_expr},
     aggregation_grid::{AggregationGrid, BucketEnd, BucketStart},
-    aggregation_grouping::apply_grouping,
+    aggregation_grouping::{apply_grouping, keys_in_effect},
     alias::{Ah, An},
     listed_period_page::{each_listed_period, placed_among_listed_periods},
     period_edge::StreamEdge,
     recorded_shape::recorded_shape,
-    scope_in_force::scope_in_force,
     stream_page::{StreamContinues, project_whole_streams},
     stream_parts::{St, entity_streams},
 };
@@ -221,19 +220,13 @@ fn whole_range_bound(bound: Option<SimpleExpr>, extreme: SimpleExpr) -> SimpleEx
 /// Clause 4.5.19: the fixed key is the attribute and `datasetId`, which the
 /// stream is; the `aggrGroupBy` extension adds its own keys ahead of the
 /// period.
-fn aggregated_rows(
-    rows: SelectStatement,
-    compiled: &CompiledTemporalQuery,
-    branch: &HistoryBranch,
-    of: &HistoryOf,
-    names: &QueryNames,
-) -> (SelectStatement, Vec<SimpleExpr>) {
+fn aggregated_rows(rows: SelectStatement, compiled: &CompiledTemporalQuery) -> (SelectStatement, Vec<SimpleExpr>) {
     let axis = axis_column(compiled.window.timeproperty);
     let mut select = Query::select();
     project_group_span(&mut select);
     select.from_subquery(rows, Ah);
     let keys: Vec<SimpleExpr> = match &compiled.representation.grouping {
-        Some(grouping) => apply_grouping(&mut select, grouping, axis, branch, of, names),
+        Some(grouping) => apply_grouping(&mut select, grouping, axis),
         None => Vec::new(),
     };
     for (expr, alias) in aggregate_columns(&compiled.representation.aggr_methods) {
@@ -244,22 +237,15 @@ fn aggregated_rows(
 
 /// The periods of one stream's page, each with its aggregates, numbered in the
 /// order the representation lists them.
-fn stream_page(
-    rows: StreamRows,
-    grid: Option<&AggregationGrid>,
-    compiled: &CompiledTemporalQuery,
-    branch: &HistoryBranch,
-    of: &HistoryOf,
-    names: &QueryNames,
-) -> SelectStatement {
+fn stream_page(rows: StreamRows, grid: Option<&AggregationGrid>, compiled: &CompiledTemporalQuery) -> SelectStatement {
     match rows {
-        StreamRows::OnTheGrid(rows) => grouped_page(rows, grid, compiled, branch, of, names),
+        StreamRows::OnTheGrid(rows) => grouped_page(rows, grid, compiled),
         StreamRows::AmongListedPeriods(rows) => {
-            let (aggregate, keys) = aggregated_rows(rows, compiled, branch, of, names);
+            let (aggregate, keys) = aggregated_rows(rows, compiled);
             placed_among_listed_periods(aggregate, keys, axis_column(compiled.window.timeproperty))
         }
         StreamRows::OfEachListedPeriod(rows) => {
-            let (aggregate, keys) = aggregated_rows(rows, compiled, branch, of, names);
+            let (aggregate, keys) = aggregated_rows(rows, compiled);
             each_listed_period(aggregate, keys)
         }
     }
@@ -270,16 +256,9 @@ fn stream_page(
 ///
 /// An absent period is the whole range: one period rather than no grouping at
 /// all.
-fn grouped_page(
-    rows: SelectStatement,
-    grid: Option<&AggregationGrid>,
-    compiled: &CompiledTemporalQuery,
-    branch: &HistoryBranch,
-    of: &HistoryOf,
-    names: &QueryNames,
-) -> SelectStatement {
+fn grouped_page(rows: SelectStatement, grid: Option<&AggregationGrid>, compiled: &CompiledTemporalQuery) -> SelectStatement {
     let axis = axis_column(compiled.window.timeproperty);
-    let (mut select, mut keys) = aggregated_rows(rows, compiled, branch, of, names);
+    let (mut select, mut keys) = aggregated_rows(rows, compiled);
     let mut order = keys.clone();
     if let Some(grid) = grid {
         select
@@ -359,15 +338,10 @@ pub fn build_aggregation_query(
         }
         None => project_whole_streams(&mut select),
     }
-    select.join_lateral(
-        JoinType::Join,
-        stream_page(read.rows, grid.as_ref(), compiled, branch, of, names),
-        Page,
-        SimpleExpr::from(true),
-    );
-    let keyed_by_scope = compiled.representation.grouping.as_ref().filter(|grouping| grouping.keys_on_the_scope());
-    let scope = keyed_by_scope.map(|_| scope_in_force(branch, of, compiled.window));
-    let read_once = origin.into_iter().chain(scope);
+    select.join_lateral(JoinType::Join, stream_page(read.rows, grid.as_ref(), compiled), Page, SimpleExpr::from(true));
+    let grouping = compiled.representation.grouping.as_ref();
+    let keys = grouping.map_or_else(Vec::new, |grouping| keys_in_effect(grouping, branch, of, compiled.window, names));
+    let read_once = origin.into_iter().chain(keys);
     if let Some(with) = read_once.fold(None, |with: Option<WithClause>, read| Some(with.unwrap_or_default().cte(read).to_owned())) {
         select.with_cte(with);
     }
@@ -826,12 +800,23 @@ mod tests {
         assert_statement_snapshot!("aggregation-a-bucket-reads-the-temporal-property-its-key-names-2", cyclic);
     }
 
-    /// A value-in-effect key correlates the attribute's value at each instant
-    /// through a lateral join selecting the latest instance not after the row.
+    /// The values of the key attribute are read once for the Entity, and each
+    /// aggregated instance finds the one in effect at its instant.
     #[test]
-    fn a_value_key_joins_the_value_in_effect_through_a_lateral() {
-        let statement = statement_of(&grouped(vec![AggrMethod::Avg], None, "category"));
-        assert_statement_snapshot!("aggregation-a-value-key-joins-the-value-in-effect-through-a-lateral", statement);
+    fn a_value_key_joins_the_value_in_effect_read_once_for_the_entity() {
+        let mut compiled = grouped(vec![AggrMethod::Avg], None, "category");
+        assert_statement_snapshot!(
+            "aggregation-a-value-key-joins-the-value-in-effect-read-once-for-the-entity-1",
+            statement_of(&compiled)
+        );
+        compiled.window.interval = TimeInterval::Between {
+            from: instant("2026-11-06T08:00:00Z"),
+            to: instant("2026-11-06T09:00:00Z"),
+        };
+        assert_statement_snapshot!(
+            "aggregation-a-value-key-joins-the-value-in-effect-read-once-for-the-entity-2",
+            statement_of(&compiled)
+        );
     }
 
     /// An Entity has one `type` as it has one `id`, whatever the families of its

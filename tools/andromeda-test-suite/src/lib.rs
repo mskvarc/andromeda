@@ -76,6 +76,7 @@ pub mod delivery_queue;
 pub mod discovery_state;
 mod drawn_agreement;
 pub mod drawn_selection;
+pub mod drawn_zones;
 pub mod early_refusal;
 pub mod end_to_end_fields;
 pub mod entity_lookup;

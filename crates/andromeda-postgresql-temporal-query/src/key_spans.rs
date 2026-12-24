@@ -10,10 +10,11 @@
 //! every instance with every span.
 //!
 //! An instance is grouped by the place of its key among the keys of the Entity
-//! in the order of their texts. The place orders the groups as the texts do, and
-//! being of a fixed width it is found in its array at once, where a text is
-//! reached past every one before it. The text and the form are read for each
-//! group.
+//! in the order of their texts, which orders the groups as the texts do. The text
+//! and the form are read for each group. The instants, the places and the forms
+//! are of a fixed width, so each is found in its array at once. A text is reached
+//! past every one before it there, so the texts are held as a JSON array, which
+//! records where its elements start.
 //!
 //! Nothing is in effect before the first change, so a span of the absent key
 //! opens at the start of time and every instant lies in one.
@@ -23,13 +24,15 @@ use andromeda_ngsi_ld_vocabulary::keyword;
 use andromeda_postgresql_seaquery::{
     aggregate::{array_agg_ordered, rank},
     cast::cast,
-    literal::text_literal,
+    jsonb::to_jsonb,
+    literal::{int_literal, text_literal},
     open_instant::start_of_time,
     pg_array::{array_subscript, width_bucket},
+    pg_operator::PgBinaryOperator,
     pg_type::PostgresType,
     scalar_subquery::scalar_subquery,
 };
-use sea_query::{Alias, CommonTableExpression, Expr, Func, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr, UnionType, WindowStatement};
+use sea_query::{Alias, CommonTableExpression, Expr, ExprTrait, Func, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr, UnionType, WindowStatement};
 
 /// Column `opens_at`: the instant a key takes a value at.
 #[derive(Iden, Clone, Copy)]
@@ -105,7 +108,7 @@ impl KeySpans {
         read_once
             .expr_as(column(opens_at(), opens_at()), OpensAt)
             .expr_as(column(cast(place(), PostgresType::Integer), opens_at()), KeyPlace)
-            .expr_as(column(Expr::col((Span, KeyText)), place()), KeyText)
+            .expr_as(to_jsonb(column(Expr::col((Span, KeyText)), place())), KeyText)
             .expr_as(column(Expr::col((Span, KeyForm)), place()), KeyForm)
             .from_subquery(spans.take(), Span);
         CommonTableExpression::new()
@@ -125,7 +128,7 @@ impl KeySpans {
         let place = || Expr::col((alias.clone(), KeyPlace));
         GroupOfSpan {
             place: place(),
-            text: array_subscript(self.held(KeyText), place()),
+            text: self.held(KeyText).json_get_text(place().sub(int_literal(1))),
             form: array_subscript(self.held(KeyForm), place()),
         }
     }

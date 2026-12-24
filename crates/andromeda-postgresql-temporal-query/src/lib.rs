@@ -24,8 +24,9 @@ pub mod group_key_form;
 mod group_key_term;
 mod group_key_text;
 pub mod history;
-pub mod in_effect_order;
+mod in_effect_order;
 pub mod kept_counts;
+pub mod key_history;
 mod key_spans;
 mod language_map_order;
 mod listed_period_page;
@@ -50,6 +51,7 @@ mod stream_parts;
 mod stream_probes;
 pub mod structured_json;
 mod value_filters;
+mod value_in_effect;
 mod value_text;
 
 /// The statements that read a page whose streams can be cut.

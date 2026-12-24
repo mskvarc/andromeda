@@ -1,0 +1,11 @@
+---
+source: crates/andromeda-postgresql-temporal-query/src/in_effect_order.rs
+---
+SELECT
+  *
+FROM
+  "ahk"
+ORDER BY
+  "ahk"."has_value" DESC,
+  "ahk"."placed_at" DESC,
+  "ahk"."dataset_key" ASC

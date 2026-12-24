@@ -16,55 +16,45 @@
 //!   they add no key column. The reader supplies the identifier, and the service
 //!   that knows the types of every part names the type.
 //! - `scope` keys on the Scope in force at the row's instant
-//!   ([`crate::scope_in_force`]), by the span of the Scope history it lies in
-//!   ([`crate::key_spans`]). It is answered in the two columns of a
-//!   value-in-effect key.
+//!   ([`crate::scope_in_force`]) and an attribute on the value of it in effect
+//!   there ([`crate::value_in_effect`]), both by the span of the history the row
+//!   lies in ([`crate::key_spans`]).
 //! - A calendar or cyclic bucket keys on the instant the row carries on the
 //!   Temporal Property the term names, truncated or folded. That property may
 //!   be another than the axis of the query, and a row carrying none is keyed
 //!   `NULL`, the absent key.
-//! - A value-in-effect key correlates the attribute's value at each instant
-//!   through a `JOIN LATERAL` selecting the instance in effect there, as
-//!   [`crate::in_effect_order`] says. It
-//!   keys on the text its group is answered under ([`crate::group_key_text`]),
-//!   `@none` where no value is in effect, so the values of one key are
-//!   aggregated together and no key is answered twice. Beside the text it keys
-//!   on what that is answered as ([`crate::group_key_form`]), so the reader
-//!   refuses a value no one text stands for and compacts a vocabulary term. A
-//!   term the grouping names is keyed by its name ([`crate::group_key_term`]).
-//!   The instance in effect is chosen first and the path of the key applied to
-//!   it second ([`PathTarget`]): one holding nothing at the path is keyed
-//!   `@none`, whatever an older one holds there.
+//!
+//! A key in effect is the text its group is answered under
+//! ([`crate::group_key_text`]), `@none` where nothing is in effect, so the values
+//! of one key are aggregated together and no key is answered twice. Beside the
+//! text it is what that is answered as ([`crate::group_key_form`]), so the reader
+//! refuses a value no one text stands for and compacts a vocabulary term. A term
+//! the grouping names is keyed by its name ([`crate::group_key_term`]).
 
 use crate::{
     aggregation_group::PromotedGroupFacets,
     alias::Ah,
-    group_key_form::GroupKeyForm,
-    group_key_term::ValueKeyColumns,
-    group_key_text::or_absent_key,
-    in_effect_order::{in_effect_among, placed_on},
-    key_spans::GroupOfSpan,
-    scope_in_force::scope_spans,
+    key_spans::{GroupOfSpan, KeySpans},
+    scope_in_force::{scope_in_force, scope_spans},
+    value_in_effect::{ValueReading, value_in_effect, value_spans},
 };
-use andromeda_ngsi_ld_query::temporal::grouping::{
-    bucket_term::{BucketKind, BucketTerm},
-    compiled_grouping::{CompiledGroupKey, CompiledGrouping},
-    entity_member::EntityMember,
-    term_names::TermNames,
-    time_bucket::TimeBucket,
+use andromeda_ngsi_ld_query::temporal::{
+    grouping::{
+        bucket_term::{BucketKind, BucketTerm},
+        compiled_grouping::{CompiledGroupKey, CompiledGrouping},
+        entity_member::EntityMember,
+        time_bucket::TimeBucket,
+    },
+    window::TemporalWindow,
 };
 use andromeda_postgresql_query::{
-    history_source::{HistoryBranch, HistoryOf, attribute_rows::attribute_rows, axis::axis_column},
-    q_predicate::{path_target::PathTarget, resolved_filter::ResolvedTerm},
+    history_source::{HistoryBranch, HistoryOf, axis::axis_column},
+    q_predicate::resolved_filter::ResolvedTerm,
     query_names::QueryNames,
 };
 use andromeda_postgresql_schema::temporal::AttributeHistory;
-use andromeda_postgresql_seaquery::{
-    date_field::{date_part, date_trunc},
-    literal::false_literal,
-};
-use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
-use sea_query::{Alias, Expr, ExprTrait, Func, JoinType, Query, SelectStatement, SimpleExpr};
+use andromeda_postgresql_seaquery::date_field::{date_part, date_trunc};
+use sea_query::{Alias, CommonTableExpression, Expr, SelectStatement, SimpleExpr};
 
 /// Which facets an `aggrGroupBy` promotes to group keys, for the mixed-group
 /// guard, computed from the grouping alone so the SQL builder and the reader
@@ -106,15 +96,9 @@ fn group_key_form_alias(index: usize) -> Alias {
     Alias::new(group_key_form_column(index))
 }
 
-/// The alias the value in effect or the span of the Scope term `index` keys on is
-/// joined under.
-fn value_key_alias(index: usize) -> Alias {
+/// The alias the span of the key in effect term `index` names is joined under.
+fn key_in_effect_alias(index: usize) -> Alias {
     Alias::new(format!("gk{index}"))
-}
-
-/// The attribute-history alias inside term `index`'s value-in-effect lateral.
-fn value_key_history_alias(index: usize) -> Alias {
-    Alias::new(format!("ahk{index}"))
 }
 
 /// The Postgres `date_trunc`/`date_part` field a calendar or cyclic bucket names.
@@ -136,16 +120,9 @@ const fn bucket_field(bucket: BucketTerm) -> &'static str {
 /// period, so a group's periods stay contiguous. A term that adds no key
 /// column (`datasetId`, `id`, `type`) returns none.
 ///
-/// A grouping by the Scope reads the CTE [`crate::scope_in_force`] names, which
-/// the statement around the aggregation states.
-pub fn apply_grouping(
-    select: &mut SelectStatement,
-    grouping: &CompiledGrouping,
-    axis: AttributeHistory,
-    branch: &HistoryBranch,
-    of: &HistoryOf,
-    names: &QueryNames,
-) -> Vec<SimpleExpr> {
+/// The keys in effect at an instant of `axis` are read of the CTEs
+/// [`keys_in_effect`] states, which the statement around the aggregation carries.
+pub(crate) fn apply_grouping(select: &mut SelectStatement, grouping: &CompiledGrouping, axis: AttributeHistory) -> Vec<SimpleExpr> {
     let mut keys = Vec::with_capacity(grouping.keys().len());
     for (index, key) in grouping.keys().iter().enumerate() {
         match key {
@@ -154,11 +131,7 @@ pub fn apply_grouping(
                 // one type. None adds a key column; the value is supplied to the
                 // rows read back.
             }
-            CompiledGroupKey::Member(EntityMember::Scope) => {
-                let GroupOfSpan { place, text, form } = scope_spans().join(select, &value_key_alias(index), Expr::col((Ah, axis)));
-                select.expr_as(text, group_key_alias(index)).expr_as(form, group_key_form_alias(index));
-                keys.push(place);
-            }
+            CompiledGroupKey::Member(EntityMember::Scope) => keys.push(join_key_in_effect(select, index, &scope_spans(), axis)),
             CompiledGroupKey::Member(EntityMember::UnitCode) => keys.push(Expr::col((Ah, AttributeHistory::UnitCodeId))),
             CompiledGroupKey::Bucket(TimeBucket { timeproperty, term }) => {
                 let instant = Expr::col((Ah, axis_column(*timeproperty)));
@@ -169,91 +142,57 @@ pub fn apply_grouping(
                 select.expr_as(expr.clone(), group_key_alias(index));
                 keys.push(expr);
             }
-            CompiledGroupKey::Value(key) => {
-                let in_effect = InEffect {
-                    path: ResolvedTerm::of(&key.reading, names),
-                    axis,
-                    term_names: grouping.term_names(),
-                };
-                let key = join_value_in_effect(select, index, &in_effect, branch, of);
-                keys.extend(project_key_in_effect(select, index, key));
-            }
+            CompiledGroupKey::Value(_) => keys.push(join_key_in_effect(select, index, &value_spans(index), axis)),
         }
     }
     keys
 }
 
-/// Project the text and the form of `key`, which is SQL `NULL` at an instant no
-/// value is in effect at, as term `index`, and answer the two columns to group by.
-fn project_key_in_effect(select: &mut SelectStatement, index: usize, key: ValueKeyColumns) -> [SimpleExpr; 2] {
-    let text = or_absent_key(key.text);
-    let form: SimpleExpr = Func::coalesce([key.form, GroupKeyForm::Text.literal()]).into();
-    select
-        .expr_as(text.clone(), group_key_alias(index))
-        .expr_as(form.clone(), group_key_form_alias(index));
-    [text, form]
+/// Join the span of `spans` each aggregated row lies in, project the text and the
+/// form of its key as term `index`, and answer what to group by.
+fn join_key_in_effect(select: &mut SelectStatement, index: usize, spans: &KeySpans, axis: AttributeHistory) -> SimpleExpr {
+    let GroupOfSpan { place, text, form } = spans.join(select, &key_in_effect_alias(index), Expr::col((Ah, axis)));
+    select.expr_as(text, group_key_alias(index)).expr_as(form, group_key_form_alias(index));
+    place
 }
 
-/// What one value key reads at each aggregated instant.
-struct InEffect<'k> {
-    /// The path of the key with its names resolved, `None` when one of them was
-    /// never recorded.
-    path: Option<ResolvedTerm<'k>>,
-    /// The Temporal Property an instance is in effect on.
-    axis: AttributeHistory,
-    /// The vocabulary terms keyed by their name.
-    term_names: &'k TermNames,
-}
-
-/// Join the value in effect at each aggregated instant for one value key, and
-/// answer the key it gives the row.
-///
-/// Reads the history of the aggregated entity, which `of` names: the instances of
-/// the key attribute placed not after the aggregated row, of which the one in
-/// effect keys it. The key and its form are SQL `NULL` at an instant no value is in
-/// effect at, and where the instance holds nothing at the path.
-fn join_value_in_effect(
-    select: &mut SelectStatement,
-    index: usize,
-    InEffect { path, axis, term_names }: &InEffect<'_>,
+/// The CTEs that hold what each key of `grouping` in effect at an instant is in
+/// `window`, read once for the Entity `of` names.
+pub(crate) fn keys_in_effect(
+    grouping: &CompiledGrouping,
     branch: &HistoryBranch,
     of: &HistoryOf,
-) -> ValueKeyColumns {
-    let (path, axis) = (path.as_ref(), *axis);
-    let history = value_key_history_alias(index);
-    let target = path.and_then(PathTarget::below_the_row);
-    let row = if target.is_some() { PathTarget::row_alias() } else { history.clone() };
-    // A name the dictionary never keyed was never written, so nothing is in
-    // effect at the path anywhere.
-    let of_attribute = path.map_or_else(false_literal, |path| {
-        Expr::col((row.clone(), HistoryGrain::AttributeNameKey)).eq(path.attribute().get())
+    window: TemporalWindow,
+    names: &QueryNames,
+) -> Vec<CommonTableExpression> {
+    let scope = grouping.keys_on_the_scope().then(|| scope_in_force(branch, of, window));
+    let values = grouping.keys().iter().enumerate().filter_map(|(index, key)| match key {
+        CompiledGroupKey::Value(key) => {
+            let reading = ValueReading {
+                path: ResolvedTerm::of(&key.reading, names),
+                term_names: grouping.term_names(),
+            };
+            Some(value_in_effect(index, &reading, branch, of, window))
+        }
+        CompiledGroupKey::Member(_) | CompiledGroupKey::Bucket(_) => None,
     });
-    let mut earlier = Query::select();
-    earlier
-        .from(attribute_rows(branch, of, row.clone()))
-        .and_where(of_attribute)
-        .and_where(placed_on(row.clone(), axis).lte(Expr::col((Ah, axis))));
-    let in_effect = in_effect_among(earlier, &row, axis);
-    let mut lateral = match target {
-        Some(target) => Query::select().from_subquery(target.read_from(in_effect), history.clone()).to_owned(),
-        None => in_effect,
-    };
-    let key = ValueKeyColumns::of(history, term_names);
-    lateral.expr_as(key.text, group_key_alias(index)).expr_as(key.form, group_key_form_alias(index));
-    select.join_lateral(JoinType::LeftJoin, lateral.take(), value_key_alias(index), SimpleExpr::from(true));
-    ValueKeyColumns {
-        text: Expr::col((value_key_alias(index), group_key_alias(index))),
-        form: Expr::col((value_key_alias(index), group_key_form_alias(index))),
-    }
+    scope.into_iter().chain(values).collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::{aggregation_grouping::apply_grouping, alias::Ah};
+    use crate::{
+        aggregation_grouping::{apply_grouping, keys_in_effect},
+        alias::Ah,
+    };
+    use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
     use andromeda_ngsi_ld_query::{
         filter::{language_matching::LanguageMatching, value_path::ValuePath},
         name_stage::Written,
-        temporal::grouping::compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
+        temporal::{
+            grouping::compiled_grouping::{CompiledGroupKey, CompiledGrouping, ValueKey},
+            window::TemporalWindow,
+        },
     };
     use andromeda_postgresql_query::{
         history_source::{HistoryBranch, HistoryOf},
@@ -262,7 +201,7 @@ mod tests {
     use andromeda_postgresql_schema::temporal::AttributeHistory;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
-    use sea_query::{Alias, Expr, Query, SelectStatement};
+    use sea_query::{Alias, Expr, Query, SelectStatement, WithClause};
 
     /// Rows grouped by the values at `paths` of the history of one Entity, over
     /// a dictionary holding `address`, `city` and `speed`.
@@ -279,17 +218,16 @@ mod tests {
             ),
             ..QueryNames::default()
         };
+        let grouping = CompiledGrouping::new(keys.collect());
         let mut select = Query::select();
         select.from_as(Alias::new("rows"), Ah);
-        let group_by = apply_grouping(
-            &mut select,
-            &CompiledGrouping::new(keys.collect()),
-            AttributeHistory::ObservedAt,
-            &HistoryBranch::live_recorded(),
-            &HistoryOf::Entity(Expr::val("urn:ngsi-ld:Van:1")),
-            &names,
-        );
-        select.add_group_by(group_by);
+        let group_by = apply_grouping(&mut select, &grouping, AttributeHistory::ObservedAt);
+        let window = TemporalWindow::builder().timeproperty(TimeProp::Observed).build();
+        let of = HistoryOf::Entity(Expr::val("urn:ngsi-ld:Van:1"));
+        let read_once = keys_in_effect(&grouping, &HistoryBranch::live_recorded(), &of, window, &names)
+            .into_iter()
+            .fold(WithClause::new(), |mut with, key| with.cte(key).to_owned());
+        select.add_group_by(group_by).with_cte(read_once);
         select
     }
 
@@ -301,8 +239,8 @@ mod tests {
         );
     }
 
-    /// The limit stays on the instance in effect, below the path: an older
-    /// instance holding the member keys nothing.
+    /// The path is read of what stands, whether it holds anything there or not: an
+    /// older instance holding the member keys nothing.
     #[test]
     fn a_path_is_applied_to_the_one_instance_in_effect() {
         assert_statement_snapshot!(

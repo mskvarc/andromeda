@@ -12,9 +12,11 @@ WITH
       ORDER BY
         "span"."opens_at"
     ) AS "key_place",
-    array_agg("span"."key_text"
-      ORDER BY
-        "span"."key_place") AS "key_text",
+    to_jsonb(
+      array_agg("span"."key_text"
+        ORDER BY
+          "span"."key_place")
+    ) AS "key_text",
     array_agg("span"."key_form"
       ORDER BY
         "span"."key_place") AS "key_form"
@@ -566,13 +568,11 @@ FROM
       MAX("ah"."unit_code_id") AS "unit_code_id_highest",
       BOOL_OR("ah"."unit_code_id" IS NULL) AS "any_unitless",
       (
-        (
-          SELECT
-            "key_text"
-          FROM
-            "scope_in_force"
-        )
-      )["gk0"."key_place"] AS "group_key_0",
+        SELECT
+          "key_text"
+        FROM
+          "scope_in_force"
+      ) ->> ("gk0"."key_place" - (1)) AS "group_key_0",
       (
         (
           SELECT
