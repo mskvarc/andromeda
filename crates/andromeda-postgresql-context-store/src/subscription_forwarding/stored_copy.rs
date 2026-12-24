@@ -10,12 +10,14 @@ use andromeda_subscription_forwarding::{
     mapping::RecordedCopy,
     redirect_ledger::DebtKey,
 };
+use chrono::{DateTime, Utc};
 use enumset::EnumSet;
 
 /// The remote identifier of a copy, the members its source may hold, the key of
-/// its debt, the registration of its claim and the replacement that claim names,
-/// as the read of one copy returns them.
-pub(crate) type CopyRow = (String, Option<Vec<String>>, Option<i64>, Option<String>, Option<String>);
+/// its debt, the registration of its claim, the replacement that claim names and
+/// since when the source has refused the claimed copy, as the read of one copy
+/// returns them.
+pub(crate) type CopyRow = (String, Option<Vec<String>>, Option<i64>, Option<String>, Option<String>, Option<DateTime<Utc>>);
 
 /// Parse a stored identifier back into a URI.
 pub(crate) fn uri(raw: &str) -> Result<Identifier, SubscriptionForwardingError> {
@@ -47,7 +49,7 @@ fn held_members(names: Option<Vec<String>>) -> Result<EnumSet<CopyMember>, Subsc
 }
 
 /// The copy one row holds.
-pub(crate) fn recorded_copy((remote, held, debt, claimed_at, replacement): CopyRow) -> Result<RecordedCopy, SubscriptionForwardingError> {
+pub(crate) fn recorded_copy((remote, held, debt, claimed_at, replacement, refused_since): CopyRow) -> Result<RecordedCopy, SubscriptionForwardingError> {
     Ok(RecordedCopy {
         remote: uri(&remote)?,
         held: held_members(held)?,
@@ -57,6 +59,7 @@ pub(crate) fn recorded_copy((remote, held, debt, claimed_at, replacement): CopyR
             (Some(_), None) => Some(OpenClaim::Recorded),
             (None, _) => None,
         },
+        refused_since,
     })
 }
 
@@ -72,9 +75,9 @@ mod tests {
     /// deletes every one the subscription lacks.
     #[test]
     fn a_copy_whose_members_are_not_known_may_hold_every_one() {
-        let known = recorded_copy((REMOTE.to_owned(), Some(vec!["q".to_owned(), "expiresAt".to_owned()]), None, None, None)).expect("a readable row");
+        let known = recorded_copy((REMOTE.to_owned(), Some(vec!["q".to_owned(), "expiresAt".to_owned()]), None, None, None, None)).expect("a readable row");
         pretty_assertions::assert_eq!(known.held, CopyMember::Q | CopyMember::ExpiresAt);
-        let unknown = recorded_copy((REMOTE.to_owned(), None, None, None, None)).expect("a readable row");
+        let unknown = recorded_copy((REMOTE.to_owned(), None, None, None, None, None)).expect("a readable row");
         pretty_assertions::assert_eq!(unknown.held, EnumSet::all());
     }
 
@@ -87,6 +90,7 @@ mod tests {
                 Some(7),
                 claimed_at.map(ToOwned::to_owned),
                 replacement.map(ToOwned::to_owned),
+                None,
             ))
             .expect("a readable row")
             .claim

@@ -95,6 +95,10 @@ mod tests {
             });
             Box::pin(async {})
         }
+
+        fn moved(self: Arc<Self>, _left: RemovedRegistration) -> BoxFuture<'static, ()> {
+            panic!("a deletion moves no registration")
+        }
     }
 
     fn forwarded_copy() -> Identifier {

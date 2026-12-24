@@ -1,0 +1,28 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/claim_statements.rs
+---
+INSERT INTO
+  "forwarded_subscription_placements" (
+    "local_subscription_key",
+    "lease_until",
+    "registration_id"
+  )
+SELECT
+  "local_subscription_key",
+  NOW(),
+  "registration_id"
+FROM
+  "forwarded_subscriptions"
+WHERE
+  "registration_id" = $1
+ORDER BY
+  "local_subscription_key" ASC
+ON CONFLICT
+  ("local_subscription_key", "registration_id")
+DO UPDATE SET
+  "lease_until" = "excluded"."lease_until",
+  "refused_since" = "excluded"."refused_since",
+  "debt_key" = "excluded"."debt_key",
+  "postponements" = "excluded"."postponements",
+  "replacement_subscription_id" = "excluded"."replacement_subscription_id"
+1: String 'urn:ngsi-ld:ContextSourceRegistration:b'

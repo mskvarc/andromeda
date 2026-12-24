@@ -18,11 +18,11 @@ use ngsi_ld::{
     subscription::{Endpoint, NotificationParams, Subscription},
 };
 
-/// Pins: Create Subscription over a matching registration whose source answers the copy 403 answers 201, and the
+/// Pins: Create Subscription over a matching registration whose source answers the copy 400 answers 201, and the
 /// source is then sent one deletion, of the copy it was sent, and no further copy
 /// Clause: 5.8.1.4, 5.8.5.4
-/// Recorded: a source can refuse a copy it holds from an earlier request that got no answer, since credentials are
-/// checked before the id is looked up, so Andromeda deletes there what it refused
+/// Recorded: a source can refuse a copy it holds from an earlier request that got no answer, since the body is checked
+/// before the id is looked up, so Andromeda deletes there what it refused
 #[gtest]
 #[tokio::test]
 async fn n_sub_cre_7596_a_source_that_refuses_a_copy_is_asked_to_delete_it() -> Result<()> {
@@ -33,7 +33,7 @@ async fn n_sub_cre_7596_a_source_that_refuses_a_copy_is_asked_to_delete_it() -> 
     let vehicle_type = namespace.entity_type("Vehicle")?;
     let subscription_id = namespace.subscription_id(1)?;
     source
-        .answer(Method::POST, "/s1/ngsi-ld/v1/subscriptions", source_answer::status(StatusCode::FORBIDDEN))
+        .answer(Method::POST, "/s1/ngsi-ld/v1/subscriptions", source_answer::status(StatusCode::BAD_REQUEST))
         .await?;
     let deletions = SourceRequest::matching(Method::DELETE, "/s1/ngsi-ld/v1/subscriptions/.+");
     source.answer_when(deletions, source_answer::status(StatusCode::NOT_FOUND)).await?;

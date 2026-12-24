@@ -33,6 +33,7 @@ use sea_query::{
     ExprTrait,
     InsertStatement,
     JoinType,
+    LockType,
     OnConflict,
     Query,
     SelectStatement,
@@ -71,16 +72,38 @@ pub(crate) fn companion_state((companion, origin_unknown_since, encountered, deb
     })
 }
 
-/// Record `companion` as the companion of `local`, in place of the one it had.
-///
-/// A URI no subscription carries resolves to NULL, which the key columns
-/// refuse, so a link naming a missing subscription fails.
+/// The local subscription `local`, held against its deletion until the transaction
+/// ends, for a row about it to be written from. A row is so written of one that
+/// exists and none of one a deletion has taken meanwhile.
+fn held_subscription(local: &Identifier) -> SelectStatement {
+    Query::select()
+        .column(Subscriptions::SubscriptionKey)
+        .from(Subscriptions::Table)
+        .and_where(Expr::col(Subscriptions::Id).eq(local.as_str()))
+        .lock(LockType::KeyShare)
+        .to_owned()
+}
+
+/// Link the subscription of the surrogate key `companion`, just inserted, to the
+/// `local` it mirrors. No row is written when no subscription carries `local`. It
+/// fails when one is linked already: a second step creates none beside it.
+pub(crate) fn link_created_statement(local: &Identifier, companion: i64) -> Result<InsertStatement, SeaQueryError> {
+    let mut insert = Query::insert();
+    insert
+        .into_table(SubscriptionCompanions::Table)
+        .columns([SubscriptionCompanions::LocalSubscriptionKey, SubscriptionCompanions::CompanionSubscriptionKey])
+        .select_from(held_subscription(local).expr(Expr::val(companion)).to_owned())?;
+    Ok(insert)
+}
+
+/// Record `companion` as the companion of `local`, in place of the one it had. No
+/// row is written when no subscription carries `local`.
 pub(crate) fn link_companion_statement(local: &Identifier, companion: &Identifier) -> Result<InsertStatement, SubscriptionForwardingError> {
     let mut insert = Query::insert();
     insert
         .into_table(SubscriptionCompanions::Table)
         .columns([SubscriptionCompanions::LocalSubscriptionKey, SubscriptionCompanions::CompanionSubscriptionKey])
-        .values([scalar_subquery(subscription_key_of(local)), scalar_subquery(subscription_key_of(companion))])
+        .select_from(held_subscription(local).expr(scalar_subquery(subscription_key_of(companion))).to_owned())
         .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?
         .on_conflict(
             OnConflict::column(SubscriptionCompanions::LocalSubscriptionKey)
@@ -101,7 +124,7 @@ pub(crate) fn owe_linked_statement(local: &Identifier) -> Result<InsertStatement
             SubscriptionCompanionRedirects::LocalSubscriptionKey,
             SubscriptionCompanionRedirects::RedirectDueAt,
         ])
-        .values([scalar_subquery(subscription_key_of(local)), after_the_step()])
+        .select_from(held_subscription(local).expr(after_the_step()).to_owned())
         .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?
         .on_conflict(OnConflict::column(SubscriptionCompanionRedirects::LocalSubscriptionKey).do_nothing().to_owned())
         .returning_col(SubscriptionCompanionRedirects::DebtKey);
@@ -197,6 +220,7 @@ mod tests {
         companion_of_statement,
         companion_state,
         link_companion_statement,
+        link_created_statement,
         local_of_companion_statement,
         owe_linked_statement,
         record_encountered_statement,
@@ -218,6 +242,14 @@ mod tests {
     /// The chain of `hops`.
     fn through(hops: &[&str]) -> Via {
         Via::from_elements(hops).expect("readable hops").expect("a chain")
+    }
+
+    #[test]
+    fn a_companion_is_linked_by_its_creation_to_a_subscription_without_one() {
+        assert_statement_snapshot!(
+            "companion-link-a-companion-is-linked-by-its-creation-to-a-subscription-without-one",
+            link_created_statement(&local(), 7).expect("the link builds")
+        );
     }
 
     #[test]

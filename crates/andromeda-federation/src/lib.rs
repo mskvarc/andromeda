@@ -68,6 +68,8 @@ pub mod federation_operation_unsupported;
 /// A fixed in-memory registration store for the forwarding tests.
 #[cfg(test)]
 mod fixed_registration_store;
+/// How long a forward waits for the answer of a context source.
+pub mod forward_deadline;
 /// The query a forwarded batch entity query sends (clause 6.23).
 mod forwarded_batch_query;
 /// What a forwarded write carries: the admitted content.
@@ -279,7 +281,6 @@ use crate::{
 use andromeda_configuration::schema::federation::{FederationConfig, query::SplitEntitiesDefault};
 use andromeda_http_headers::{received_protocol::ReceivedProtocol, via::Via};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
-use andromeda_ngsi_ld_lexicon::positive_milliseconds::PositiveMilliseconds;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_registration::{
     registration_census::RegistrationCensus,
@@ -434,17 +435,6 @@ impl FederationService {
     /// incoming `Via` chain or by leading back into this tenant.
     pub(crate) fn registration_loops(&self, registration: &ContextSourceRegistration, incoming_via: Option<&Via>) -> bool {
         self.local.closed_by(registration, incoming_via)
-    }
-
-    /// The deadline a forwarded request to `registration` gets: its
-    /// `management.timeout` (clause 5.2.34) or the configured default.
-    pub(crate) fn timeout_for(&self, registration: &ContextSourceRegistration) -> Duration {
-        registration
-            .access
-            .management
-            .as_ref()
-            .and_then(|management| management.timeout.as_ref())
-            .map_or(self.default_timeout, PositiveMilliseconds::as_duration)
     }
 }
 

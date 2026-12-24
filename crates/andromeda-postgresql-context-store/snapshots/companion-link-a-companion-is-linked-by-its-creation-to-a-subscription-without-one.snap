@@ -1,0 +1,18 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/companion_link.rs
+---
+INSERT INTO
+  "subscription_companions" (
+    "local_subscription_key",
+    "companion_subscription_key"
+  )
+SELECT
+  "subscription_key",
+  $1
+FROM
+  "subscriptions"
+WHERE
+  "id" = $2
+FOR KEY SHARE
+1: BigInt 7
+2: String 'urn:ngsi-ld:Subscription:local'

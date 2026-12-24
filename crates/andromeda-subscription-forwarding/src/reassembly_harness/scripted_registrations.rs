@@ -147,6 +147,10 @@ impl RegistrationDirectory for ScriptedRegistrations {
         Ok(self.held().into_iter().chain([self.sender.clone()]).find(|registration| registration.id == *id))
     }
 
+    async fn get_active(&self, ids: &[Identifier]) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+        Ok(self.held().into_iter().filter(|registration| ids.contains(&registration.id)).collect())
+    }
+
     /// Pages through the fixed list, which a scene names in identifier order.
     async fn find_all_active(&self, after: Option<&Identifier>, limit: u32) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
         self.pages_read.fetch_add(1, Ordering::SeqCst);
@@ -172,6 +176,12 @@ impl RegistrationRouting for ScriptedRegistrations {
         let matching = self.held();
         self.matched.pass().await;
         Ok(matching)
+    }
+
+    async fn find_matching_identifiers(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<Identifier>, RegistrationError> {
+        let mut identifiers: Vec<Identifier> = self.find_matching(preselect).await?.into_iter().map(|registration| registration.id).collect();
+        identifiers.sort_unstable_by(|one, other| one.as_str().cmp(other.as_str()));
+        Ok(identifiers)
     }
 
     async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {

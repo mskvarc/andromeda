@@ -15,9 +15,11 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use chrono::{TimeDelta, Utc};
+use futures::future::join;
 use sonic_rs::{JsonValueTrait, Value, json};
 use std::time::Duration;
-use tokio::time::timeout;
+use tokio::{task::yield_now, time::timeout};
 use wiremock::ResponseTemplate;
 
 /// The registration of the source the copy is placed at.
@@ -28,7 +30,7 @@ const SOURCE: &str = "urn:ngsi-ld:ContextSourceRegistration:resumed";
 const CUT_OFF_AFTER: Duration = Duration::from_millis(200);
 
 /// The forwarding timeout of a registration whose source answers late.
-const FORWARDING_TIMEOUT: Duration = Duration::from_millis(200);
+const FORWARDING_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// A scene whose registration store holds `registrations`.
 async fn scene_keeping(registrations: Vec<ContextSourceRegistration>) -> ReassemblyScene {
@@ -332,4 +334,131 @@ async fn a_copy_that_never_reached_its_source_stays_claimed_until_the_source_is_
 
     pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed]);
     pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled);
+}
+
+/// A source loads the `@context` of a copy before it stores it, and a deletion
+/// can overtake that. Its answer that it holds none counts once the request that
+/// placed the copy can't arrive any more.
+#[tokio::test]
+async fn a_copy_withdrawn_while_it_may_be_on_its_way_is_deleted_until_it_can_no_longer_arrive() {
+    let source = SubscribingSource::start_scripted(
+        &identifier(SOURCE),
+        ResponseTemplate::new(201),
+        ResponseTemplate::new(204),
+        ResponseTemplate::new(404),
+    )
+    .await;
+    let scene = scene_keeping(vec![source.stored()]).await;
+    cut_off_placement(&scene, &source.stored()).await;
+    let claimed = first_claimed(&scene);
+
+    scene.store_local(&json!({"localOnly": true}));
+    scene.update().await;
+    pretty_assertions::assert_eq!(source.deleted().await.len(), 1);
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), vec![claimed], "the copy may still arrive");
+
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
+    pretty_assertions::assert_eq!(source.deleted().await.len(), 2);
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), Vec::<Identifier>::new());
+}
+
+/// The record can be gone, and its deletion over, before the request that placed
+/// the copy ends without an answer. The source may hold it from then on, so it is
+/// owed its deletion once more.
+#[tokio::test]
+async fn a_copy_whose_record_went_while_it_was_sent_is_owed_its_deletion() {
+    let source = SubscribingSource::start_answering(&identifier(SOURCE), InTurn::new(late_acceptance(), already_exists())).await;
+    let registration = source.stored_timing_out_after(FORWARDING_TIMEOUT);
+    let scene = scene_keeping(vec![registration.clone()]).await;
+
+    let (placed, ()) = join(scene.place_at(&registration), async {
+        while scene.maps().claimed().is_empty() {
+            yield_now().await;
+        }
+        scene.maps().forget(&identifier(SOURCE));
+    })
+    .await;
+
+    placed.expect("the placement ends");
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), vec![first_claimed(&scene)]);
+}
+
+/// Credentials that ran out and a gateway without its source say nothing of the
+/// copy, so a first one refused for either is sent again under its identifier.
+#[tokio::test]
+async fn a_first_copy_refused_for_a_reason_that_can_pass_is_sent_again() {
+    for status in [401, 403, 404] {
+        let source = SubscribingSource::start_answering(&identifier(SOURCE), InTurn::new(ResponseTemplate::new(status), ResponseTemplate::new(201))).await;
+        let scene = scene_keeping(vec![source.stored()]).await;
+
+        scene.place_at(&source.stored()).await.expect("the placement ends");
+        let claimed = first_claimed(&scene);
+        pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Claimed, "{status}");
+
+        scene.maps().make_due();
+        scene.settle_overdue().await.expect("the pass runs");
+        pretty_assertions::assert_eq!(placed_ids(&source).await, vec![claimed.clone(), claimed], "{status}");
+        pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled, "{status}");
+        pretty_assertions::assert_eq!(source.deleted().await, Vec::<String>::new(), "{status}");
+    }
+}
+
+/// A day of the same refusal is a verdict. The source may hold the copy from an
+/// earlier send, so it is asked to delete it.
+#[tokio::test]
+async fn a_first_copy_refused_for_a_day_is_given_up() {
+    let source = SubscribingSource::start_answering(&identifier(SOURCE), ResponseTemplate::new(403)).await;
+    let scene = scene_keeping(vec![source.stored()]).await;
+    scene.place_at(&source.stored()).await.expect("the placement ends");
+
+    for (since, stands) in [
+        (TimeDelta::hours(23), PlacementStanding::Claimed),
+        (TimeDelta::hours(25), PlacementStanding::Absent),
+    ] {
+        scene.maps().refused_since(&identifier(SOURCE), Utc::now() - since);
+        scene.maps().make_due();
+        scene.settle_overdue().await.expect("the pass runs");
+        pretty_assertions::assert_eq!(placement(&scene), stands, "refused for {since}");
+    }
+    pretty_assertions::assert_eq!(source.deleted().await.len(), 1);
+}
+
+/// A notification under a copy shows that its source holds it, though the answer
+/// to its placement never came. A refusal of the copy sent again would end it.
+#[tokio::test]
+async fn a_notification_settles_the_placement_of_the_copy_it_comes_under() {
+    let source = SubscribingSource::start(&identifier(SOURCE)).await;
+    let mut scene = scene_keeping(vec![source.stored()]).await;
+    cut_off_placement(&scene, &source.stored()).await;
+
+    scene
+        .post(&notification_under(&first_claimed(&scene)))
+        .await
+        .expect("the notification is handled");
+
+    pretty_assertions::assert_eq!(placement(&scene), PlacementStanding::Settled);
+    assert!(scene.delivered().await.is_some(), "the notification is relayed");
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
+    pretty_assertions::assert_eq!(placed_ids(&source).await, Vec::<Identifier>::new());
+}
+
+/// A step that waits for its source holds the copy for as long. The pass has
+/// other copies to see to, so it leaves this one due.
+#[tokio::test]
+async fn a_pass_leaves_a_copy_a_step_holds_alone() {
+    let source = SubscribingSource::start(&identifier(SOURCE)).await;
+    let scene = scene_keeping(vec![source.stored()]).await;
+    cut_off_placement(&scene, &source.stored()).await;
+    scene.maps().make_due();
+
+    timeout(Duration::from_secs(20), scene.settle_overdue_beside_a_step_at(&identifier(SOURCE)))
+        .await
+        .expect("the pass doesn't wait for the step")
+        .expect("the pass runs");
+    pretty_assertions::assert_eq!(placed_ids(&source).await, Vec::<Identifier>::new());
+
+    scene.settle_overdue().await.expect("the pass runs");
+    pretty_assertions::assert_eq!(placed_ids(&source).await, vec![first_claimed(&scene)]);
 }

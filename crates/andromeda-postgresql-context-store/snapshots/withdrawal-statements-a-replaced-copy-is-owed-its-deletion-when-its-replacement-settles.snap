@@ -5,12 +5,14 @@ INSERT INTO
   "withdrawn_subscription_copies" (
     "registration_id",
     "remote_subscription_id",
-    "withdrawal_due_at"
+    "withdrawal_due_at",
+    "may_arrive_until"
   )
 SELECT
   "forwarded_subscriptions"."registration_id",
   "forwarded_subscriptions"."remote_subscription_id",
-  CURRENT_TIMESTAMP + (make_interval(secs => $1))
+  CURRENT_TIMESTAMP + (make_interval(secs => $1)),
+  CAST(NULL AS timestamptz)
 FROM
   "forwarded_subscriptions"
   INNER JOIN "forwarded_subscription_placements" ON "forwarded_subscription_placements"."local_subscription_key" = "forwarded_subscriptions"."local_subscription_key"

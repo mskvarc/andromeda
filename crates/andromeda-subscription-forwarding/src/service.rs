@@ -16,6 +16,7 @@ use andromeda_federation::FederationService;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_registration::store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting};
+use andromeda_retry::{retry_delay::RetryDelay, tokio_retry_delay::TokioRetryDelay};
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     lifecycle::SubscriptionService,
@@ -66,11 +67,16 @@ pub struct SubscriptionForwardingService {
     /// JSON-LD processing for the entities re-assembled.
     pub(crate) engine: JsonLdEngine,
     /// How long a copy placement holds its claim before the background pass
-    /// takes it for abandoned and sends the copy again. It outlasts every
-    /// placement still under way.
+    /// takes it for abandoned and sends the copy again. A placement whose
+    /// registration lets it take longer is held by its step, which the pass does
+    /// not disturb.
     pub(crate) placement_lease: Duration,
     /// Runs the steps a request or a notification calls for apart from it.
     pub(crate) steps: Arc<dyn StepRunner>,
+    /// Waits between the attempts at what the source a registration stopped naming
+    /// still holds.
+    #[builder(default = Arc::new(TokioRetryDelay))]
+    pub(crate) left_copy_delay: Arc<dyn RetryDelay>,
     /// Where the last pass stopped on its way over the sources.
     #[builder(default = WalkPosition::default(), setter(skip))]
     pub(crate) walk_position: WalkPosition,
@@ -80,7 +86,10 @@ pub struct SubscriptionForwardingService {
     /// what the other is changing. It reaches no context source.
     ///
     /// A pool entry exists only while a step holds or awaits it. One broker
-    /// serves a tenant database, so the lock is per process.
+    /// serves a tenant database. A tenant that is unloaded and loaded again has two
+    /// runtimes for a moment, each with a lock of its own, and the store keeps
+    /// their steps apart then: a copy has one record and a subscription one
+    /// companion.
     #[builder(default = LockPool::new(), setter(skip))]
     pub(crate) lifecycle_steps: LockPool<Identifier>,
     /// One lock per copy, named by its local subscription and its registration,

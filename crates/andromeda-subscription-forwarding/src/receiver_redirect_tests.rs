@@ -35,7 +35,7 @@ const PLACED: &str = "urn:ngsi-ld:Subscription:placed-before-the-change";
 const CURRENT_RECEIVER: &str = "http://broker.example:1056/ngsi-ld/andromeda/v1/notifications";
 
 /// The forwarding timeout of a registration whose source answers late.
-const FORWARDING_TIMEOUT: Duration = Duration::from_millis(200);
+const FORWARDING_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// The copy the source took before the receiver changed.
 fn placed() -> ForwardedCopy {

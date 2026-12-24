@@ -269,6 +269,14 @@ impl SubscriptionId {
         SubscriptionId::forwarded_around(Uuid::new_v4())
     }
 
+    /// What every identifier [`SubscriptionId::mint_forwarded`] mints begins
+    /// with, a random version 4 UUID in its hyphenated form following it: for a
+    /// store that mints one for each of many rows in one statement.
+    #[must_use]
+    pub fn forwarded_prefix() -> String {
+        format!("urn:ngsi-ld:{}:{FORWARDED_SUBSCRIPTION_MARKER}", SubscriptionId::KIND)
+    }
+
     /// The forwarded-subscription identifier whose local id carries `uuid`.
     fn forwarded_around(uuid: Uuid) -> Result<SubscriptionId, SubscriptionIdParseError> {
         SubscriptionId::around_local_id(&format!("{FORWARDED_SUBSCRIPTION_MARKER}{}", uuid.hyphenated()))
@@ -502,8 +510,9 @@ mod tests {
     #[test]
     fn a_forwarded_subscription_identifier_keeps_a_single_local_id() {
         let id = SubscriptionId::mint_forwarded().expect("a forwarded identifier").to_string();
+        pretty_assertions::assert_eq!(SubscriptionId::forwarded_prefix(), "urn:ngsi-ld:Subscription:forwarded-");
         let local_id = id
-            .strip_prefix("urn:ngsi-ld:Subscription:forwarded-")
+            .strip_prefix(&SubscriptionId::forwarded_prefix())
             .expect("the forwarded marker opens the local id");
         pretty_assertions::assert_eq!(Uuid::parse_str(local_id).expect("a hyphenated UUID").get_version(), Some(Version::Random));
     }

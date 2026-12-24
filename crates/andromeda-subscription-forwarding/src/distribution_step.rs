@@ -15,6 +15,7 @@
 
 use crate::{
     copy_rule::{CopyDemand, CopyRule},
+    copy_sender::CopySender,
     error::SubscriptionForwardingError,
     forwarded_claim::ForwardedClaim,
     mapping::CompanionState,
@@ -25,7 +26,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{entity_selector::EntitySelector, registration::ContextSourceRegistration, subscription::Subscription};
 use andromeda_ngsi_ld_query::csr::expanded_entity_specification::ExpandedEntitySpecification;
 use andromeda_registration::store::preselect::RegistrationPreselect;
-use andromeda_subscription::{compilation::compile_csource_subscription, forwarding_hook::ForwardedCopy};
+use andromeda_subscription::{compilation::compile_csource_subscription, error::SubscriptionError, forwarding_hook::ForwardedCopy};
 use chrono::Utc;
 use futures::{FutureExt, StreamExt, stream};
 use indexmap::IndexSet;
@@ -87,6 +88,20 @@ impl SubscriptionForwardingService {
     /// is sent, since this sends nothing.
     pub(crate) async fn distribute(&self, local: &Identifier, lease: Duration) -> Result<Distribution, SubscriptionForwardingError> {
         let _step = self.lifecycle_steps.async_lock(local.clone()).await;
+        let distributed = self.distribute_held(local, lease).boxed().await;
+        if let Err(error) = &distributed
+            && self.mappings.companion_of(local).await?.is_none()
+        {
+            debug!(subscription = %local, %error, "a subscription was deleted under a step; its deletion withdraws what it left");
+            return Ok(Distribution::Gone);
+        }
+        distributed
+    }
+
+    /// [`SubscriptionForwardingService::distribute`] for the step that holds the
+    /// lock of `local`. It fails when `local` is deleted meanwhile, which the
+    /// deletion does not wait for.
+    async fn distribute_held(&self, local: &Identifier, lease: Duration) -> Result<Distribution, SubscriptionForwardingError> {
         // The companion's debt is read before the subscription it is written
         // from, so an update committed in between stays owed.
         let Some(state) = self.mappings.companion_of(local).await? else {
@@ -105,7 +120,12 @@ impl SubscriptionForwardingService {
         // Routed before the registrations are read, so one that starts to match
         // after the read is notified to a companion whose notifications arrive.
         self.router.register(&companion, &self.tenant).await?;
-        let compiled = compile_csource_subscription(&self.csource_subscriptions.get(&self.live_target, &companion).await?);
+        let Some(stored) = self.stored_companion(&companion).await? else {
+            debug!(subscription = %local, %companion, "a companion was deleted under a step");
+            self.router.unregister(&companion).await?;
+            return Ok(Distribution::Gone);
+        };
+        let compiled = compile_csource_subscription(&stored);
         let rule = CopyRule::new(compiled, state, &subscription);
         let mut recorded: IndexSet<Identifier> = self.mappings.forwarded_of(local).await?.into_iter().map(|copy| copy.registration).collect();
         self.claim_every_missing(&subscription, &rule, &mut recorded, lease).await?;
@@ -116,6 +136,16 @@ impl SubscriptionForwardingService {
             rule: Box::new(rule),
             recorded: recorded.into_iter().collect(),
         })
+    }
+
+    /// The companion `companion` as the store holds it, `None` when it was deleted,
+    /// as it is with its subscription.
+    async fn stored_companion(&self, companion: &Identifier) -> Result<Option<Subscription>, SubscriptionForwardingError> {
+        match self.csource_subscriptions.get(&self.live_target, companion).await {
+            Ok(stored) => Ok(Some(stored)),
+            Err(SubscriptionError::NotFound { .. }) => Ok(None),
+            Err(error) => Err(error.into()),
+        }
     }
 
     /// Whether the subscription recorded as `state` had passed through this
@@ -152,7 +182,10 @@ impl SubscriptionForwardingService {
                 let Some(companion) = &state.id else {
                     return Ok(None);
                 };
-                let compiled = compile_csource_subscription(&self.csource_subscriptions.get(&self.live_target, companion).await?);
+                let Some(stored_companion) = self.stored_companion(companion).await? else {
+                    return Ok(None);
+                };
+                let compiled = compile_csource_subscription(&stored_companion);
                 Ok(Some(Box::new(CopyRule::new(compiled, state, &stored.subscription))))
             }
             Some(_) | None => Ok(None),
@@ -162,9 +195,10 @@ impl SubscriptionForwardingService {
     /// Claim a copy of `subscription` at every registration of the tenant that
     /// is to be given one and is not among `recorded`, adding each to it.
     ///
-    /// The registrations of the entities the subscription selects are read by
-    /// them. One that selects entities by nothing is matched against every
-    /// registration, a page at a time.
+    /// The registrations of the entities the subscription selects are found by
+    /// them, and those without a copy are read. One that selects entities by
+    /// nothing is matched against every registration. Either way a page of
+    /// registrations is held at a time.
     async fn claim_every_missing(
         &self,
         subscription: &Subscription,
@@ -175,14 +209,19 @@ impl SubscriptionForwardingService {
         let selectors = subscription.selection.entities.as_deref().unwrap_or_default();
         if !selectors.is_empty() {
             let entities: Vec<ExpandedEntitySpecification<'_>> = selectors.iter().map(EntitySelector::registration_specification).collect();
-            let candidates = self
+            let mut candidates = self
                 .routing
-                .find_matching(&RegistrationPreselect {
+                .find_matching_identifiers(&RegistrationPreselect {
                     entities: &entities,
                     geo: None,
                 })
                 .await?;
-            return self.claim_missing_at(subscription, &candidates, rule, recorded, lease).await;
+            candidates.retain(|registration| !recorded.contains(registration));
+            for page in candidates.chunks(REGISTRATION_PAGE as usize) {
+                let registrations = self.directory.get_active(page).await?;
+                self.claim_missing_at(subscription, &registrations, rule, recorded, lease).await?;
+            }
+            return Ok(());
         }
         let mut after: Option<Identifier> = None;
         loop {
@@ -224,7 +263,11 @@ impl SubscriptionForwardingService {
     pub(crate) async fn bring_copies(&self, local: &Identifier, registrations: &[Identifier], rule: &CopyRule) -> Result<(), SubscriptionForwardingError> {
         let steps: Vec<_> = registrations
             .iter()
-            .map(|registration| self.bring_copy(local, registration, rule).map(move |outcome| (registration, outcome)).boxed())
+            .map(|registration| {
+                self.bring_copy(local, registration, rule, CopySender::Step)
+                    .map(move |outcome| (registration, outcome))
+                    .boxed()
+            })
             .collect();
         let mut settled = stream::iter(steps).buffer_unordered(self.federation.forwarding_concurrency().get());
         let mut outcome = Ok(());

@@ -34,13 +34,13 @@ impl SubscriptionForwardingRepository {
             .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))
     }
 
-    /// Execute `statement` on its own.
-    pub(super) async fn run(&self, statement: &impl Statement) -> Result<(), SubscriptionForwardingError> {
+    /// Execute `statement` on its own, answering how many rows it wrote.
+    pub(super) async fn run(&self, statement: &impl Statement) -> Result<u64, SubscriptionForwardingError> {
         statement
             .to_query()
             .execute(&self.pool)
             .await
-            .map(drop)
+            .map(|executed| executed.rows_affected())
             .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))
     }
 }

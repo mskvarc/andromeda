@@ -1,0 +1,13 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/claim_statements.rs
+---
+UPDATE
+  "forwarded_subscription_placements"
+SET
+  "lease_until" = CURRENT_TIMESTAMP + (make_interval(secs => $1)),
+  "refused_since" = NULL,
+  "postponements" = 0
+WHERE
+  "registration_id" = $2
+1: Double 60
+2: String 'urn:ngsi-ld:ContextSourceRegistration:b'

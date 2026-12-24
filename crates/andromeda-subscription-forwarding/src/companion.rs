@@ -25,7 +25,12 @@ use andromeda_ngsi_ld_model::{
     subscription_request::SubscriptionRequest,
     written_subscription_terms::WrittenSubscriptionTerms,
 };
-use andromeda_subscription::{error::SubscriptionError, subscription_context::SubscriptionContext, subscription_invariant::SubscriptionInvariant};
+use andromeda_subscription::{
+    creation_origin::CreationOrigin,
+    error::SubscriptionError,
+    subscription_context::SubscriptionContext,
+    subscription_invariant::SubscriptionInvariant,
+};
 use tracing::{debug, warn};
 
 /// The companion fragment mirroring `subscription` (clause 5.11.2): the same
@@ -79,11 +84,12 @@ fn companion_creation(subscription: &Subscription, receiver: &ReceiverEndpoint, 
 }
 
 impl SubscriptionForwardingService {
-    /// Create the companion of `subscription` and link it, answering it with the
-    /// debt the link wrote.
+    /// Create the companion of `subscription`, linked to it by its creation, and
+    /// answer it with the debt that has the copies it calls for placed.
     ///
-    /// A companion that cannot be linked mirrors nothing the store records, so
-    /// it is deleted again.
+    /// A step that ends right after the creation leaves a companion the next one
+    /// finds linked. One that cannot be owed the copies mirrors nothing the store
+    /// brings up to date, so it is deleted again.
     ///
     /// # Errors
     ///
@@ -95,11 +101,14 @@ impl SubscriptionForwardingService {
             .admission()
             .admit(request, SubscriptionContext::CoreOnly.spec())
             .await?;
-        // The companion is a local resource; its own creation passes through no
-        // context source, so it carries no `Via` chain of its own.
         let id = self
             .csource_subscriptions
-            .create(&self.live_target, admitted, SubscriptionContext::CoreOnly, None)
+            .create_for(
+                &self.live_target,
+                admitted,
+                SubscriptionContext::CoreOnly,
+                CreationOrigin::Mirroring(&subscription.id),
+            )
             .await?;
         match self.mappings.link_companion(&subscription.id, &id).await {
             Ok(debt) => {

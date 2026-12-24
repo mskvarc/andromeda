@@ -25,6 +25,7 @@ use crate::{
     },
     store_fault::{persistence_error, undecodable},
     subscription_forwarding::{
+        copy_identifiers::RegistrationSelection,
         owed_changes::{OwingChange, owe},
         withdrawal_statements::withdrawn_at_statement,
     },
@@ -46,11 +47,11 @@ use sea_query::{Condition, Expr as SeaExpr, ExprTrait, LockType, Order, Query, S
 use sqlx::PgConnection;
 
 /// A copy owed its deletion, beside the registration it was held at.
-struct HeldCopy {
+pub(super) struct HeldCopy {
     /// The registration whose context source may hold the copy.
     held_at: Identifier,
     /// The identifier the copy carries there.
-    remote: Identifier,
+    pub(super) remote: Identifier,
 }
 
 /// Parse a stored identifier back into a URI.
@@ -58,10 +59,9 @@ fn uri(raw: &str) -> Result<Identifier, RegistrationError> {
     raw.parse::<Identifier>().map_err(|error| RegistrationError::from(undecodable(&error)))
 }
 
-/// Owe every copy recorded at a registration `registrations` reads its deletion
-/// in the transaction open on `connection`, and read every copy owed one there.
-async fn withdrawn_copies(connection: &mut PgConnection, registrations: &SelectStatement) -> Result<Vec<HeldCopy>, RegistrationError> {
-    owe::<RegistrationError>(connection, &ContextTarget::Live, OwingChange::RegistrationsDeleted(registrations)).await?;
+/// Every copy owed its deletion at `registrations`, read in the transaction open
+/// on `connection`.
+pub(super) async fn withdrawn_copies(connection: &mut PgConnection, registrations: RegistrationSelection<'_>) -> Result<Vec<HeldCopy>, RegistrationError> {
     let rows: Vec<(String, String)> = withdrawn_at_statement(registrations)
         .to_query_as()
         .fetch_all(&mut *connection)
@@ -75,6 +75,13 @@ async fn withdrawn_copies(connection: &mut PgConnection, registrations: &SelectS
             })
         })
         .collect()
+}
+
+/// Owe every copy recorded at a registration `registrations` reads its deletion
+/// in the transaction open on `connection`, and read every copy owed one there.
+async fn withdraw_copies(connection: &mut PgConnection, registrations: &SelectStatement) -> Result<Vec<HeldCopy>, RegistrationError> {
+    owe::<RegistrationError>(connection, &ContextTarget::Live, OwingChange::RegistrationsDeleted(registrations)).await?;
+    withdrawn_copies(connection, RegistrationSelection::Each(registrations)).await
 }
 
 /// The identifier of every registration `selected` selects.
@@ -123,7 +130,7 @@ pub(super) async fn delete(store: &PostgresRegistrationStore, id: &Identifier) -
         return Ok(RegistrationMutation::Missing);
     };
     let removed = Condition::all().add(SeaExpr::col((Csr::Table, Csr::Id)).eq(id.as_str()));
-    let forwarded = withdrawn_copies(&mut transaction, &identifiers_of(removed.clone()))
+    let forwarded = withdraw_copies(&mut transaction, &identifiers_of(removed.clone()))
         .await?
         .into_iter()
         .map(|held| held.remote)
@@ -177,7 +184,7 @@ pub(super) async fn delete_expired(store: &PostgresRegistrationStore, cutoff: Da
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let expired = registrations_on(&mut transaction, store.attribute_names.as_ref(), &rows).await?;
-    let mut held_at_removed = withdrawn_copies(&mut transaction, &identifiers_of(due_at(cutoff))).await?;
+    let mut held_at_removed = withdraw_copies(&mut transaction, &identifiers_of(due_at(cutoff))).await?;
     remove_rows(&mut transaction, due_at(cutoff)).await?;
     let revision = advance_and_commit::<RegistrationError>(transaction).await?;
     let registrations = expired

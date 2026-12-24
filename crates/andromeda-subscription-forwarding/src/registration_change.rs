@@ -6,6 +6,11 @@
 //! and whether the source is to hold one at all is decided on those members and
 //! on the registration's Context Source Properties, which a `csf` reads. A new
 //! `expiresAt`, which many sources renew periodically, changes none of it.
+//!
+//! An update that names another endpoint or tenant leaves the copies at a source
+//! the registration no longer names. An update of a copy would reach the new
+//! source, which holds none, so each is withdrawn from the source it is at and
+//! another one placed.
 
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 
@@ -15,6 +20,8 @@ use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 pub enum CopyRelevance {
     /// It does, so every copy there owes an update.
     Relevant,
+    /// It names another source, so every copy is left at the one before.
+    Moved,
     /// It does not.
     Irrelevant,
 }
@@ -35,9 +42,13 @@ impl CopyRelevance {
             lifecycle: _,
             additional_properties,
         } = before;
-        let unchanged =
-            *tenant == after.tenant && *coverage == after.coverage && *access == after.access && *additional_properties == after.additional_properties;
-        if unchanged { CopyRelevance::Irrelevant } else { CopyRelevance::Relevant }
+        if *tenant != after.tenant || access.endpoint != after.access.endpoint {
+            CopyRelevance::Moved
+        } else if *coverage == after.coverage && *access == after.access && *additional_properties == after.additional_properties {
+            CopyRelevance::Irrelevant
+        } else {
+            CopyRelevance::Relevant
+        }
     }
 }
 
@@ -79,14 +90,28 @@ mod tests {
         pretty_assertions::assert_eq!(CopyRelevance::of_update(&registration(&json!({})), &renewed), CopyRelevance::Irrelevant);
     }
 
+    /// Clause 4.14: each tenant is a source of its own.
+    #[test]
+    fn another_endpoint_or_tenant_leaves_the_copies_at_the_source_before() {
+        for change in [
+            json!({"endpoint": "http://broker-c:1056"}),
+            json!({"tenant": "city"}),
+            json!({"endpoint": "http://broker-c:1056", "mode": "auxiliary"}),
+        ] {
+            pretty_assertions::assert_eq!(
+                CopyRelevance::of_update(&registration(&json!({})), &registration(&change)),
+                CopyRelevance::Moved,
+                "{change}"
+            );
+        }
+    }
+
     #[test]
     fn every_member_a_copy_is_written_from_or_chosen_by_is_followed() {
         for change in [
             json!({"information": [{"entities": [{"type": "https://example.org/Bus"}]}]}),
-            json!({"endpoint": "http://broker-c:1056"}),
             json!({"mode": "auxiliary"}),
             json!({"operations": ["createSubscription"]}),
-            json!({"tenant": "city"}),
             json!({"datasetId": ["urn:ngsi-ld:Dataset:a"]}),
             json!({"contextSourceInfo": [{"key": "ngsildConformance", "value": "1.5"}]}),
             json!({"contextSourceAlias": "broker-b"}),

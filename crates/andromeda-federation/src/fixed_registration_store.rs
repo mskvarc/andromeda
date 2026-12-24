@@ -138,6 +138,23 @@ impl FixedRegistrationStore {
 }
 
 impl RegistrationDirectory for FixedRegistrationStore {
+    fn get_active<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        ids: &'life1 [Identifier],
+    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        let named = self
+            .registrations
+            .iter()
+            .filter(|registration| ids.contains(&registration.id))
+            .cloned()
+            .collect();
+        Box::pin(async { Ok(named) })
+    }
+
     fn get<'life0, 'life1, 'async_trait>(
         &'life0 self,
         id: &'life1 Identifier,
@@ -181,6 +198,18 @@ impl RegistrationRouting for FixedRegistrationStore {
         self.asked_geo.lock().expect("the record is not poisoned").push(preselect.geo.cloned());
         let registrations = self.registrations.clone(); // clone: every query answers its own copy of the fixed list
         Box::pin(async { Ok(registrations) })
+    }
+
+    fn find_matching_identifiers<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        preselect: &'life1 RegistrationPreselect<'life2>,
+    ) -> BoxFuture<'async_trait, Result<Vec<Identifier>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        'life2: 'async_trait,
+    {
+        Box::pin(async move { Ok(self.find_matching(preselect).await?.into_iter().map(|registration| registration.id).collect()) })
     }
 
     fn committed_revision<'life0, 'async_trait>(&'life0 self) -> BoxFuture<'async_trait, Result<CsourceChangeRevision, RegistrationError>>

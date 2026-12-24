@@ -10,8 +10,9 @@
 use crate::{
     store_fault::persistence_error,
     subscription_forwarding::{
+        claim_statements::{claim_moved_copies_statement, reopen_claims_statement},
         companion_link::record_encountered_statement,
-        copy_identifiers::{CopySelection, hold_copies_statement},
+        copy_identifiers::{CopySelection, RegistrationSelection, hold_copies_statement, mint_copies_statement},
         redirect_statements::{CompanionChange, CopyChange, after_the_step, owe_companions_statement, owe_copies_statement},
         withdrawal_statements::{owe_withdrawals_statement, reopen_withdrawals_statement},
     },
@@ -44,6 +45,10 @@ pub(crate) enum OwingChange<'c> {
     /// A registration was updated in something its copies are written from, and
     /// each copy held at its source is reduced to what it matches.
     RegistrationUpdated(&'c Identifier),
+    /// A registration was updated to name another context source. Each copy it
+    /// recorded is owed its deletion at the one before and is recorded anew, due
+    /// its placement at the one it names now.
+    RegistrationMoved(&'c Identifier),
     /// The registrations whose identifiers the select reads are about to be
     /// deleted, and the records of the copies at their sources with them.
     RegistrationsDeleted(&'c SelectStatement),
@@ -58,6 +63,8 @@ enum DebtStatement {
     Owe(InsertStatement),
     /// Makes debts written before due again.
     Reopen(UpdateStatement),
+    /// Records copies under other identifiers.
+    Mint(UpdateStatement),
 }
 
 /// The record that the local subscription of the surrogate key `subscription`
@@ -107,9 +114,23 @@ impl OwingChange<'_> {
             OwingChange::SubscriptionDeleted(subscription) => withdrawn(CopySelection::OfKey(subscription)),
             OwingChange::RegistrationUpdated(registration) => Ok(vec![
                 DebtStatement::Owe(owe_copies_statement(CopyChange::Registration(registration), after_the_step())?),
-                DebtStatement::Reopen(reopen_withdrawals_statement(registration)),
+                DebtStatement::Reopen(reopen_claims_statement(registration)),
+                DebtStatement::Reopen(reopen_withdrawals_statement(RegistrationSelection::One(registration))),
             ]),
-            OwingChange::RegistrationsDeleted(registrations) => withdrawn(CopySelection::AtAny(registrations)),
+            OwingChange::RegistrationMoved(registration) => {
+                let at = RegistrationSelection::One(registration);
+                let mut debts = vec![DebtStatement::Reopen(reopen_withdrawals_statement(at))];
+                debts.extend(withdrawn(CopySelection::AtEach(at))?);
+                debts.push(DebtStatement::Mint(mint_copies_statement(registration)));
+                debts.push(DebtStatement::Owe(claim_moved_copies_statement(registration)?));
+                Ok(debts)
+            }
+            OwingChange::RegistrationsDeleted(registrations) => {
+                let at = RegistrationSelection::Each(registrations);
+                let mut debts = vec![DebtStatement::Reopen(reopen_withdrawals_statement(at))];
+                debts.extend(withdrawn(CopySelection::AtEach(at))?);
+                Ok(debts)
+            }
         }
     }
 }
@@ -130,7 +151,7 @@ pub(crate) async fn owe<E: From<PersistenceFailure>>(connection: &mut PgConnecti
         let query = match &debt {
             DebtStatement::Hold(hold) => hold.to_query(),
             DebtStatement::Owe(owe) => owe.to_query(),
-            DebtStatement::Reopen(reopen) => reopen.to_query(),
+            DebtStatement::Reopen(write) | DebtStatement::Mint(write) => write.to_query(),
         };
         query.execute(&mut *connection).await.map_err(|error| persistence_error::<E>(error))?;
     }
@@ -156,11 +177,13 @@ mod tests {
                     DebtStatement::Hold(hold) => ("hold", hold.to_string(PostgresQueryBuilder)),
                     DebtStatement::Owe(owe) => ("owe", owe.to_string(PostgresQueryBuilder)),
                     DebtStatement::Reopen(reopen) => ("reopen", reopen.to_string(PostgresQueryBuilder)),
+                    DebtStatement::Mint(mint) => ("mint", mint.to_string(PostgresQueryBuilder)),
                 };
                 let table = [
                     "subscription_encountered_sources",
                     "subscription_companion_redirects",
                     "forwarded_subscription_redirects",
+                    "forwarded_subscription_placements",
                     "withdrawn_subscription_copies",
                     "forwarded_subscriptions",
                 ]
@@ -175,9 +198,10 @@ mod tests {
 
     /// Clause 5.8.1.4 gives a created subscription its companion and has the
     /// copies follow their registration, clause 5.8.2.4 has both follow an
-    /// update, and a subscription or registration that is deleted leaves no copy
-    /// it knew of without its deletion. A broker that placed a copy here names
-    /// itself in each write of it (Table 6.3.18-2).
+    /// update, and a subscription or registration that is deleted, or a
+    /// registration that names another source, leaves no copy it knew of without
+    /// its deletion. A broker that placed a copy here names itself in each write
+    /// of it (Table 6.3.18-2).
     #[test]
     fn each_change_owes_what_it_leaves_behind() {
         let registration: Identifier = "urn:ngsi-ld:ContextSourceRegistration:b".parse().expect("a URI");
@@ -207,9 +231,26 @@ mod tests {
             (OwingChange::SubscriptionDeleted(7), deleted.to_vec()),
             (
                 OwingChange::RegistrationUpdated(&registration),
-                vec!["owe forwarded_subscription_redirects", "reopen withdrawn_subscription_copies"],
+                vec![
+                    "owe forwarded_subscription_redirects",
+                    "reopen forwarded_subscription_placements",
+                    "reopen withdrawn_subscription_copies",
+                ],
             ),
-            (OwingChange::RegistrationsDeleted(&registrations), deleted.to_vec()),
+            (
+                OwingChange::RegistrationMoved(&registration),
+                vec![
+                    "reopen withdrawn_subscription_copies",
+                    "hold forwarded_subscriptions",
+                    "owe withdrawn_subscription_copies",
+                    "mint forwarded_subscriptions",
+                    "owe forwarded_subscription_placements",
+                ],
+            ),
+            (
+                OwingChange::RegistrationsDeleted(&registrations),
+                [&["reopen withdrawn_subscription_copies"], deleted.as_slice()].concat(),
+            ),
         ] {
             pretty_assertions::assert_eq!(run_by(change), statements, "{change:?}");
         }

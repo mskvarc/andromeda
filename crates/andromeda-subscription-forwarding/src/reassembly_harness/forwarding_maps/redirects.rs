@@ -5,10 +5,11 @@ use crate::{
     error::SubscriptionForwardingError,
     placement_terms::PlacementTerms,
     reassembly_harness::forwarding_maps::{ForwardingMaps, HeldDebt, PlacedUnder, due_again, key_of},
-    redirect_ledger::{DebtKey, RedirectLedger, RedirectTarget},
+    redirect_ledger::{DebtKey, OwedTarget, RedirectLedger, RedirectTarget},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use async_trait::async_trait;
+use chrono::Utc;
 use enumset::EnumSet;
 use std::{mem, time::Instant};
 
@@ -100,12 +101,14 @@ impl RedirectLedger for ForwardingMaps {
         Ok(())
     }
 
-    async fn postpone(&self, _local: &Identifier, target: &RedirectTarget) -> Result<(), SubscriptionForwardingError> {
+    async fn postpone(&self, _local: &Identifier, target: &RedirectTarget) -> Result<OwedTarget, SubscriptionForwardingError> {
+        let mut owed = OwedTarget::Nothing;
         let mut rows = self.rows();
         match target {
             RedirectTarget::Companion => {
                 if let Some(debt) = &mut rows.companion_debt {
                     put_off(debt);
+                    owed = OwedTarget::Something;
                 }
             }
             RedirectTarget::CopyAt(registration) => {
@@ -113,15 +116,25 @@ impl RedirectLedger for ForwardingMaps {
                     if let Some(claim) = &mut copy.claim {
                         claim.lease_until = due_again(claim.postponements);
                         claim.postponements += 1;
+                        owed = OwedTarget::Something;
                     }
                     if let Some(debt) = &mut copy.debt {
                         put_off(debt);
+                        owed = OwedTarget::Something;
                     }
                 }
             }
         }
         drop(rows);
-        Ok(())
+        Ok(owed)
+    }
+
+    async fn postpone_refused(&self, local: &Identifier, registration: &Identifier) -> Result<OwedTarget, SubscriptionForwardingError> {
+        let owed = self.postpone(local, &RedirectTarget::CopyAt(registration.clone())).await?;
+        if let Some(claim) = self.rows().copy_mut(registration).and_then(|copy| copy.claim.as_mut()) {
+            claim.refused_since.get_or_insert_with(Utc::now);
+        }
+        Ok(owed)
     }
 
     async fn suspend(&self, _local: &Identifier, registration: &Identifier, debt: DebtKey) -> Result<(), SubscriptionForwardingError> {

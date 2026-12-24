@@ -1,4 +1,5 @@
 use crate::{
+    creation_origin::CreationOrigin,
     csource::CsrSubscriptionVariant,
     endpoint_admission::SubscriptionEndpointValidator,
     endpoint_refusal::EndpointRefusal,
@@ -227,7 +228,7 @@ impl SubscriptionRecords for HeldSubscriptions {
         id: &Identifier,
         fields: &SubscriptionFields<'_>,
         status: SubscriptionStatus,
-        incoming_via: Option<&Via>,
+        origin: CreationOrigin<'_>,
     ) -> Result<(), SubscriptionError> {
         if self.holds(id) {
             return Err(SubscriptionError::already_exists(id));
@@ -243,7 +244,10 @@ impl SubscriptionRecords for HeldSubscriptions {
                 jsonld_context: fields.jsonld_context.cloned(),
                 status,
                 restart,
-                incoming_via: incoming_via.cloned(),
+                incoming_via: match origin {
+                    CreationOrigin::Requested(via) => via.cloned(),
+                    CreationOrigin::Mirroring(_) => None,
+                },
             }),
         );
         Ok(())

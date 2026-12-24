@@ -5,6 +5,11 @@
 //! [`RemovedRegistration`]. Registration policy hands that to the hook once the
 //! removal has committed, and stays ignorant of subscriptions, forwarding and
 //! transport.
+//!
+//! An update that names another endpoint or tenant leaves the copies at the
+//! context source the registration named before, as a removal does. The store
+//! records others for the source it names now, and policy hands the hook the
+//! registration as it was with the ones it left.
 
 use crate::store::removed_registration::RemovedRegistration;
 use futures::future::BoxFuture;
@@ -19,4 +24,10 @@ pub trait RegistrationRemovalHook: Send + Sync + 'static {
     /// registration is gone either way, and whoever removed it waits for the
     /// source only as long as the hook has it wait.
     fn removed(self: Arc<Self>, removed: RemovedRegistration) -> BoxFuture<'static, ()>;
+
+    /// An update has the registration name another context source; tear down the
+    /// copies it left at the one `left` names, as
+    /// [`RegistrationRemovalHook::removed`] does, and place those the update
+    /// recorded for the source it names now.
+    fn moved(self: Arc<Self>, left: RemovedRegistration) -> BoxFuture<'static, ()>;
 }

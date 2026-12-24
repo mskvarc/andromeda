@@ -1,20 +1,21 @@
 //! The subscription store port implementations for both entity and
 //! context-source subscriptions.
 //!
-//! The four ports and the `SubscriptionFields` type the records port takes
-//! belong to the policy crate; the statements a subscription's row
-//! is created and replaced with live in `entity_statements` and
-//! `csource_statements`, the delivery
-//! counters and their statements in `delivery_state`, and the projection every
-//! read shares in `projection`. This module owns the port implementations
-//! themselves.
+//! The four ports and the `SubscriptionFields` type the records port takes belong
+//! to the policy crate. The statements that create and replace a subscription's row
+//! live in `entity_statements` and `csource_statements`, the delivery counters and
+//! their statements in `delivery_state`, and the projection every read shares in
+//! `projection`. This module owns the port implementations themselves.
 
 use crate::{
     csource_subscription::repo::CsourceSubscriptionRepository,
     notification_delivery::branches::is_reaped_relation,
     store_fault::persistence_error,
     subscription::repo::SubscriptionRepository,
-    subscription_forwarding::owed_changes::{OwingChange, owe},
+    subscription_forwarding::{
+        companion_link::link_created_statement,
+        owed_changes::{OwingChange, owe},
+    },
     subscription_store::{
         csource_statements::{csource_create, csource_update},
         delivery_state::{outcome_statement, record_interval_tick_statement, state_insert},
@@ -44,6 +45,7 @@ use andromeda_postgresql_pool::{
 use andromeda_postgresql_schema::subscriptions::Subscriptions;
 use andromeda_postgresql_seaquery::{literal::int_literal, statement::Statement, transaction::TransactionStart};
 use andromeda_subscription::{
+    creation_origin::CreationOrigin,
     error::SubscriptionError,
     interval_schedule::{interval_duration, next_interval_due as next_interval_grid_due},
     notification_slot::{NotificationSlot, NotificationSlotGate, Suppression},
@@ -182,7 +184,7 @@ macro_rules! impl_subscription_store {
                 id: &Identifier,
                 fields: &SubscriptionFields<'_>,
                 status: SubscriptionStatus,
-                incoming_via: Option<&Via>,
+                origin: CreationOrigin<'_>,
             ) -> Result<(), SubscriptionError> {
                 let mut transaction = $begin(&self.$writes, &TransactionStart::default())
                     .await
@@ -203,13 +205,25 @@ macro_rules! impl_subscription_store {
                     .map_err(|error| persistence_error::<SubscriptionError>(error))?;
                 // The creation and what it owes commit together, so no moment leaves
                 // a subscription without a companion that the database does not
-                // name.
-                match $kind {
-                    StoredKind::Entity => {
+                // name, nor a companion that nothing names.
+                match ($kind, origin) {
+                    (StoredKind::Entity, CreationOrigin::Requested(incoming_via)) => {
                         let created = OwingChange::SubscriptionCreated(subscription_key, incoming_via);
                         owe::<SubscriptionError>(&mut transaction, target, created).await?;
                     }
-                    StoredKind::Csource => {}
+                    (StoredKind::Csource, CreationOrigin::Requested(_)) => {}
+                    (StoredKind::Entity | StoredKind::Csource, CreationOrigin::Mirroring(local)) => {
+                        let linked = link_created_statement(local, subscription_key)
+                            .map_err(|error| persistence_error::<SubscriptionError>(error))?
+                            .to_query()
+                            .execute(&mut *transaction)
+                            .await
+                            .map_err(|error| persistence_error::<SubscriptionError>(error))?;
+                        // The creation rolls back with the transaction.
+                        if linked.rows_affected() == 0 {
+                            return Err(SubscriptionError::not_found(local));
+                        }
+                    }
                 }
                 $commit(transaction, target, subscription_key).await?;
                 tracing::info!("Created {} subscription: {}", $kind.code().label(), id);

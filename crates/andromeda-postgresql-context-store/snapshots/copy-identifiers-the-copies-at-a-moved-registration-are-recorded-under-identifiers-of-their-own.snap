@@ -1,0 +1,12 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/copy_identifiers.rs
+---
+UPDATE
+  "forwarded_subscriptions"
+SET
+  "remote_subscription_id" = $1 || gen_random_uuid(),
+  "held_members" = NULL
+WHERE
+  "registration_id" = $2
+1: String 'urn:ngsi-ld:Subscription:forwarded-'
+2: String 'urn:ngsi-ld:ContextSourceRegistration:b'

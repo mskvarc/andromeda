@@ -28,6 +28,7 @@
 //! connections while a long backlog is worked off.
 
 use crate::{
+    copy_sender::CopySender,
     distribution_step::Distribution,
     error::SubscriptionForwardingError,
     redirect_ledger::RedirectTarget,
@@ -140,6 +141,16 @@ impl SubscriptionForwardingService {
         .await
     }
 
+    /// Send the source of `registration` what has fallen due there, for
+    /// [`SOURCE_TIME`]. The background pass sends it the rest.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the ledgers' failure to read what is due.
+    pub(crate) async fn visit_registration(&self, registration: &Identifier) -> Result<(), SubscriptionForwardingError> {
+        self.visit(registration, Instant::now() + SOURCE_TIME).await.map(drop)
+    }
+
     /// Send the source of `registration` what it is owed, one after the other,
     /// for [`SOURCE_TIME`] and not beyond `until`.
     async fn visit(&self, registration: &Identifier, until: Instant) -> Result<VisitEnd, SubscriptionForwardingError> {
@@ -204,13 +215,13 @@ impl SubscriptionForwardingService {
                 Distribution::Gone => return Ok(SourceVerdict::Ruled),
             },
         };
-        self.bring_copy(local, registration, &rule).boxed().await
+        self.bring_copy(local, registration, &rule, CopySender::BackgroundPass).boxed().await
     }
 
     /// Delete the withdrawn `copy` at its source, or make its deletion due again
     /// later.
     async fn settle_withdrawal(&self, copy: &ForwardedCopy) -> SourceVerdict {
-        match self.delete_owed(copy).await {
+        match self.delete_owed(copy, CopySender::BackgroundPass).await {
             Ok(verdict) => verdict,
             Err(error) => {
                 warn!(registration = %copy.registration, remote = %copy.remote_subscription, %error, "a withdrawn subscription copy could not be deleted");

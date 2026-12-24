@@ -6,28 +6,24 @@ INSERT INTO
     "local_subscription_key",
     "companion_subscription_key"
   )
-VALUES
+SELECT
+  "subscription_key",
   (
-    (
-      SELECT
-        "subscription_key"
-      FROM
-        "subscriptions"
-      WHERE
-        "id" = $1
-    ),
-    (
-      SELECT
-        "subscription_key"
-      FROM
-        "subscriptions"
-      WHERE
-        "id" = $2
-    )
+    SELECT
+      "subscription_key"
+    FROM
+      "subscriptions"
+    WHERE
+      "id" = $1
   )
+FROM
+  "subscriptions"
+WHERE
+  "id" = $2
+FOR KEY SHARE
 ON CONFLICT
   ("local_subscription_key")
 DO UPDATE SET
   "companion_subscription_key" = "excluded"."companion_subscription_key"
-1: String 'urn:ngsi-ld:Subscription:local'
-2: String 'urn:ngsi-ld:Subscription:companion'
+1: String 'urn:ngsi-ld:Subscription:companion'
+2: String 'urn:ngsi-ld:Subscription:local'

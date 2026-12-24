@@ -261,3 +261,27 @@ async fn the_registrations_of_the_selected_entities_alone_are_read_for_a_step() 
         pretty_assertions::assert_eq!(scene.maps().placement_at(&identifier(SOURCE)), PlacementStanding::Settled, "{members}");
     }
 }
+
+/// A broker that withdraws its copy deletes the subscription here, and may do so
+/// while the pass is giving it a companion. The step ends without one, and the
+/// deletion withdraws the rest.
+#[tokio::test]
+async fn a_subscription_deleted_while_its_companion_is_created_leaves_nothing_behind() {
+    let source = SubscribingSource::start(&identifier(SOURCE)).await;
+    let scene = ReassemblyScene::start(SceneSpec {
+        registrations: vec![source.stored()],
+        ..SceneSpec::default()
+    })
+    .await;
+    scene.maps().record_creation(None);
+    scene.maps().make_due();
+    let maps = scene.maps();
+    scene.after_the_next_read(move || maps.delete_local());
+
+    scene.settle_overdue().await.expect("the pass runs");
+
+    pretty_assertions::assert_eq!(source.placed().await, Vec::<Value>::new());
+    pretty_assertions::assert_eq!(scene.linked_companion(), None);
+    assert!(scene.deleted_subscriptions().iter().all(|companion| !scene.stores(companion)));
+    assert!(!scene.maps().owes(&RedirectTarget::Companion));
+}

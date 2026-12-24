@@ -6,9 +6,17 @@
 //! owed it until the source has deleted it or answered that it holds none. A
 //! source that cannot be reached when a subscription is deleted, expires or
 //! stops matching is so asked again, and nothing it still notifies under the
-//! copy reaches the subscriber.
+//! copy reaches the subscriber. The answer that it holds none counts once no
+//! request can bring it the copy any more.
 
-use crate::{error::SubscriptionForwardingError, mapping::CompanionState, service::SubscriptionForwardingService, source_verdict::SourceVerdict};
+use crate::{
+    copy_sender::CopySender,
+    error::SubscriptionForwardingError,
+    mapping::CompanionState,
+    service::SubscriptionForwardingService,
+    source_verdict::SourceVerdict,
+    withdrawal_ledger::CopyAbsence,
+};
 use andromeda_federation::{
     subscription::{SubscriptionForward, SubscriptionForwardAdmission},
     subscription_forward_failure::SubscriptionForwardFailure,
@@ -27,8 +35,10 @@ use tracing::{debug, warn};
 /// What a deletion that failed says of the copy it was for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WithdrawalFate {
-    /// The source holds no such copy, or is never asked to delete one.
-    Ended,
+    /// The source holds no such copy.
+    Absent,
+    /// The source is never asked to delete one.
+    Unasked,
     /// The source takes no deletion at all, so it goes on holding the copy.
     Refused,
     /// The source may delete it another time.
@@ -45,12 +55,12 @@ pub(crate) enum WithdrawalFate {
 pub(crate) fn withdrawal_fate(failure: &SubscriptionForwardFailure) -> WithdrawalFate {
     match failure {
         SubscriptionForwardFailure::Answered(answer) => match StatusCode::from_u16(answer.status) {
-            Ok(StatusCode::NOT_FOUND | StatusCode::GONE) => WithdrawalFate::Ended,
+            Ok(StatusCode::NOT_FOUND | StatusCode::GONE) => WithdrawalFate::Absent,
             Ok(StatusCode::METHOD_NOT_ALLOWED | StatusCode::NOT_IMPLEMENTED) => WithdrawalFate::Refused,
             Ok(_) | Err(_) => WithdrawalFate::Open,
         },
         SubscriptionForwardFailure::Transport(_) => WithdrawalFate::Open,
-        SubscriptionForwardFailure::LoopDetected | SubscriptionForwardFailure::NotAdvertised => WithdrawalFate::Ended,
+        SubscriptionForwardFailure::LoopDetected | SubscriptionForwardFailure::NotAdvertised => WithdrawalFate::Unasked,
     }
 }
 
@@ -65,10 +75,11 @@ impl SubscriptionForwardingService {
         &self,
         local: &Identifier,
         registration: &ContextSourceRegistration,
+        sender: CopySender,
     ) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let mut verdict = SourceVerdict::Ruled;
         for copy in self.withdrawals.withdraw_copy(local, &registration.id).await? {
-            verdict = verdict.and(self.delete_withdrawn(registration, &copy.remote_subscription).await?);
+            verdict = verdict.and(self.delete_withdrawn(registration, &copy.remote_subscription, sender).await?);
         }
         Ok(verdict)
     }
@@ -111,7 +122,7 @@ impl SubscriptionForwardingService {
     pub(crate) async fn delete_at_sources(&self, local: &Identifier, copies: &[ForwardedCopy]) {
         let deletions: Vec<_> = copies
             .iter()
-            .map(|copy| self.delete_owed(copy).map(move |outcome| (copy, outcome)).boxed())
+            .map(|copy| self.delete_owed(copy, CopySender::Step).map(move |outcome| (copy, outcome)).boxed())
             .collect();
         stream::iter(deletions)
             .buffer_unordered(self.federation.forwarding_concurrency().get())
@@ -126,18 +137,22 @@ impl SubscriptionForwardingService {
 
     /// Delete the withdrawn `copy` at its registration's source. A registration
     /// that was removed leaves no source to ask, and its removal asked for the
-    /// deletion of every copy held there.
+    /// deletion of every copy held there. One that has expired is not removed yet,
+    /// so its copy stays owed the deletion its removal asks for.
     ///
     /// # Errors
     ///
     /// Propagates the registration-store, ledger and router failures.
-    pub(crate) async fn delete_owed(&self, copy: &ForwardedCopy) -> Result<SourceVerdict, SubscriptionForwardingError> {
+    pub(crate) async fn delete_owed(&self, copy: &ForwardedCopy, sender: CopySender) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let Some(registration) = self.stored_registration(&copy.registration).await? else {
             debug!(registration = %copy.registration, "registration of a withdrawn copy is gone");
-            self.forget_withdrawn(&copy.remote_subscription).await?;
+            match self.withdrawals.forget_orphan(&copy.remote_subscription).await? {
+                CopyAbsence::Final => self.router.unregister(&copy.remote_subscription).await?,
+                CopyAbsence::Open => self.withdrawals.postpone_withdrawal(&copy.remote_subscription).await?,
+            }
             return Ok(SourceVerdict::Ruled);
         };
-        self.delete_withdrawn(&registration, &copy.remote_subscription).await
+        self.delete_withdrawn(&registration, &copy.remote_subscription, sender).await
     }
 
     /// Delete the withdrawn copy `remote` at `registration`'s source and, once
@@ -150,18 +165,24 @@ impl SubscriptionForwardingService {
         &self,
         registration: &ContextSourceRegistration,
         remote: &Identifier,
+        sender: CopySender,
     ) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let forwarded = self
             .federation
-            .forward_subscription(registration, SubscriptionForward::Delete { remote_id: remote })
+            .forward_subscription(registration, SubscriptionForward::Delete { remote_id: remote }, sender.deadline())
             .await;
         let Some(failure) = forwarded.failure() else {
             self.forget_withdrawn(remote).await?;
             return Ok(SourceVerdict::Ruled);
         };
         match withdrawal_fate(&failure) {
-            WithdrawalFate::Ended => {
+            WithdrawalFate::Absent => {
                 debug!(registration = %registration.id, %remote, %failure, "the source holds no reduced subscription copy to delete");
+                self.forget_absent(remote).await?;
+                Ok(SourceVerdict::Ruled)
+            }
+            WithdrawalFate::Unasked => {
+                debug!(registration = %registration.id, %remote, %failure, "the source is asked for no deletion of a subscription");
                 self.forget_withdrawn(remote).await?;
                 Ok(SourceVerdict::Ruled)
             }
@@ -177,6 +198,22 @@ impl SubscriptionForwardingService {
                 Ok(SourceVerdict::Withheld)
             }
         }
+    }
+
+    /// Forget the withdrawn copy `remote`, which its source answered it does not
+    /// hold, unless a request may still bring it there: the source is then asked
+    /// again. Answers which of the two it is.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the ledger and router failures.
+    pub(crate) async fn forget_absent(&self, remote: &Identifier) -> Result<CopyAbsence, SubscriptionForwardingError> {
+        let absence = self.withdrawals.await_arrival(remote).await?;
+        match absence {
+            CopyAbsence::Final => self.forget_withdrawn(remote).await?,
+            CopyAbsence::Open => {}
+        }
+        Ok(absence)
     }
 
     /// Forget the withdrawn copy `remote` and its route. The route goes first,

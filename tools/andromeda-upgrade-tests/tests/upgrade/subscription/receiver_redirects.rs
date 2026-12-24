@@ -50,7 +50,7 @@ use andromeda_subscription_forwarding::{
     redirect_ledger::{CopyStanding, DebtKey, RedirectLedger, RedirectTarget},
     reduced_copy::FilterCarriage,
     source_worklist::{DueWork, SourceWorklist},
-    withdrawal_ledger::{SourceDeletions, WithdrawalLedger},
+    withdrawal_ledger::{CopyArrival, SourceDeletions, WithdrawalLedger},
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use chrono::Utc;
@@ -524,7 +524,7 @@ async fn a_v1_0_0_copy_is_replaced_and_withdrawn_like_one_this_build_placed() ->
     );
     let claimed = recorded(&ledger, &local, &source).await?;
     assert_eq!((&claimed.remote, claimed.claim), (&placed, Some(OpenClaim::Replacement(replacement.clone()))));
-    for (remote, record) in [(&placed, NotifyingRecord::Recorded), (&replacement, NotifyingRecord::ClaimedReplacement)] {
+    for (remote, record) in [(&placed, NotifyingRecord::Settled), (&replacement, NotifyingRecord::Claimed)] {
         let notifying = ledger.notifying_copy(remote).await?;
         assert_eq!(
             notifying.map(|copy| (copy.local, copy.sender, copy.record)),
@@ -579,7 +579,7 @@ async fn a_v1_0_0_copy_is_replaced_and_withdrawn_like_one_this_build_placed() ->
     assert_eq!(ledger.due_at(&source, 100).await?, [], "the withdrawal itself asks first");
     assert_eq!(ledger.notifying_copy(&replacement).await?, None);
     assert_eq!(ledger.standing_of(&replacement).await?, None);
-    ledger.owe_withdrawal(&copy(SOURCE, REPLACEMENT)?).await?;
+    ledger.owe_withdrawal(&copy(SOURCE, REPLACEMENT)?, CopyArrival::Settled).await?;
     ledger.withdrawn(&replacement).await?;
     let due = context_obligations(database.pool(), Some(&terms(FilterCarriage::Keep)?))
         .await

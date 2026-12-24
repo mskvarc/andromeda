@@ -130,6 +130,9 @@ pub enum ForwardedSubscriptionPlacements {
     LocalSubscriptionKey,
     /// The instant the lease of the placement holding the claim ends.
     LeaseUntil,
+    /// When the source first refused the copy for a reason that can pass, NULL
+    /// while it has not.
+    RefusedSince,
     /// The debt the state the copy is first sent in settles, NULL when the
     /// recorded copy is the one being placed.
     DebtKey,
@@ -157,6 +160,9 @@ pub enum WithdrawnSubscriptionCopies {
     Postponements,
     /// When the copy's deletion is next due, NULL while its source takes none.
     WithdrawalDueAt,
+    /// Until when what was sent under the copy's identifier may still reach the
+    /// source, NULL when nothing was on its way.
+    MayArriveUntil,
 }
 
 /// The platform `forwarded_subscription_routes` table: every minted
@@ -212,6 +218,7 @@ mod tests {
         assert_eq!(WithdrawnSubscriptionCopies::RegistrationId.to_string(), "registration_id");
         assert_eq!(WithdrawnSubscriptionCopies::Postponements.to_string(), "postponements");
         assert_eq!(WithdrawnSubscriptionCopies::WithdrawalDueAt.to_string(), "withdrawal_due_at");
+        assert_eq!(WithdrawnSubscriptionCopies::MayArriveUntil.to_string(), "may_arrive_until");
         assert_eq!(ForwardedSubscriptions::Table.to_string(), "forwarded_subscriptions");
         assert_eq!(ForwardedSubscriptions::LocalSubscriptionKey.to_string(), "local_subscription_key");
         assert_eq!(ForwardedSubscriptions::RemoteSubscriptionId.to_string(), "remote_subscription_id");
@@ -237,6 +244,7 @@ mod tests {
         assert_eq!(ForwardedSubscriptionPlacements::Table.to_string(), "forwarded_subscription_placements");
         assert_eq!(ForwardedSubscriptionPlacements::LocalSubscriptionKey.to_string(), "local_subscription_key");
         assert_eq!(ForwardedSubscriptionPlacements::LeaseUntil.to_string(), "lease_until");
+        assert_eq!(ForwardedSubscriptionPlacements::RefusedSince.to_string(), "refused_since");
         assert_eq!(ForwardedSubscriptionPlacements::RegistrationId.to_string(), "registration_id");
         assert_eq!(ForwardedSubscriptionRoutes::Table.to_string(), "forwarded_subscription_routes");
         assert_eq!(ForwardedSubscriptionRoutes::MintedSubscriptionId.to_string(), "minted_subscription_id");

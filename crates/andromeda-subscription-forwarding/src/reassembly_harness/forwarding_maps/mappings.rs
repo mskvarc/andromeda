@@ -66,6 +66,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
                 .claim
                 .as_ref()
                 .map(|claim| claim.replacement.clone().map_or(OpenClaim::Recorded, OpenClaim::Replacement)),
+            refused_since: copy.claim.as_ref().and_then(|claim| claim.refused_since),
         }))
     }
 
@@ -78,21 +79,20 @@ impl SubscriptionForwardingStore for ForwardingMaps {
                 record,
             }
         };
-        let recorded = rows
-            .copies
-            .iter()
-            .find(|copy| copy.remote == *remote_subscription)
-            .map(named(NotifyingRecord::Recorded));
+        let recorded = rows.copies.iter().find(|copy| copy.remote == *remote_subscription).map(|copy| {
+            let is_claimed = copy.claim.as_ref().is_some_and(|claim| claim.replacement.is_none());
+            named(if is_claimed { NotifyingRecord::Claimed } else { NotifyingRecord::Settled })(copy)
+        });
         let replacing = rows
             .copies
             .iter()
             .find(|copy| copy.claim.as_ref().is_some_and(|claim| claim.replacement.as_ref() == Some(remote_subscription)))
-            .map(named(NotifyingRecord::ClaimedReplacement));
+            .map(named(NotifyingRecord::Claimed));
         Ok(recorded.or(replacing).or_else(|| {
             (*remote_subscription == self.copy).then(|| NotifyingCopy {
                 local: self.local.clone(),
                 sender: self.sender.clone(),
-                record: NotifyingRecord::Recorded,
+                record: NotifyingRecord::Settled,
             })
         }))
     }
@@ -126,6 +126,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
                 debt: None,
                 lease_until: Instant::now() + lease,
                 postponements: 0,
+                refused_since: None,
             }),
             placed_under: PlacedUnder::AdoptedTerms,
         });
@@ -151,6 +152,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
             debt: Some(i64::from(debt)),
             lease_until: Instant::now() + lease,
             postponements: 0,
+            refused_since: None,
         });
         drop(rows);
         self.note_claim(registration, replacement);
@@ -190,11 +192,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
                 }
             }
         }
-        rows.withdrawals.extend(replaced.map(|copy| Withdrawal {
-            copy,
-            due: Some(Instant::now() + UPDATE_RETRY.first()),
-            postponements: 0,
-        }));
+        rows.withdrawals.extend(replaced.map(|copy| Withdrawal::of(copy, None)));
         Ok(PlacementRecord::Settled)
     }
 }

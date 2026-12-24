@@ -11,6 +11,7 @@ use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
     error::FederationError,
+    forward_deadline::ForwardDeadline,
     forwarded_payload::OutgoingBody,
     forwarding_url::forwarding_url,
     operation::ForwardingOperation,
@@ -208,8 +209,14 @@ impl ForwardedSubscription {
 
 impl FederationService {
     /// Forward one subscription operation to `registration`, when it
-    /// advertises the operation ([`SubscriptionForward::admission`]).
-    pub async fn forward_subscription(&self, registration: &ContextSourceRegistration, forward: SubscriptionForward<'_>) -> ForwardedSubscription {
+    /// advertises the operation ([`SubscriptionForward::admission`]), waiting for
+    /// the answer as `deadline` says.
+    pub async fn forward_subscription(
+        &self,
+        registration: &ContextSourceRegistration,
+        forward: SubscriptionForward<'_>,
+        deadline: ForwardDeadline,
+    ) -> ForwardedSubscription {
         match forward.admission(registration) {
             SubscriptionForwardAdmission::NotAdvertised => ForwardedSubscription {
                 admission: SubscriptionForwardAdmission::NotAdvertised,
@@ -217,13 +224,18 @@ impl FederationService {
             },
             SubscriptionForwardAdmission::Forwarded => ForwardedSubscription {
                 admission: SubscriptionForwardAdmission::Forwarded,
-                outcome: Some(self.send_subscription_forward(registration, forward).await),
+                outcome: Some(self.send_subscription_forward(registration, forward, deadline).await),
             },
         }
     }
 
     /// Send the forward and read the source's answer.
-    async fn send_subscription_forward(&self, registration: &ContextSourceRegistration, forward: SubscriptionForward<'_>) -> ForwardedWriteOutcome {
+    async fn send_subscription_forward(
+        &self,
+        registration: &ContextSourceRegistration,
+        forward: SubscriptionForward<'_>,
+        deadline: ForwardDeadline,
+    ) -> ForwardedWriteOutcome {
         let unreachable = |error: FederationError| ForwardedWriteOutcome::Transport(TransportFailure::unprepared(error));
         let via = match &forward {
             SubscriptionForward::Create { via, .. } | SubscriptionForward::Update { via, .. } => *via,
@@ -265,7 +277,8 @@ impl FederationService {
             Ok(request) => request,
             Err(error) => return unreachable(error),
         };
-        match self.send_request(registration, request, ActedOnAnswer::NoErrorAnswer).await {
+        let timeout = self.time_given(registration, deadline);
+        match self.send_request_within(registration, request, ActedOnAnswer::NoErrorAnswer, timeout).await {
             Ok(sent) => ForwardedWriteOutcome::of_sent(&registration.id, &sent),
             Err(failure) => ForwardedWriteOutcome::Transport(failure),
         }

@@ -2,7 +2,7 @@
 //! through: listing them, creating, updating and deleting one, and expiring
 //! the ones past their `expiresAt`.
 
-use crate::{error::SubscriptionError, notifying_since::NotifyingRestart, store::SubscriptionFields};
+use crate::{creation_origin::CreationOrigin, error::SubscriptionError, notifying_since::NotifyingRestart, store::SubscriptionFields};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_http_headers::via::Via;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -73,16 +73,17 @@ pub trait SubscriptionRecords: Send + Sync + 'static {
     /// instants of its [`NotifyingSince`](crate::notifying_since::NotifyingSince)
     /// the creating transaction's timestamp.
     ///
-    /// The `Via` chain of its creating request (Table 6.3.18-2) is stored with
-    /// it, and its companion is owed its creation in
-    /// the same transaction (clause 5.8.1.4), unless it is `localOnly`.
+    /// What it is created for is recorded in the same transaction (clause
+    /// 5.8.1.4): the `Via` chain of its creating request (Table 6.3.18-2), with
+    /// the companion it is owed unless it is `localOnly`, or its link to the
+    /// local subscription it mirrors.
     fn create_subscription<'life0, 'life1, 'life2, 'life3, 'life4, 'life5, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
         id: &'life2 Identifier,
         fields: &'life3 SubscriptionFields<'life4>,
         status: SubscriptionStatus,
-        incoming_via: Option<&'life5 Via>,
+        origin: CreationOrigin<'life5>,
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionError>>
     where
         'life0: 'async_trait,

@@ -119,8 +119,8 @@ fn stored_members(members: Option<EnumSet<CopyMember>>) -> SimpleExpr {
 
 /// The remote identifier of the copy of `local` at `registration`, the members
 /// its source may hold, the key of the debt it owes, the registration of the
-/// claim open for it and the replacement that claim names, each NULL when there
-/// is none.
+/// claim open for it, the replacement that claim names and since when the source
+/// has refused the claimed copy, each NULL when there is none.
 pub(crate) fn copy_at_statement(local: &Identifier, registration: &Identifier) -> SelectStatement {
     let copy = Alias::new(MAPPING);
     let claim = Alias::new(CLAIM);
@@ -136,6 +136,7 @@ pub(crate) fn copy_at_statement(local: &Identifier, registration: &Identifier) -
             Alias::new("claimed_at"),
         )
         .column((claim.clone(), ForwardedSubscriptionPlacements::ReplacementSubscriptionId))
+        .column((claim.clone(), ForwardedSubscriptionPlacements::RefusedSince))
         .join_as(
             JoinType::LeftJoin,
             ForwardedSubscriptionPlacements::Table,
@@ -166,39 +167,53 @@ fn select_debt(copies: &mut SelectStatement) {
 }
 
 /// The local subscription URI and sending registration of the copy whose remote
-/// identifier is `remote_subscription`.
+/// identifier is `remote_subscription`, and whether its own placement is claimed:
+/// a claim that names a replacement is for another copy.
 pub(crate) fn notifying_copy_statement(remote_subscription: &Identifier) -> SelectStatement {
-    notifying(Expr::col((Alias::new(MAPPING), ForwardedSubscriptions::RemoteSubscriptionId)).eq(remote_subscription.as_str()))
+    let claimed = Query::select()
+        .expr(int_literal(1))
+        .from(ForwardedSubscriptionPlacements::Table)
+        .and_where(claim_of(&Alias::new(MAPPING)))
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::ReplacementSubscriptionId).is_null())
+        .to_owned();
+    notifying(
+        Expr::col((Alias::new(MAPPING), ForwardedSubscriptions::RemoteSubscriptionId)).eq(remote_subscription.as_str()),
+        Expr::exists(claimed),
+    )
 }
 
 /// As [`notifying_copy_statement`] for a copy claimed as `replacement` in place
 /// of the recorded one, whose source notifies under it before the claim is
 /// settled.
 pub(crate) fn notifying_replacement_statement(replacement: &Identifier) -> SelectStatement {
-    let copy = Alias::new(MAPPING);
     let claimed = Query::select()
         .expr(int_literal(1))
         .from(ForwardedSubscriptionPlacements::Table)
         .and_where(Expr::col(ForwardedSubscriptionPlacements::ReplacementSubscriptionId).eq(replacement.as_str()))
-        .and_where(
-            Expr::col((ForwardedSubscriptionPlacements::Table, ForwardedSubscriptionPlacements::LocalSubscriptionKey))
-                .equals((copy.clone(), ForwardedSubscriptions::LocalSubscriptionKey)),
-        )
-        .and_where(
-            Expr::col((ForwardedSubscriptionPlacements::Table, ForwardedSubscriptionPlacements::RegistrationId))
-                .equals((copy, ForwardedSubscriptions::RegistrationId)),
-        )
+        .and_where(claim_of(&Alias::new(MAPPING)))
         .to_owned();
-    notifying(Expr::exists(claimed))
+    notifying(Expr::exists(claimed), Expr::val(true))
 }
 
-/// The copy `named` picks, as a notification of it is routed.
-fn notifying(named: SimpleExpr) -> SelectStatement {
+/// Whether a claim is the one of the copy an enclosing read takes under `copy`.
+fn claim_of(copy: &Alias) -> SimpleExpr {
+    Expr::col((ForwardedSubscriptionPlacements::Table, ForwardedSubscriptionPlacements::LocalSubscriptionKey))
+        .equals((copy.clone(), ForwardedSubscriptions::LocalSubscriptionKey)) // clone: each reference to the copy owns its alias
+        .and(
+            Expr::col((ForwardedSubscriptionPlacements::Table, ForwardedSubscriptionPlacements::RegistrationId))
+                .equals((copy.clone(), ForwardedSubscriptions::RegistrationId)), // clone: each reference to the copy owns its alias
+        )
+}
+
+/// The copy `named` picks, as a notification of it is routed, and whether it is
+/// `claimed`.
+fn notifying(named: SimpleExpr, claimed: SimpleExpr) -> SelectStatement {
     let copy = Alias::new(MAPPING);
     let local = Alias::new(SUBSCRIPTION);
     Query::select()
         .column((local.clone(), Subscriptions::Id))
         .column((copy.clone(), ForwardedSubscriptions::RegistrationId))
+        .expr_as(claimed, Alias::new("is_claimed"))
         .from_as(ForwardedSubscriptions::Table, copy.clone())
         .join_as(
             JoinType::InnerJoin,

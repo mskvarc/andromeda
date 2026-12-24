@@ -9,6 +9,7 @@
 
 use crate::{
     change::{SubscriptionChangeSink, UpsertKind},
+    creation_origin::CreationOrigin,
     endpoint_admission::validate_endpoint,
     error::SubscriptionError,
     fields::SubscriptionWriteValues,
@@ -135,6 +136,25 @@ where
         subscription_context: SubscriptionContext<'_>,
         incoming_via: Option<&Via>,
     ) -> Result<Identifier, SubscriptionError> {
+        self.create_for(target, admitted, subscription_context, CreationOrigin::Requested(incoming_via))
+            .await
+    }
+
+    /// Create the admitted subscription for `origin`, as
+    /// [`SubscriptionService::create`] does for a request.
+    ///
+    /// # Errors
+    ///
+    /// As [`SubscriptionService::create`], and
+    /// [`SubscriptionError::Persistence`] when the subscription it is to mirror
+    /// does not exist or has a companion.
+    pub async fn create_for(
+        &self,
+        target: &ContextTarget,
+        admitted: AdmittedSubscription,
+        subscription_context: SubscriptionContext<'_>,
+        origin: CreationOrigin<'_>,
+    ) -> Result<Identifier, SubscriptionError> {
         let AdmittedSubscription { mut request, expanded } = admitted;
         let result: Result<Identifier, SubscriptionError> = async {
             let id = match request.id.take() {
@@ -157,7 +177,7 @@ where
             let values = SubscriptionWriteValues::from_create(request, expanded)?;
             let fields = values.to_fields();
 
-            self.records.create_subscription(target, &id, &fields, status, incoming_via).await?;
+            self.records.create_subscription(target, &id, &fields, status, origin).await?;
             self.emit_change(self.admission.variant.make_upserted(target.clone(), id.clone(), UpsertKind::Created))
                 .await; // clone: the caller and change event each own the branch and identifier.
             if let Some(hook) = self.hook_of(target) {

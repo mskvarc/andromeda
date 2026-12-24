@@ -6,7 +6,9 @@
 
 use crate::{
     copy_members::CopyMember,
+    minted_subscription_id::mint_subscription_id,
     placement_terms::PlacementTerms,
+    reassembly_harness::forwarding_maps::withdrawals::withdrawals_of,
     redirect_ledger::{CopyStanding, DebtKey, RedirectTarget},
     update_retry::UPDATE_RETRY,
 };
@@ -56,6 +58,8 @@ struct HeldClaim {
     lease_until: Instant,
     /// How often it was put off.
     postponements: u32,
+    /// When the source first refused the copy for a reason that can pass.
+    refused_since: Option<DateTime<Utc>>,
 }
 
 /// Which terms a companion or a copy was placed under, or was owed since.
@@ -104,6 +108,8 @@ struct Withdrawal {
     due: Option<Instant>,
     /// How often it was put off.
     postponements: u32,
+    /// Until when a request may still bring the copy to its source.
+    may_arrive_until: Option<Instant>,
 }
 
 /// What rounds a span to the nearest second.
@@ -150,6 +156,8 @@ struct Rows {
     copies: Vec<CopyRecord>,
     /// The withdrawn copies.
     withdrawals: Vec<Withdrawal>,
+    /// The registrations that have expired and that no sweep has removed yet.
+    unswept: Vec<Identifier>,
     /// The terms adopted last.
     adopted: Option<PlacementTerms>,
     /// The last debt key given out.
@@ -308,10 +316,56 @@ impl ForwardingMaps {
         let due = Instant::now() + UPDATE_RETRY.first();
         let mut rows = self.rows();
         rows.owe_copies(due, |copy| copy.registration == *registration);
+        if let Some(claim) = rows.copy_mut(registration).and_then(|copy| copy.claim.as_mut()) {
+            claim.lease_until = due;
+            claim.postponements = 0;
+            claim.refused_since = None;
+        }
         for withdrawal in rows.withdrawals.iter_mut().filter(|withdrawal| withdrawal.copy.registration == *registration) {
             withdrawal.due = Some(due);
             withdrawal.postponements = 0;
         }
+    }
+
+    /// Record what the transaction of an update that has `registration` name
+    /// another source does: each copy is owed its deletion at the one before and
+    /// claimed anew, due at once, under an identifier of its own. Answers the
+    /// identifiers left behind.
+    pub(crate) fn move_registration(&self, registration: &Identifier) -> Vec<Identifier> {
+        let now = Instant::now();
+        let mut rows = self.rows();
+        let mut left = Vec::new();
+        if let Some(copy) = rows.copy_mut(registration) {
+            left = withdrawals_of(copy);
+            copy.remote = mint_subscription_id().expect("an identifier is minted");
+            copy.held = EnumSet::empty();
+            copy.claim = Some(HeldClaim {
+                replacement: None,
+                debt: None,
+                lease_until: now,
+                postponements: 0,
+                refused_since: None,
+            });
+        }
+        rows.withdrawals.extend(left.iter().cloned());
+        drop(rows);
+        left.into_iter().map(|withdrawal| withdrawal.copy.remote_subscription).collect()
+    }
+
+    /// Forget the copy at `registration` with everything it owes, as its deletion
+    /// and the source's answer to it leave it.
+    pub(crate) fn forget(&self, registration: &Identifier) {
+        self.rows().copies.retain(|copy| copy.registration != *registration);
+    }
+
+    /// Keep the row of the expired `registration` until its sweep.
+    pub(crate) fn await_sweep_of(&self, registration: &Identifier) {
+        self.rows().unswept.push(registration.clone());
+    }
+
+    /// Remove the row of every expired registration.
+    pub(crate) fn sweep(&self) {
+        self.rows().unswept.clear();
     }
 
     /// Settle every debt, as the updates it stands for would once taken.
@@ -328,14 +382,9 @@ impl ForwardingMaps {
     /// Remove the local subscription as its deletion does: every copy is owed
     /// its own, and the mappings go.
     pub(crate) fn delete_local(&self) {
-        let due = Instant::now() + UPDATE_RETRY.first();
         let mut rows = self.rows();
         let copies = mem::take(&mut rows.copies);
-        rows.withdrawals.extend(copies.iter().flat_map(identifiers_of).map(|copy| Withdrawal {
-            copy,
-            due: Some(due),
-            postponements: 0,
-        }));
+        rows.withdrawals.extend(copies.iter().flat_map(withdrawals_of));
         rows.companion = None;
         rows.companion_debt = None;
         rows.local = LocalStanding::Deleted;
@@ -346,8 +395,11 @@ impl ForwardingMaps {
     pub(crate) fn make_due(&self) {
         let now = Instant::now();
         let mut rows = self.rows();
-        for due in rows.withdrawals.iter_mut().filter_map(|withdrawal| withdrawal.due.as_mut()) {
-            *due = now;
+        for withdrawal in &mut rows.withdrawals {
+            withdrawal.may_arrive_until = None;
+            if let Some(due) = &mut withdrawal.due {
+                *due = now;
+            }
         }
         if let Some(due) = rows.companion_debt.as_mut().and_then(|debt| debt.due.as_mut()) {
             *due = now;
@@ -359,6 +411,14 @@ impl ForwardingMaps {
             if let Some(due) = copy.debt.as_mut().and_then(|debt| debt.due.as_mut()) {
                 *due = now;
             }
+        }
+    }
+
+    /// Have the source of `registration` have refused the copy claimed there since
+    /// `since`.
+    pub(crate) fn refused_since(&self, registration: &Identifier, since: DateTime<Utc>) {
+        if let Some(claim) = self.rows().copy_mut(registration).and_then(|copy| copy.claim.as_mut()) {
+            claim.refused_since = Some(since);
         }
     }
 

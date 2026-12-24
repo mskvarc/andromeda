@@ -52,6 +52,18 @@ impl RegistrationLookup {
             planning: REGISTRATION_LOOKUP_PLANNING,
         }
     }
+
+    /// The identifiers of the registrations [`RegistrationLookup::matching`]
+    /// reads, in their order.
+    pub(super) fn identifiers_matching(preselect: &RegistrationPreselect<'_>) -> RegistrationLookup {
+        let RegistrationLookup { mut select, planning } = RegistrationLookup::matching(preselect);
+        select
+            .clear_selects()
+            .column((Csr::Table, Csr::Id))
+            .clear_order_by()
+            .order_by((Csr::Table, Csr::Id), Order::Asc);
+        RegistrationLookup { select, planning }
+    }
 }
 
 /// The unexpired proxied registrations that may collide with an `(entity,
@@ -112,6 +124,21 @@ mod tests {
             let lookup = RegistrationLookup::matching(&RegistrationPreselect { entities, geo: None });
             assert_eq!(lookup.planning, StatementPlanning::GenericSerial);
         }
+    }
+
+    /// The rows are the ones a forwarded operation reads, through the same
+    /// indexes, so a registration is found by both or by neither.
+    #[test]
+    fn the_identifiers_a_lookup_finds_are_read_without_the_registrations() {
+        let vehicles = TypeSelection::single(IriBuf::new("https://example.org/Vehicle".to_owned()).expect("a valid IRI").into());
+        let by_type = [ExpandedEntitySpecification {
+            entity_type: Some(&vehicles),
+            ..ExpandedEntitySpecification::default()
+        }];
+        assert_statement_snapshot!(
+            "registration-lookup-the-identifiers-a-lookup-finds-are-read-without-the-registrations",
+            RegistrationLookup::identifiers_matching(&RegistrationPreselect { entities: &by_type, geo: None }).select
+        );
     }
 
     /// Clause 4.3.6.3: a proxied registration covers the footprint when one

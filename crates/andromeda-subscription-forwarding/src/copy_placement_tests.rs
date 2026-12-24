@@ -162,7 +162,7 @@ async fn a_copy_the_source_does_not_answer_in_time_stays_recorded_and_routed() {
     let scene = scene_holding(source.stored(), Vec::new()).await;
 
     scene
-        .place_at(&source.stored_timing_out_after(Duration::from_millis(200)))
+        .place_at(&source.stored_timing_out_after(Duration::from_secs(1)))
         .await
         .expect("the placement is settled");
 

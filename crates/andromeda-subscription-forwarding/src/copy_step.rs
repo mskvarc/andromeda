@@ -21,6 +21,7 @@
 
 use crate::{
     copy_rule::{CopyDemand, CopyRule},
+    copy_sender::CopySender,
     error::SubscriptionForwardingError,
     forwarded_claim::{ForwardedClaim, OpenClaim},
     mapping::RecordedCopy,
@@ -85,6 +86,8 @@ pub(crate) struct CopySituation<'r> {
     pub(crate) registration: ContextSourceRegistration,
     /// Whether its source is to hold a copy.
     demand: CopyDemand,
+    /// Who brings the source to it.
+    pub(crate) sender: CopySender,
 }
 
 impl CopySituation<'_> {
@@ -128,6 +131,7 @@ impl SubscriptionForwardingService {
         local: &Identifier,
         registration: &Identifier,
         rule: &'r CopyRule,
+        sender: CopySender,
     ) -> Result<Option<CopySituation<'r>>, SubscriptionForwardingError> {
         let copy = self.mappings.copy_at(local, registration).await?;
         let Some(stored) = self.lookup.get(&self.live_target, local).await? else {
@@ -152,6 +156,7 @@ impl SubscriptionForwardingService {
             subscription: stored.subscription,
             came_through: rule.came_through(),
             registration,
+            sender,
         }))
     }
 
@@ -174,7 +179,7 @@ impl SubscriptionForwardingService {
         rule: &CopyRule,
         reason: Option<CsrTriggerReason>,
     ) -> Result<StepNeed, SubscriptionForwardingError> {
-        let Some(situation) = self.situation(local, registration, rule).await? else {
+        let Some(situation) = self.situation(local, registration, rule, CopySender::Step).await? else {
             return Ok(StepNeed::Unneeded);
         };
         match situation.step() {
@@ -212,7 +217,8 @@ impl SubscriptionForwardingService {
 
     /// Bring the recorded copy of `local` at `registration` to what `rule`, the
     /// subscription and the registration call for, after the steps of the same
-    /// copy ahead of this one.
+    /// copy ahead of this one. The background pass leaves a copy such a step holds
+    /// alone, and its source with it, since the step may be waiting for that.
     ///
     /// # Errors
     ///
@@ -224,16 +230,25 @@ impl SubscriptionForwardingService {
         local: &Identifier,
         registration: &Identifier,
         rule: &CopyRule,
+        sender: CopySender,
     ) -> Result<SourceVerdict, SubscriptionForwardingError> {
-        let _step = self.copy_steps.async_lock((local.clone(), registration.clone())).await;
-        let Some(situation) = self.situation(local, registration, rule).await? else {
+        let copy = (local.clone(), registration.clone());
+        let step = match sender {
+            CopySender::Step => Some(self.copy_steps.async_lock(copy).await),
+            CopySender::BackgroundPass => self.copy_steps.try_lock(copy),
+        };
+        let Some(_step) = step else {
+            debug!(subscription = %local, %registration, "a copy is left to the step that is bringing it up to date");
+            return Ok(SourceVerdict::Withheld);
+        };
+        let Some(situation) = self.situation(local, registration, rule, sender).await? else {
             return Ok(SourceVerdict::Ruled);
         };
         match situation.step() {
             CopyStep::Place | CopyStep::Leave => Ok(SourceVerdict::Ruled),
             CopyStep::Resend(copy, claim) => self.resend(&situation, copy, claim).await,
             CopyStep::Update(copy, debt) => self.update_copy(&situation, copy, debt).await,
-            CopyStep::Withdraw => self.withdraw_copy(local, &situation.registration).await,
+            CopyStep::Withdraw => self.withdraw_copy(local, &situation.registration, sender).await,
         }
     }
 }
@@ -256,6 +271,7 @@ mod tests {
             held: EnumSet::empty(),
             debt: debt.map(DebtKey::from),
             claim,
+            refused_since: None,
         }
     }
 

@@ -51,6 +51,9 @@ pub struct RecordedCopy {
     pub debt: Option<DebtKey>,
     /// The placement no answer of the source has settled, if one is open.
     pub claim: Option<OpenClaim>,
+    /// Since when the source has refused the claimed copy for a reason that can
+    /// pass, `None` while it has not.
+    pub refused_since: Option<DateTime<Utc>>,
 }
 
 /// The copy a notification arrived under.
@@ -67,11 +70,12 @@ pub struct NotifyingCopy {
 /// How the copy a notification arrived under is recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotifyingRecord {
-    /// It is the copy recorded at the registration.
-    Recorded,
-    /// It is claimed to take that copy's place, and no answer of the source has
-    /// settled the claim.
-    ClaimedReplacement,
+    /// Its source accepted it.
+    Settled,
+    /// It is claimed, as the first copy at the registration or to take the place
+    /// of the one recorded there, and no answer of the source has settled the
+    /// claim.
+    Claimed,
 }
 
 /// The tenant-scoped mappings of the distributed subscription side.
@@ -82,7 +86,9 @@ pub trait SubscriptionForwardingStore: Send + Sync + 'static {
     /// Record that `companion` is the context source registration subscription
     /// mirroring `local`, in place of the one it had, and owe the copies it calls
     /// for their placement. Answers that debt, `None` when `local` owed one
-    /// already, which stands.
+    /// already, which stands. Fails with
+    /// [`SubscriptionError::NotFound`](andromeda_subscription::error::SubscriptionError::NotFound)
+    /// when `local` does not exist.
     fn link_companion<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,

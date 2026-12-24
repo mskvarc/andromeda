@@ -1,11 +1,12 @@
-//! A deletion sent while an update of the registration's endpoint is uncommitted deletes the subscription copy at the
-//! endpoint the update wrote.
+//! A deletion sent while an update of the registration's endpoint is uncommitted leaves no subscription copy at either
+//! endpoint.
 
 use andromeda_test_suite::{
     broker,
     broker_role::BrokerRole,
     cleanup::Cleanup,
     context_source::ContextSource,
+    forwarded_body,
     namespace::Namespace,
     notification_sink::NotificationSink,
     problem::no_content,
@@ -22,13 +23,13 @@ use ngsi_ld::{
 
 /// Pins: in a private tenant, a registration advertising `createSubscription` and `deleteSubscription`, through which
 /// the reduced copy of a subscription was placed at its source below the prefix `a`, is updated to the endpoint below
-/// the prefix `b` and deleted, the deletion sent while the update's write is uncommitted. Both are answered 204, the
-/// source receives a DELETE of the copy below `b`, and none below `a`
+/// the prefix `b` and deleted, the deletion sent while the update's write is uncommitted. Both are answered 204, and
+/// the source receives a DELETE of the copy below `a`, where it holds it, and of each copy it was sent below `b`
 /// Clause: 5.9.4.4, 5.8.1.4
 /// Tenant: private (the subject waits on the context source change clock of a whole tenant database)
 #[gtest]
 #[tokio::test]
-async fn a_csr_del_9002_a_deletion_sent_while_an_update_of_the_endpoint_is_uncommitted_deletes_the_copy_at_the_endpoint_written() -> Result<()> {
+async fn a_csr_del_9002_a_deletion_sent_while_an_update_of_the_endpoint_is_uncommitted_leaves_no_copy_at_either() -> Result<()> {
     let namespace = Namespace::fresh();
     let durable = broker::client(BrokerRole::Durable)?;
     let tenant = broker::private_tenant(&durable, &namespace).await?;
@@ -67,8 +68,14 @@ async fn a_csr_del_9002_a_deletion_sent_while_an_update_of_the_endpoint_is_uncom
     .await?;
     expect_that!(&updated, no_content());
     expect_that!(&deleted, no_content());
-    let deleted_below_b = source.wait_for_on(Method::DELETE, &format!("/b/ngsi-ld/v1/subscriptions/{copy_id}"), 1).await?;
-    expect_that!(deleted_below_b, len(eq(1)));
-    let deleted_below_a = source.received_on(Method::DELETE, &format!("/a/ngsi-ld/v1/subscriptions/{copy_id}")).await?;
-    verify_that!(deleted_below_a, is_empty())
+    let deleted_below_a = source.wait_for_on(Method::DELETE, &format!("/a/ngsi-ld/v1/subscriptions/{copy_id}"), 1).await?;
+    expect_that!(deleted_below_a, len(ge(1)));
+    for placed in source.received_on(Method::POST, "/b/ngsi-ld/v1/subscriptions").await? {
+        let copy = forwarded_body::subscription(&placed)?;
+        let deleted = source
+            .wait_for_on(Method::DELETE, &format!("/b/ngsi-ld/v1/subscriptions/{}", copy.id()), 1)
+            .await?;
+        expect_that!(deleted, len(ge(1)));
+    }
+    Ok(())
 }

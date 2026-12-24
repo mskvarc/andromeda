@@ -35,6 +35,7 @@ use andromeda_postgresql_schema::csr::Csr;
 use andromeda_postgresql_seaquery::{
     aggregate::count_all,
     literal::int_literal,
+    pg_array::any,
     statement::Statement,
     transaction::{Isolation, TransactionStart},
 };
@@ -304,6 +305,33 @@ pub(super) async fn find_matching(
     preselect: &RegistrationPreselect<'_>,
 ) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
     look_up(store, &RegistrationLookup::matching(preselect)).await
+}
+
+/// The identifiers of the registrations [`find_matching`] reads, in their order.
+/// Nothing else of a registration is read, so what the answer takes stays small
+/// however much each holds.
+pub(super) async fn find_matching_identifiers(
+    store: &PostgresRegistrationStore,
+    preselect: &RegistrationPreselect<'_>,
+) -> Result<Vec<Identifier>, RegistrationError> {
+    let lookup = RegistrationLookup::identifiers_matching(preselect);
+    let rows = store
+        .reads
+        .acquire_planned(PoolLane::Whole, lookup.planning)
+        .await
+        .map_err(|error| persistence_error::<RegistrationError>(error))?
+        .fetch(&lookup.select)
+        .await
+        .map_err(|error| persistence_error::<RegistrationError>(error))?;
+    identifiers(&rows).map_err(|error| persistence_error::<RegistrationError>(error))
+}
+
+/// The registrations among `ids` that have not expired.
+pub(super) async fn get_active(store: &PostgresRegistrationStore, ids: &[Identifier]) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+    let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let mut select = registration_select();
+    select.cond_where(not_expired()).and_where(SeaExpr::col(Csr::Id).eq(any(SeaExpr::val(ids))));
+    read_registrations(store, &select).await
 }
 
 /// One keyset page of unexpired registrations, ordered by identifier.

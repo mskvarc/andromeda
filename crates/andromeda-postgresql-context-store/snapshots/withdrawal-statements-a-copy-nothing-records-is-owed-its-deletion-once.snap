@@ -5,12 +5,14 @@ INSERT INTO
   "withdrawn_subscription_copies" (
     "registration_id",
     "remote_subscription_id",
-    "withdrawal_due_at"
+    "withdrawal_due_at",
+    "may_arrive_until"
   )
 SELECT
   $1,
   $2,
-  CURRENT_TIMESTAMP + (make_interval(secs => $3))
+  CURRENT_TIMESTAMP + (make_interval(secs => $3)),
+  CAST(NULL AS timestamptz)
 ON CONFLICT
   ("remote_subscription_id") DO NOTHING
 1: String 'urn:ngsi-ld:ContextSourceRegistration:b'

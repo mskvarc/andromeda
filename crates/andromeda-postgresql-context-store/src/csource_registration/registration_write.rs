@@ -15,6 +15,7 @@ use crate::{
         information_write::{prepare_information, replace_registration_information},
         local_presence::local_presence,
         registration_columns::{RegistrationFields, registration_columns},
+        registration_deletion::withdrawn_copies,
         registration_hold::{HeldFor, hold},
         registration_lookup::overlap_select,
         registration_read::{registrations_on, written},
@@ -22,7 +23,10 @@ use crate::{
         registration_store::{PostgresRegistrationStore, create_error},
     },
     store_fault::persistence_error,
-    subscription_forwarding::owed_changes::{OwingChange, owe},
+    subscription_forwarding::{
+        copy_identifiers::RegistrationSelection,
+        owed_changes::{OwingChange, owe},
+    },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
@@ -200,7 +204,11 @@ async fn create(
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
     let registration = written(&mut transaction, id, &information.key_names()).await?;
     let revision = advance_and_commit::<RegistrationError>(transaction).await?;
-    Ok(WrittenRegistration { revision, registration })
+    Ok(WrittenRegistration {
+        revision,
+        registration,
+        left_behind: Vec::new(),
+    })
 }
 
 /// Replace the registration `held` with a resolved value set and its
@@ -237,12 +245,25 @@ async fn update(
     // matches, so the update and what it owes them commit together.
     // One that changes nothing they are written from, such as a renewal, owes
     // them nothing.
-    match held.map_or(CopyRelevance::Relevant, |held| CopyRelevance::of_update(held, &registration)) {
-        CopyRelevance::Relevant => owe::<RegistrationError>(&mut transaction, &ContextTarget::Live, OwingChange::RegistrationUpdated(id)).await?,
-        CopyRelevance::Irrelevant => {}
-    }
+    // One that names another source leaves them at the one before.
+    let left_behind = match held.map_or(CopyRelevance::Relevant, |held| CopyRelevance::of_update(held, &registration)) {
+        CopyRelevance::Relevant => {
+            owe::<RegistrationError>(&mut transaction, &ContextTarget::Live, OwingChange::RegistrationUpdated(id)).await?;
+            Vec::new()
+        }
+        CopyRelevance::Moved => {
+            owe::<RegistrationError>(&mut transaction, &ContextTarget::Live, OwingChange::RegistrationMoved(id)).await?;
+            let copies = withdrawn_copies(&mut transaction, RegistrationSelection::One(id)).await?;
+            copies.into_iter().map(|copy| copy.remote).collect()
+        }
+        CopyRelevance::Irrelevant => Vec::new(),
+    };
     let revision = advance_and_commit::<RegistrationError>(transaction).await?;
-    Ok(RegistrationMutation::Applied(WrittenRegistration { revision, registration }))
+    Ok(RegistrationMutation::Applied(WrittenRegistration {
+        revision,
+        registration,
+        left_behind,
+    }))
 }
 
 /// Record one distributed operation on the health members of Table 5.2.9-2.

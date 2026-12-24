@@ -6,7 +6,8 @@ SELECT
   "m"."held_members",
   "o"."debt_key",
   "c"."registration_id" AS "claimed_at",
-  "c"."replacement_subscription_id"
+  "c"."replacement_subscription_id",
+  "c"."refused_since"
 FROM
   "forwarded_subscriptions" AS "m"
   LEFT JOIN "forwarded_subscription_redirects" AS "o" ON "o"."local_subscription_key" = "m"."local_subscription_key"

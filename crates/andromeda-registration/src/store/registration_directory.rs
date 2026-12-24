@@ -1,5 +1,5 @@
-//! The port stored registrations are read back through: one by its
-//! identifier, or every active one page by page.
+//! The port stored registrations are read back through: one or several by
+//! their identifiers, or every active one page by page.
 
 use crate::error::RegistrationError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -13,6 +13,16 @@ pub trait RegistrationDirectory: Send + Sync + 'static {
         &'life0 self,
         id: &'life1 Identifier,
     ) -> BoxFuture<'async_trait, Result<Option<ContextSourceRegistration>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// The non-expired registrations among those `ids` names.
+    fn get_active<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        ids: &'life1 [Identifier],
+    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

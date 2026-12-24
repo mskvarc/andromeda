@@ -60,7 +60,8 @@ pub(crate) struct FixedStore {
     creation: CreationAnswer,
     /// How a write answers every question it asks of the local Entities.
     presence: EntityPresence,
-    /// The copies a deletion removes with its registration.
+    /// The copies a deletion removes with its registration, and an update that
+    /// names another endpoint leaves behind.
     forwarded: Vec<Identifier>,
     /// The `information` of every update applied, in order.
     updated_information: Mutex<Vec<Vec<RegistrationInfo>>>,
@@ -248,6 +249,23 @@ impl RegistrationRecords for FixedStore {
 }
 
 impl RegistrationDirectory for FixedStore {
+    fn get_active<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        ids: &'life1 [Identifier],
+    ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+    {
+        let named = self
+            .registrations
+            .iter()
+            .filter(|registration| ids.contains(&registration.id))
+            .cloned()
+            .collect();
+        Box::pin(async { Ok(named) })
+    }
+
     fn get<'life0, 'life1, 'async_trait>(
         &'life0 self,
         id: &'life1 Identifier,

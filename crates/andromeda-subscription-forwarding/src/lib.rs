@@ -21,6 +21,8 @@ mod copy_placement;
 mod copy_placement_tests;
 /// Which registrations are given a copy of a subscription.
 mod copy_rule;
+/// Who sends a context source what a copy owes it.
+mod copy_sender;
 /// What one step does about the copy at one registration.
 mod copy_step;
 /// Updating the reduced copy a context source holds, or replacing it.
@@ -59,11 +61,13 @@ mod lifecycle_step_tests;
 pub mod mapping;
 /// The identifier this broker mints for a subscription it hands to a peer.
 mod minted_subscription_id;
+/// What a step does when a change overtakes it or the one before it ended early.
+#[cfg(test)]
+mod moved_registration_tests;
 /// Narrowing a re-assembled entity to what the local subscription delivers.
 mod notification_narrowing;
 /// The background pass over what subscriptions owe their context sources.
 mod overdue_updates;
-/// What a step does when a change overtakes it or the one before it ended early.
 #[cfg(test)]
 mod overtaken_step_tests;
 /// Whether a local subscription holds a companion and forwarded copies.
@@ -174,7 +178,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-subscription",
         "andromeda-tenancy",
     ],
-    allow_workspace_dev_dependencies: ["andromeda-configuration", "andromeda-context-commit"],
+    allow_workspace_dev_dependencies: ["andromeda-configuration", "andromeda-context-commit", "andromeda-retry"],
     allow_production_dependencies: [],
 }
 

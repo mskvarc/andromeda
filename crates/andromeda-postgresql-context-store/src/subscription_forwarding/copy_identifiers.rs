@@ -5,9 +5,52 @@
 //! place.
 
 use crate::subscription_store::surrogate_key::subscription_key_of;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::SubscriptionId};
 use andromeda_postgresql_schema::subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptions};
-use sea_query::{Condition, DeleteStatement, Expr, ExprTrait, Iden, LockType, Order, Query, SelectStatement, UnionType};
+use andromeda_postgresql_seaquery::catalog_function::random_uuid;
+use sea_query::{
+    Alias,
+    Condition,
+    DeleteStatement,
+    Expr,
+    ExprTrait,
+    Iden,
+    JoinType,
+    Keyword,
+    LockType,
+    Order,
+    Query,
+    SelectStatement,
+    SimpleExpr,
+    UnionType,
+    UpdateStatement,
+    extension::postgres::PgExpr,
+};
+
+/// The alias the recorded copies are read under.
+const RECORDED: &str = "recorded";
+
+/// The alias a read joins the claims under.
+const CLAIM: &str = "c";
+
+/// The registrations a statement reads or writes the copies at.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum RegistrationSelection<'r> {
+    /// This one.
+    One(&'r Identifier),
+    /// The ones whose identifiers the select reads.
+    Each(&'r SelectStatement),
+}
+
+impl RegistrationSelection<'_> {
+    /// Whether the selection holds the registration `named`.
+    pub(crate) fn holds(self, named: SimpleExpr) -> SimpleExpr {
+        match self {
+            RegistrationSelection::One(registration) => named.eq(registration.as_str()),
+            RegistrationSelection::Each(registrations) => named.in_subquery(registrations.clone()), // clone: a subquery takes its select by value
+        }
+    }
+}
 
 /// Which copies a statement reads or forgets.
 #[derive(Debug, Clone, Copy)]
@@ -18,8 +61,8 @@ pub(crate) enum CopySelection<'c> {
     OfKey(i64),
     /// The copy of the local subscription at the registration.
     At(&'c Identifier, &'c Identifier),
-    /// Every copy at the registrations whose identifiers the select reads.
-    AtAny(&'c SelectStatement),
+    /// Every copy at the registrations.
+    AtEach(RegistrationSelection<'c>),
 }
 
 /// The rows `copies` names in a table that names a copy by the surrogate key of
@@ -32,17 +75,20 @@ fn selected<C: Iden + Copy + 'static>(copies: CopySelection<'_>, local: C, regis
         CopySelection::At(subscription, at) => Condition::all()
             .add(local.in_subquery(subscription_key_of(subscription)))
             .add(registration.eq(at.as_str())),
-        CopySelection::AtAny(registrations) => Condition::all().add(registration.in_subquery(registrations.clone())), // clone: a subquery takes its select by value
+        CopySelection::AtEach(registrations) => Condition::all().add(registrations.holds(registration)),
     }
 }
 
 /// The registration and remote identifier of every copy `copies` names, the
 /// ones claimed to take another's place among them, each once under every
-/// identifier its source may hold it.
+/// identifier its source may hold it. Beside each stands the end of the lease it
+/// is claimed under, NULL for one that is not: until then what was sent under the
+/// claim may still reach the source.
 pub(crate) fn identifiers_statement(copies: CopySelection<'_>) -> SelectStatement {
     let replacements = Query::select()
         .column(ForwardedSubscriptionPlacements::RegistrationId)
         .column(ForwardedSubscriptionPlacements::ReplacementSubscriptionId)
+        .column(ForwardedSubscriptionPlacements::LeaseUntil)
         .from(ForwardedSubscriptionPlacements::Table)
         .cond_where(selected(
             copies,
@@ -51,7 +97,8 @@ pub(crate) fn identifiers_statement(copies: CopySelection<'_>) -> SelectStatemen
         ))
         .and_where(Expr::col(ForwardedSubscriptionPlacements::ReplacementSubscriptionId).is_not_null())
         .to_owned();
-    Query::select()
+    let recorded = Query::select()
+        .column(ForwardedSubscriptions::LocalSubscriptionKey)
         .column(ForwardedSubscriptions::RegistrationId)
         .column(ForwardedSubscriptions::RemoteSubscriptionId)
         .from(ForwardedSubscriptions::Table)
@@ -60,6 +107,19 @@ pub(crate) fn identifiers_statement(copies: CopySelection<'_>) -> SelectStatemen
             ForwardedSubscriptions::LocalSubscriptionKey,
             ForwardedSubscriptions::RegistrationId,
         ))
+        .to_owned();
+    let copy = Alias::new(RECORDED);
+    let claim = Alias::new(CLAIM);
+    let is_its_claim = Expr::col((claim.clone(), ForwardedSubscriptionPlacements::LocalSubscriptionKey))
+        .equals((copy.clone(), ForwardedSubscriptions::LocalSubscriptionKey))
+        .and(Expr::col((claim.clone(), ForwardedSubscriptionPlacements::RegistrationId)).equals((copy.clone(), ForwardedSubscriptions::RegistrationId)))
+        .and(Expr::col((claim.clone(), ForwardedSubscriptionPlacements::ReplacementSubscriptionId)).is_null());
+    Query::select()
+        .column((copy.clone(), ForwardedSubscriptions::RegistrationId))
+        .column((copy.clone(), ForwardedSubscriptions::RemoteSubscriptionId))
+        .column((claim.clone(), ForwardedSubscriptionPlacements::LeaseUntil))
+        .from_subquery(recorded, copy)
+        .join_as(JoinType::LeftJoin, ForwardedSubscriptionPlacements::Table, claim, is_its_claim)
         .union(UnionType::All, replacements)
         .to_owned()
 }
@@ -94,6 +154,20 @@ pub(crate) fn forget_copy_statement(local: &Identifier, registration: &Identifie
         .to_owned()
 }
 
+/// Record each copy at `registration` under an identifier minted for it, as one no
+/// source holds yet. The identifiers it was recorded under are to be read first.
+pub(crate) fn mint_copies_statement(registration: &Identifier) -> UpdateStatement {
+    Query::update()
+        .table(ForwardedSubscriptions::Table)
+        .value(
+            ForwardedSubscriptions::RemoteSubscriptionId,
+            Expr::val(SubscriptionId::forwarded_prefix()).concat(random_uuid()),
+        )
+        .value(ForwardedSubscriptions::HeldMembers, SimpleExpr::Keyword(Keyword::Null))
+        .and_where(Expr::col(ForwardedSubscriptions::RegistrationId).eq(registration.as_str()))
+        .to_owned()
+}
+
 /// Forget every copy `copies` names, and the claims and the debts they hold
 /// with them.
 pub(crate) fn forget_copies_statement(copies: CopySelection<'_>) -> DeleteStatement {
@@ -111,10 +185,12 @@ pub(crate) fn forget_copies_statement(copies: CopySelection<'_>) -> DeleteStatem
 mod tests {
     use crate::subscription_forwarding::copy_identifiers::{
         CopySelection,
+        RegistrationSelection,
         forget_copies_statement,
         forget_copy_statement,
         hold_copies_statement,
         identifiers_statement,
+        mint_copies_statement,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_postgresql_schema::csr::Csr;
@@ -153,7 +229,7 @@ mod tests {
             .to_owned();
         assert_statement_snapshot!(
             "copy-identifiers-the-deletion-of-registrations-holds-the-records-of-the-copies-at-them",
-            hold_copies_statement(CopySelection::AtAny(&due))
+            hold_copies_statement(CopySelection::AtEach(RegistrationSelection::Each(&due)))
         );
         assert_statement_snapshot!(
             "copy-identifiers-the-deletion-of-a-subscription-holds-the-records-of-its-copies",
@@ -161,7 +237,17 @@ mod tests {
         );
         assert_statement_snapshot!(
             "copy-identifiers-every-copy-at-the-registrations-a-deletion-removes-is-read",
-            identifiers_statement(CopySelection::AtAny(&due))
+            identifiers_statement(CopySelection::AtEach(RegistrationSelection::Each(&due)))
+        );
+    }
+
+    /// A source the registration names instead of the one before is given copies
+    /// of their own, under identifiers the one before never saw.
+    #[test]
+    fn the_copies_at_a_moved_registration_are_recorded_under_identifiers_of_their_own() {
+        assert_statement_snapshot!(
+            "copy-identifiers-the-copies-at-a-moved-registration-are-recorded-under-identifiers-of-their-own",
+            mint_copies_statement(&registration())
         );
     }
 

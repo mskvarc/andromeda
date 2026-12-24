@@ -24,6 +24,7 @@ pub(crate) mod subscribing_source;
 
 use crate::{
     copy_members::CopyMember,
+    copy_sender::CopySender,
     error::SubscriptionForwardingError,
     inbound::Inbound,
     reassembly_harness::{
@@ -69,6 +70,7 @@ use andromeda_registration::{
     removal_hook::RegistrationRemovalHook,
     store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting, removed_registration::RemovedRegistration},
 };
+use andromeda_retry::immediate_retry_delay::ImmediateRetryDelay;
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     error::SubscriptionError,
@@ -226,6 +228,24 @@ fn federation_over(store: &Arc<ScriptedRegistrations>, split_default: SplitEntit
     .expect("the federation service builds")
 }
 
+/// The entity queries over what is `held` locally.
+fn entity_query_over(held: Arc<HeldEntities>) -> EntityQueryService {
+    EntityQueryService::builder()
+        .retrieved_entities(held.clone())
+        .query_store(held)
+        .engine(offline_engine())
+        .spatial(SpatialAcceleration::StoreVerified)
+        .tenant(TenantRef::UnnamedDefault)
+        .remote_linked(None)
+        .geo_admission(GeoQueryAdmission::new(
+            geometry_census_limits(&RequestLimitsConfig::default()),
+            NearDistanceBand::Refused,
+        ))
+        .language_targeting(LanguageTargeting::Specification)
+        .filter_complexity(filter_complexity_limits(&RequestLimitsConfig::default()))
+        .build()
+}
+
 impl ReassemblyScene {
     /// The scene `spec` describes.
     pub(crate) async fn start(spec: SceneSpec) -> ReassemblyScene {
@@ -279,20 +299,7 @@ impl ReassemblyScene {
         let held = Arc::new(HeldEntities::new(held));
         let store = Arc::new(ScriptedRegistrations::new(registrations, sender_of(&sender_information), registration_failures));
         let federation = federation_over(&store, split_default.unwrap_or(SplitEntitiesDefault::Complete));
-        let entity_query = EntityQueryService::builder()
-            .retrieved_entities(held.clone())
-            .query_store(held)
-            .engine(offline_engine())
-            .spatial(SpatialAcceleration::StoreVerified)
-            .tenant(TenantRef::UnnamedDefault)
-            .remote_linked(None)
-            .geo_admission(GeoQueryAdmission::new(
-                geometry_census_limits(&RequestLimitsConfig::default()),
-                NearDistanceBand::Refused,
-            ))
-            .language_targeting(LanguageTargeting::Specification)
-            .filter_complexity(filter_complexity_limits(&RequestLimitsConfig::default()))
-            .build();
+        let entity_query = entity_query_over(held);
         let steps = Arc::new(DetachedSteps::new(patience.unwrap_or(LONGER_THAN_ANY_TEST)));
         let service = SubscriptionForwardingService::builder()
             .live_target(ContextTarget::Live)
@@ -304,6 +311,7 @@ impl ReassemblyScene {
             .mappings(maps.clone())
             .redirects(maps.clone())
             .withdrawals(maps.clone())
+            .left_copy_delay(Arc::new(ImmediateRetryDelay))
             .worklist(maps.clone())
             .router(router.clone())
             .directory(store.clone())
@@ -424,7 +432,7 @@ impl ReassemblyScene {
         let local = local_subscription();
         let rule = self.service.standing_rule(&local).await?.expect("the companion mirrors the subscription");
         self.service.claim_placement(&local, registration, self.service.placement_lease).await?;
-        self.service.bring_copy(&local, &registration.id, &rule).await.map(drop)
+        self.service.bring_copy(&local, &registration.id, &rule, CopySender::Step).await.map(drop)
     }
 
     /// Run `change` once the next read of a subscription has returned, as a
@@ -439,7 +447,7 @@ impl ReassemblyScene {
         let local = local_subscription();
         let rule = self.service.standing_rule(&local).await?.expect("the companion mirrors the subscription");
         change();
-        self.service.bring_copy(&local, registration, &rule).await.map(drop)
+        self.service.bring_copy(&local, registration, &rule, CopySender::Step).await.map(drop)
     }
 
     /// Delete `registration` as its deletion does: the records of the copies at
@@ -454,6 +462,24 @@ impl ReassemblyScene {
         };
         (Arc::clone(&self.service) as Arc<dyn RegistrationRemovalHook>).removed(removed).await;
         Ok(())
+    }
+
+    /// Have the registration `before` name the source of `after` as its update
+    /// does: each copy is owed its deletion at the source before and claimed anew,
+    /// and the service is told what was left there.
+    pub(crate) async fn move_registration(&self, before: &ContextSourceRegistration, after: ContextSourceRegistration) {
+        let left = RemovedRegistration {
+            registration: before.clone(),
+            forwarded: self.maps.move_registration(&before.id),
+        };
+        self.registrations.replace(after);
+        (Arc::clone(&self.service) as Arc<dyn RegistrationRemovalHook>).moved(left).await;
+    }
+
+    /// Run one pass while a step holds the copy at `registration`.
+    pub(crate) async fn settle_overdue_beside_a_step_at(&self, registration: &Identifier) -> Result<(), SubscriptionForwardingError> {
+        let _step = self.service.copy_steps.async_lock((local_subscription(), registration.clone())).await;
+        self.service.settle_overdue().await
     }
 
     /// Create the local subscription as the store holds it, by a request that

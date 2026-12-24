@@ -15,17 +15,17 @@
 //! holding that copy already answers the second creation with `AlreadyExists`,
 //! so it never holds two. Only a source refusing the copy as sent ends a claim
 //! without one, since a source that is not reached now may be reached later. A
-//! refusal can be decided before the source looks for the copy, as one of the
-//! credentials is, so the copy is then owed its deletion like any the source may
-//! hold.
+//! refusal for a reason that can pass, the credentials or the route, does so once
+//! it has lasted a day. Any refusal can be decided before the source looks for the
+//! copy, so the copy is then owed its deletion like any the source may hold.
 //!
 //! A claim is for the copy recorded at the registration, or for one that takes
 //! its place where the source takes no update of it. The recorded copy then
 //! stays recorded and goes on notifying until the source has accepted its
 //! replacement, and the change from one to the other is one change of the
-//! record. A notification under the replacement shows that its source holds it,
+//! record. A notification under a claimed copy shows that its source holds it,
 //! whatever became of the answer, so it settles the claim as an acceptance does,
-//! and the source is not listened to under both.
+//! and the source is not listened to under a replacement and the copy before it.
 
 use crate::{copy_members::CopyMember, redirect_ledger::DebtKey};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;

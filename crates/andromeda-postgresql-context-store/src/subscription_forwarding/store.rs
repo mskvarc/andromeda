@@ -24,31 +24,31 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_pool::idle_checkout::read_idle;
 use andromeda_postgresql_seaquery::statement::Statement;
-use andromeda_subscription::forwarding_hook::ForwardedCopy;
+use andromeda_subscription::{error::SubscriptionError, forwarding_hook::ForwardedCopy};
 use andromeda_subscription_forwarding::{
     error::SubscriptionForwardingError,
     forwarded_claim::{ForwardedClaim, HeldCopy, PlacementRecord, SettledPlacement},
     mapping::{CompanionState, NotifyingCopy, NotifyingRecord, RecordedCopy, SubscriptionForwardingStore},
     redirect_ledger::{CopyStanding, DebtKey},
 };
+use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use sea_query::SelectStatement;
 use std::time::Duration;
 
 impl SubscriptionForwardingRepository {
-    /// The copy `named` routes a notification to, recorded as `record`, if there
-    /// is one.
-    async fn routed(&self, named: &SelectStatement, record: NotifyingRecord) -> Result<Option<NotifyingCopy>, SubscriptionForwardingError> {
-        let row: Option<(String, String)> = read_idle(self.pool(), |mut connection| async move {
+    /// The copy `named` routes a notification to, if there is one.
+    async fn routed(&self, named: &SelectStatement) -> Result<Option<NotifyingCopy>, SubscriptionForwardingError> {
+        let row: Option<(String, String, bool)> = read_idle(self.pool(), |mut connection| async move {
             named.to_query_as().fetch_optional(&mut *connection).await
         })
         .await
         .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-        row.map(|(local, registration)| {
+        row.map(|(local, registration, is_claimed)| {
             Ok(NotifyingCopy {
                 local: uri(&local)?,
                 sender: uri(&registration)?,
-                record,
+                record: if is_claimed { NotifyingRecord::Claimed } else { NotifyingRecord::Settled },
             })
         })
         .transpose()
@@ -79,7 +79,9 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
             // One transaction, so a companion is never linked without a debt that
             // has the copies it calls for placed.
             let mut transaction = self.begin().await?;
-            execute(&mut transaction, &link_companion_statement(local, companion)?).await?;
+            if execute(&mut transaction, &link_companion_statement(local, companion)?).await? == 0 {
+                return Err(SubscriptionError::not_found(local).into());
+            }
             let debt: Option<(i64,)> = owe_linked_statement(local)?
                 .to_query_as()
                 .fetch_optional(&mut *transaction)
@@ -141,12 +143,14 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
     {
         Box::pin(async move {
             let statement = &identifiers_statement(CopySelection::OfSubscription(local));
-            let rows: Vec<(String, String)> = read_idle(self.pool(), |mut connection| async move {
+            let rows: Vec<(String, String, Option<DateTime<Utc>>)> = read_idle(self.pool(), |mut connection| async move {
                 statement.to_query_as().fetch_all(&mut *connection).await
             })
             .await
             .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
-            rows.iter().map(forwarded_copy).collect()
+            rows.into_iter()
+                .map(|(registration, remote, _)| forwarded_copy(&(registration, remote)))
+                .collect()
         })
     }
 
@@ -182,12 +186,9 @@ impl SubscriptionForwardingStore for SubscriptionForwardingRepository {
         Self: 'async_trait,
     {
         Box::pin(async move {
-            match self.routed(&notifying_copy_statement(remote_subscription), NotifyingRecord::Recorded).await? {
+            match self.routed(&notifying_copy_statement(remote_subscription)).await? {
                 Some(copy) => Ok(Some(copy)),
-                None => {
-                    self.routed(&notifying_replacement_statement(remote_subscription), NotifyingRecord::ClaimedReplacement)
-                        .await
-                }
+                None => self.routed(&notifying_replacement_statement(remote_subscription)).await,
             }
         })
     }

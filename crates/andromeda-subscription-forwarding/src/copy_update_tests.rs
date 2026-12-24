@@ -15,7 +15,7 @@ use crate::{
         subscribing_source::SubscribingSource,
     },
     redirect_ledger::RedirectTarget,
-    withdrawal_ledger::WithdrawalLedger,
+    withdrawal_ledger::{CopyArrival, WithdrawalLedger},
 };
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
@@ -310,7 +310,11 @@ async fn a_source_that_lost_its_copy_is_given_another_whatever_deletions_it_take
             registration: identifier(SOURCE),
             remote_subscription: identifier("urn:ngsi-ld:Subscription:undeleted"),
         };
-        scene.maps().owe_withdrawal(&undeleted).await.expect("the deletion is owed");
+        scene
+            .maps()
+            .owe_withdrawal(&undeleted, CopyArrival::Settled)
+            .await
+            .expect("the deletion is owed");
         scene
             .maps()
             .postpone_withdrawal(&undeleted.remote_subscription)

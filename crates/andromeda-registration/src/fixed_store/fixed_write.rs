@@ -79,6 +79,7 @@ impl RegistrationWrite for FixedWrite<'_> {
             CreationAnswer::Written => Ok(WrittenRegistration {
                 revision: CsourceChangeRevision::from(1),
                 registration: created,
+                left_behind: Vec::new(),
             }),
             CreationAnswer::Duplicate => Err(RegistrationError::already_exists(id)),
             CreationAnswer::Unavailable => Err(RegistrationError::from(PersistenceFailure::Unavailable)),
@@ -105,6 +106,11 @@ impl RegistrationWrite for FixedWrite<'_> {
                 updated.access.mode = Some(values.mode);
                 RegistrationMutation::Applied(WrittenRegistration {
                     revision: CsourceChangeRevision::from(1),
+                    left_behind: if held.access.endpoint == values.endpoint {
+                        Vec::new()
+                    } else {
+                        self.store.forwarded.clone()
+                    },
                     registration: updated,
                 })
             }

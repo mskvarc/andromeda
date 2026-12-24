@@ -4,20 +4,25 @@
 use crate::{
     subscription_forwarding::{
         attempt_spacing::{due_again, one_more},
-        copy_identifiers::{CopySelection, identifiers_statement},
+        copy_identifiers::{CopySelection, RegistrationSelection, identifiers_statement},
         redirect_statements::after_the_step,
     },
     subscription_store::surrogate_key::subscription_key_of,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_postgresql_schema::subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptions, WithdrawnSubscriptionCopies};
-use andromeda_postgresql_seaquery::literal::int_literal;
+use andromeda_postgresql_schema::{
+    csr::Csr,
+    subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptions, WithdrawnSubscriptionCopies},
+};
+use andromeda_postgresql_seaquery::{clock::span_after_transaction_start, literal::int_literal};
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
+use andromeda_subscription_forwarding::withdrawal_ledger::CopyArrival;
 use sea_query::{
     Alias,
     DeleteStatement,
     Expr,
     ExprTrait,
+    Func,
     InsertStatement,
     JoinType,
     Keyword,
@@ -32,9 +37,9 @@ use sea_query::{
 /// The alias the copies to withdraw are read under.
 const COPIES: &str = "copies";
 
-/// Owe each copy `withdrawn` reads, by its registration, its remote identifier
-/// and the instant its deletion is due, that deletion. One owed it already is
-/// left as it is.
+/// Owe each copy `withdrawn` reads, by its registration, its remote identifier,
+/// the instant its deletion is due and the one until which it may still be on its
+/// way, that deletion. One owed it already is left as it is.
 fn owe(withdrawn: SelectStatement) -> Result<InsertStatement, SeaQueryError> {
     let mut insert = Query::insert();
     insert
@@ -43,6 +48,7 @@ fn owe(withdrawn: SelectStatement) -> Result<InsertStatement, SeaQueryError> {
             WithdrawnSubscriptionCopies::RegistrationId,
             WithdrawnSubscriptionCopies::RemoteSubscriptionId,
             WithdrawnSubscriptionCopies::WithdrawalDueAt,
+            WithdrawnSubscriptionCopies::MayArriveUntil,
         ])
         .select_from(withdrawn)?
         .on_conflict(OnConflict::column(WithdrawnSubscriptionCopies::RemoteSubscriptionId).do_nothing().to_owned());
@@ -50,13 +56,15 @@ fn owe(withdrawn: SelectStatement) -> Result<InsertStatement, SeaQueryError> {
 }
 
 /// Owe every copy `copies` names its deletion, returning the registration and
-/// the remote identifier of each.
+/// the remote identifier of each. One whose claim is open may still be on its way
+/// until the lease ends.
 pub(crate) fn owe_withdrawals_statement(copies: CopySelection<'_>) -> Result<InsertStatement, SeaQueryError> {
     let named = Alias::new(COPIES);
     let withdrawn = Query::select()
         .column((named.clone(), ForwardedSubscriptions::RegistrationId))
         .column((named.clone(), ForwardedSubscriptions::RemoteSubscriptionId))
         .expr(after_the_step())
+        .column((named.clone(), ForwardedSubscriptionPlacements::LeaseUntil))
         .from_subquery(identifiers_statement(copies), named)
         .to_owned();
     let mut insert = owe(withdrawn)?;
@@ -64,13 +72,23 @@ pub(crate) fn owe_withdrawals_statement(copies: CopySelection<'_>) -> Result<Ins
     Ok(insert)
 }
 
-/// Owe `copy`, which nothing records, its deletion.
-pub(crate) fn owe_withdrawal_statement(copy: &ForwardedCopy) -> Result<InsertStatement, SeaQueryError> {
+/// Owe `copy`, which nothing records, its deletion. `arrival` says whether it may
+/// still be on its way.
+pub(crate) fn owe_withdrawal_statement(copy: &ForwardedCopy, arrival: CopyArrival) -> Result<InsertStatement, SeaQueryError> {
     owe(Query::select()
         .expr(Expr::val(copy.registration.as_str()))
         .expr(Expr::val(copy.remote_subscription.as_str()))
         .expr(after_the_step())
+        .expr(match arrival {
+            CopyArrival::Settled => no_instant(),
+            CopyArrival::OpenFor(lease) => span_after_transaction_start(lease),
+        })
         .to_owned())
+}
+
+/// The NULL of a column that holds an instant, for a row a select writes.
+fn no_instant() -> SimpleExpr {
+    SimpleExpr::Keyword(Keyword::Null).cast_as(Alias::new("timestamptz"))
 }
 
 /// The placement open for the copy of `local` recorded at `registration`, read
@@ -100,6 +118,7 @@ pub(crate) fn owe_replaced_statement(local: &Identifier, registration: &Identifi
         .column((ForwardedSubscriptions::Table, ForwardedSubscriptions::RegistrationId))
         .column((ForwardedSubscriptions::Table, ForwardedSubscriptions::RemoteSubscriptionId))
         .expr(after_the_step())
+        .expr(no_instant())
         .and_where(
             Expr::col((
                 ForwardedSubscriptionPlacements::Table,
@@ -124,6 +143,7 @@ pub(crate) fn owe_claimed_statement(local: &Identifier, registration: &Identifie
         .column((ForwardedSubscriptions::Table, ForwardedSubscriptions::RegistrationId))
         .expr(Expr::val(claimed.as_str()))
         .expr(after_the_step())
+        .expr(no_instant())
         .and_where(
             Expr::col(replacement)
                 .eq(claimed.as_str())
@@ -142,17 +162,41 @@ pub(crate) fn forget_withdrawal_statement(remote: &Identifier) -> DeleteStatemen
         .to_owned()
 }
 
-/// Put off the deletion `remote` is owed.
+/// Put off the deletion `remote` is owed, until the copy can no longer be on its
+/// way to its source at least.
 pub(crate) fn postpone_withdrawal_statement(remote: &Identifier) -> UpdateStatement {
     Query::update()
         .table(WithdrawnSubscriptionCopies::Table)
         .value(
             WithdrawnSubscriptionCopies::WithdrawalDueAt,
-            due_again(WithdrawnSubscriptionCopies::Postponements),
+            Func::greatest([
+                due_again(WithdrawnSubscriptionCopies::Postponements),
+                Expr::col(WithdrawnSubscriptionCopies::MayArriveUntil),
+            ]),
         )
         .value(WithdrawnSubscriptionCopies::Postponements, one_more(WithdrawnSubscriptionCopies::Postponements))
         .and_where(Expr::col(WithdrawnSubscriptionCopies::RemoteSubscriptionId).eq(remote.as_str()))
         .to_owned()
+}
+
+/// Put off the deletion `remote` is owed while the copy may still be on its way to
+/// its source. No row matches once it is not.
+pub(crate) fn await_arrival_statement(remote: &Identifier) -> UpdateStatement {
+    postpone_withdrawal_statement(remote)
+        .and_where(Expr::col(WithdrawnSubscriptionCopies::MayArriveUntil).gt(Expr::current_timestamp()))
+        .to_owned()
+}
+
+/// Forget the deletion `remote` is owed when the row of its registration is gone.
+/// One that has expired still has its row, and the sweep that removes it asks the
+/// source for the last time.
+pub(crate) fn forget_orphan_statement(remote: &Identifier) -> DeleteStatement {
+    let registration = Query::select()
+        .expr(int_literal(1))
+        .from(Csr::Table)
+        .and_where(Expr::col((Csr::Table, Csr::Id)).equals((WithdrawnSubscriptionCopies::Table, WithdrawnSubscriptionCopies::RegistrationId)))
+        .to_owned();
+    forget_withdrawal_statement(remote).and_where(Expr::exists(registration).not()).to_owned()
 }
 
 /// Leave the deletion `remote` is owed without an instant it is due at.
@@ -164,24 +208,25 @@ pub(crate) fn suspend_withdrawal_statement(remote: &Identifier) -> UpdateStateme
         .to_owned()
 }
 
-/// Make every deletion owed at `registration` due after the step of its change,
-/// as if none had been tried: the source may take now what it refused.
-pub(crate) fn reopen_withdrawals_statement(registration: &Identifier) -> UpdateStatement {
+/// Make every deletion owed at `registrations` due after the step of their change,
+/// as if none had been tried: the source may take now what it refused, and one
+/// whose registration is deleted is asked for the last time.
+pub(crate) fn reopen_withdrawals_statement(registrations: RegistrationSelection<'_>) -> UpdateStatement {
     Query::update()
         .table(WithdrawnSubscriptionCopies::Table)
         .value(WithdrawnSubscriptionCopies::WithdrawalDueAt, after_the_step())
         .value(WithdrawnSubscriptionCopies::Postponements, int_literal(0))
-        .and_where(Expr::col(WithdrawnSubscriptionCopies::RegistrationId).eq(registration.as_str()))
+        .and_where(registrations.holds(Expr::col(WithdrawnSubscriptionCopies::RegistrationId)))
         .to_owned()
 }
 
 /// The registration and the remote identifier of every copy owed its deletion at
-/// the registrations whose identifiers `registrations` reads.
-pub(crate) fn withdrawn_at_statement(registrations: &SelectStatement) -> SelectStatement {
+/// `registrations`.
+pub(crate) fn withdrawn_at_statement(registrations: RegistrationSelection<'_>) -> SelectStatement {
     Query::select()
         .columns([WithdrawnSubscriptionCopies::RegistrationId, WithdrawnSubscriptionCopies::RemoteSubscriptionId])
         .from(WithdrawnSubscriptionCopies::Table)
-        .and_where(Expr::col(WithdrawnSubscriptionCopies::RegistrationId).in_subquery(registrations.clone())) // clone: a subquery takes its select by value
+        .and_where(registrations.holds(Expr::col(WithdrawnSubscriptionCopies::RegistrationId)))
         .to_owned()
 }
 
@@ -204,8 +249,10 @@ pub(crate) fn outstanding_deletion_statement(registration: &Identifier) -> Selec
 #[cfg(test)]
 mod tests {
     use crate::subscription_forwarding::{
-        copy_identifiers::CopySelection,
+        copy_identifiers::{CopySelection, RegistrationSelection},
         withdrawal_statements::{
+            await_arrival_statement,
+            forget_orphan_statement,
             forget_withdrawal_statement,
             outstanding_deletion_statement,
             owe_claimed_statement,
@@ -222,7 +269,9 @@ mod tests {
     use andromeda_postgresql_schema::csr::Csr;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_subscription::forwarding_hook::ForwardedCopy;
+    use andromeda_subscription_forwarding::withdrawal_ledger::CopyArrival;
     use sea_query::{Expr, ExprTrait, Query};
+    use std::time::Duration;
 
     fn uri(raw: &str) -> Identifier {
         raw.parse().expect("a URI")
@@ -267,7 +316,31 @@ mod tests {
         };
         assert_statement_snapshot!(
             "withdrawal-statements-a-copy-nothing-records-is-owed-its-deletion-once",
-            owe_withdrawal_statement(&copy).expect("the statement builds")
+            owe_withdrawal_statement(&copy, CopyArrival::Settled).expect("the statement builds")
+        );
+        assert_statement_snapshot!(
+            "withdrawal-statements-a-copy-nothing-records-that-may-be-on-its-way-is-owed-its-deletion",
+            owe_withdrawal_statement(&copy, CopyArrival::OpenFor(Duration::from_secs(60))).expect("the statement builds")
+        );
+    }
+
+    /// A registration past its `expiresAt` is read as gone (clause 5.9.2.4) and
+    /// keeps its row until the sweep.
+    #[test]
+    fn a_deletion_is_forgotten_once_the_row_of_its_registration_is_gone() {
+        assert_statement_snapshot!(
+            "withdrawal-statements-a-deletion-is-forgotten-once-the-row-of-its-registration-is-gone",
+            forget_orphan_statement(&remote())
+        );
+    }
+
+    /// A 404 the source gives before it stored the copy says nothing of what it
+    /// holds later.
+    #[test]
+    fn a_deletion_is_put_off_while_the_copy_may_still_arrive() {
+        assert_statement_snapshot!(
+            "withdrawal-statements-a-deletion-is-put-off-while-the-copy-may-still-arrive",
+            await_arrival_statement(&remote())
         );
     }
 
@@ -306,7 +379,7 @@ mod tests {
         );
         assert_statement_snapshot!(
             "withdrawal-statements-a-changed-registration-makes-its-deletions-due-again",
-            reopen_withdrawals_statement(&registration())
+            reopen_withdrawals_statement(RegistrationSelection::One(&registration()))
         );
     }
 
@@ -321,7 +394,7 @@ mod tests {
             .to_owned();
         assert_statement_snapshot!(
             "withdrawal-statements-every-copy-owed-its-deletion-is-read-when-its-registration-goes",
-            withdrawn_at_statement(&removed)
+            withdrawn_at_statement(RegistrationSelection::Each(&removed))
         );
     }
 

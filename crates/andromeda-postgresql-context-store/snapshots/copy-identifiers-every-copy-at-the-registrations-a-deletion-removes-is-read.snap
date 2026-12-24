@@ -2,24 +2,36 @@
 source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/copy_identifiers.rs
 ---
 SELECT
-  "registration_id",
-  "remote_subscription_id"
+  "recorded"."registration_id",
+  "recorded"."remote_subscription_id",
+  "c"."lease_until"
 FROM
-  "forwarded_subscriptions"
-WHERE
-  "registration_id" IN (
+  (
     SELECT
-      "id"
+      "local_subscription_key",
+      "registration_id",
+      "remote_subscription_id"
     FROM
-      "context_source_registrations"
+      "forwarded_subscriptions"
     WHERE
-      "expires_at" IS NOT NULL
-  )
+      "registration_id" IN (
+        SELECT
+          "id"
+        FROM
+          "context_source_registrations"
+        WHERE
+          "expires_at" IS NOT NULL
+      )
+  ) AS "recorded"
+  LEFT JOIN "forwarded_subscription_placements" AS "c" ON "c"."local_subscription_key" = "recorded"."local_subscription_key"
+  AND "c"."registration_id" = "recorded"."registration_id"
+  AND "c"."replacement_subscription_id" IS NULL
 UNION ALL
 (
   SELECT
     "registration_id",
-    "replacement_subscription_id"
+    "replacement_subscription_id",
+    "lease_until"
   FROM
     "forwarded_subscription_placements"
   WHERE

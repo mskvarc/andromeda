@@ -9,14 +9,35 @@
 
 use crate::{
     store_fault::persistence_error,
-    subscription_forwarding::attempt_spacing::{due_again, one_more},
+    subscription_forwarding::{
+        attempt_spacing::{due_again, one_more},
+        redirect_statements::after_the_step,
+    },
     subscription_store::surrogate_key::subscription_key_of,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_postgresql_schema::subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptionRedirects, ForwardedSubscriptions};
-use andromeda_postgresql_seaquery::{clock::span_after_transaction_start, literal::int_literal, scalar_subquery::scalar_subquery};
+use andromeda_postgresql_seaquery::{
+    clock::{now, span_after_transaction_start},
+    literal::int_literal,
+    scalar_subquery::scalar_subquery,
+};
 use andromeda_subscription_forwarding::{error::SubscriptionForwardingError, redirect_ledger::DebtKey};
-use sea_query::{DeleteStatement, Expr, ExprTrait, InsertStatement, LockType, OnConflict, Query, SelectStatement, UpdateStatement};
+use sea_query::{
+    DeleteStatement,
+    Expr,
+    ExprTrait,
+    InsertStatement,
+    Keyword,
+    LockType,
+    OnConflict,
+    Order,
+    Query,
+    SelectStatement,
+    SimpleExpr,
+    UpdateStatement,
+    error::Error as SeaQueryError,
+};
 use std::time::Duration;
 
 /// Claim the copy of `local` just recorded at `registration` under a lease of
@@ -89,6 +110,44 @@ pub(crate) fn claim_replacement_statement(
     Ok(insert)
 }
 
+/// Claim every copy at `registration`, just recorded under an identifier no source
+/// holds, in place of the claims open there. Each is due at once, since nothing is
+/// sending it.
+pub(crate) fn claim_moved_copies_statement(registration: &Identifier) -> Result<InsertStatement, SeaQueryError> {
+    let copies = Query::select()
+        .column(ForwardedSubscriptions::LocalSubscriptionKey)
+        .expr(now())
+        .column(ForwardedSubscriptions::RegistrationId)
+        .from(ForwardedSubscriptions::Table)
+        .and_where(Expr::col(ForwardedSubscriptions::RegistrationId).eq(registration.as_str()))
+        .order_by(ForwardedSubscriptions::LocalSubscriptionKey, Order::Asc)
+        .to_owned();
+    let mut insert = Query::insert();
+    insert
+        .into_table(ForwardedSubscriptionPlacements::Table)
+        .columns([
+            ForwardedSubscriptionPlacements::LocalSubscriptionKey,
+            ForwardedSubscriptionPlacements::LeaseUntil,
+            ForwardedSubscriptionPlacements::RegistrationId,
+        ])
+        .select_from(copies)?
+        .on_conflict(
+            OnConflict::columns([
+                ForwardedSubscriptionPlacements::LocalSubscriptionKey,
+                ForwardedSubscriptionPlacements::RegistrationId,
+            ])
+            .update_columns([
+                ForwardedSubscriptionPlacements::LeaseUntil,
+                ForwardedSubscriptionPlacements::RefusedSince,
+                ForwardedSubscriptionPlacements::DebtKey,
+                ForwardedSubscriptionPlacements::Postponements,
+                ForwardedSubscriptionPlacements::ReplacementSubscriptionId,
+            ])
+            .to_owned(),
+        );
+    Ok(insert)
+}
+
 /// The claim of `claimed` as the replacement of the copy of `local` at
 /// `registration`, a select of one constant for an existence test or a filter.
 pub(crate) fn replacement_claim_select(local: &Identifier, registration: &Identifier, claimed: &Identifier) -> SelectStatement {
@@ -144,12 +203,38 @@ pub(crate) fn postpone_claim_statement(local: &Identifier, registration: &Identi
         .to_owned()
 }
 
+/// Put off the placement claimed for `local` at `registration`, whose source
+/// refused the copy for a reason that can pass, from now on or as before.
+pub(crate) fn postpone_refused_claim_statement(local: &Identifier, registration: &Identifier) -> UpdateStatement {
+    postpone_claim_statement(local, registration)
+        .value(
+            ForwardedSubscriptionPlacements::RefusedSince,
+            Expr::col(ForwardedSubscriptionPlacements::RefusedSince).if_null(now()),
+        )
+        .to_owned()
+}
+
+/// Make every placement claimed at `registration` due after the step of its
+/// change, as if none had been tried: the source may take now what it refused.
+pub(crate) fn reopen_claims_statement(registration: &Identifier) -> UpdateStatement {
+    Query::update()
+        .table(ForwardedSubscriptionPlacements::Table)
+        .value(ForwardedSubscriptionPlacements::LeaseUntil, after_the_step())
+        .value(ForwardedSubscriptionPlacements::RefusedSince, SimpleExpr::Keyword(Keyword::Null))
+        .value(ForwardedSubscriptionPlacements::Postponements, int_literal(0))
+        .and_where(Expr::col(ForwardedSubscriptionPlacements::RegistrationId).eq(registration.as_str()))
+        .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use crate::subscription_forwarding::claim_statements::{
+        claim_moved_copies_statement,
         claim_replacement_statement,
         lease_claim_statement,
         postpone_claim_statement,
+        postpone_refused_claim_statement,
+        reopen_claims_statement,
         settle_claim_statement,
         settle_claimed_debt_statement,
     };
@@ -207,6 +292,32 @@ mod tests {
         assert_statement_snapshot!(
             "claim-statements-a-copy-an-earlier-send-left-settles-the-debt-it-was-sent-for",
             settle_claimed_debt_statement(&local(), &registration())
+        );
+    }
+
+    #[test]
+    fn the_copies_at_a_moved_registration_are_due_their_placement_at_once() {
+        assert_statement_snapshot!(
+            "claim-statements-the-copies-at-a-moved-registration-are-due-their-placement-at-once",
+            claim_moved_copies_statement(&registration()).expect("the claim builds")
+        );
+    }
+
+    /// The first refusal is kept, so the placement ends a day after it however
+    /// often it was tried.
+    #[test]
+    fn a_refused_placement_is_put_off_and_keeps_the_instant_of_the_first_refusal() {
+        assert_statement_snapshot!(
+            "claim-statements-a-refused-placement-is-put-off-and-keeps-the-instant-of-the-first-refusal",
+            postpone_refused_claim_statement(&local(), &registration())
+        );
+    }
+
+    #[test]
+    fn a_change_of_the_registration_has_every_placement_there_tried_anew() {
+        assert_statement_snapshot!(
+            "claim-statements-a-change-of-the-registration-has-every-placement-there-tried-anew",
+            reopen_claims_statement(&registration())
         );
     }
 

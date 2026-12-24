@@ -109,3 +109,26 @@ async fn the_copies_of_a_removed_registration_lose_their_routes_whatever_the_sou
         pretty_assertions::assert_eq!(scene.router().unregistered(), vec![copy_subscription()], "{status}");
     }
 }
+
+/// A registration past its `expiresAt` is read as gone (clause 5.9.2.4) before
+/// the sweep has removed it. The sweep asks its source for the last time, for
+/// what is owed then, so a deletion is forgotten only after it.
+#[tokio::test]
+async fn a_deletion_outlives_its_expired_registration_until_the_sweep() {
+    let source = source_deleting(Switched::to(ResponseTemplate::new(503))).await;
+    let scene = scene(&source).await;
+    scene.delete_with(async {}).await.expect("the deletion is followed");
+    scene.registrations().remove(&identifier(SOURCE));
+    scene.maps().await_sweep_of(&identifier(SOURCE));
+
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), vec![copy_subscription()]);
+    pretty_assertions::assert_eq!(scene.maps().seconds_until_deletion(&copy_subscription()), Some(120), "it is put off once more");
+
+    scene.maps().sweep();
+    scene.maps().make_due();
+    scene.settle_overdue().await.expect("the pass runs");
+    pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), Vec::new());
+    assert!(scene.router().unregistered().contains(&copy_subscription()));
+}

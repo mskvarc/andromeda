@@ -22,7 +22,7 @@ use crate::{
     forwarded_claim::{HeldCopy, SettledPlacement},
     forwarding_invariant::ForwardingInvariant,
     inbound::{InboundData, InboundNotification},
-    mapping::NotifyingCopy,
+    mapping::{NotifyingCopy, NotifyingRecord},
     notification_narrowing::{narrow_entity, notified_part},
     received_entity::read_notified,
     redirect_ledger::CopyStanding,
@@ -177,9 +177,10 @@ impl SubscriptionForwardingService {
     }
 
     /// Settle the claim of the copy `remote`, whose source `sender` just showed
-    /// that it holds it. The copy it replaces is owed its deletion, and what the
-    /// source notifies under that one is refused, so each later change reaches
-    /// the subscriber once.
+    /// that it holds it. Without that, a refusal of the copy sent again would have
+    /// it deleted. A copy it replaces is owed its deletion, and what the source
+    /// notifies under that one is refused, so each later change reaches the
+    /// subscriber once.
     async fn settle_notified(&self, local: &Identifier, sender: &Identifier, remote: &Identifier) -> Result<(), SubscriptionForwardingError> {
         let settled = SettledPlacement {
             claimed: remote.clone(), // clone: the settlement names the identifier twice, as claimed and as the source holds it
@@ -187,7 +188,7 @@ impl SubscriptionForwardingService {
             held: HeldCopy::EarlierSend,
         };
         self.mappings.settle_forwarded(local, sender, &settled).await?;
-        debug!(subscription = %local, %sender, %remote, "a source notified under a copy it had not answered for; the copy it replaces is withdrawn");
+        debug!(subscription = %local, %sender, %remote, "a source notified under a copy it had not answered for, so it holds it");
         Ok(())
     }
 
@@ -209,8 +210,8 @@ impl SubscriptionForwardingService {
         };
         let NotifyingCopy { local, sender, record } = self.mappings.notifying_copy(&notification.subscription_id).await?.ok_or_else(unknown)?;
         match record {
-            NotifyingRecord::Recorded => {}
-            NotifyingRecord::ClaimedReplacement => self.settle_notified(&local, &sender, &notification.subscription_id).await?,
+            NotifyingRecord::Settled => {}
+            NotifyingRecord::Claimed => self.settle_notified(&local, &sender, &notification.subscription_id).await?,
         }
         // Every forwarded copy asks its source for `application/json`, so its
         // notifications carry an Entity array (Table 5.3.1-1); a

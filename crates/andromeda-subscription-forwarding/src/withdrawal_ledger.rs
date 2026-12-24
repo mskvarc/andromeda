@@ -9,6 +9,11 @@
 //! it or answered that it holds none. A notification under a withdrawn copy is
 //! refused as one under an identifier this broker does not know.
 //!
+//! A copy can be withdrawn while the request that places it is still on its way.
+//! The source answers a deletion that overtakes it that it holds none, and stores
+//! the copy afterwards. So that answer ends nothing before the lease the copy was
+//! claimed under has run out, which is longer than a request can take.
+//!
 //! A source that offers the deletion and refuses the method takes none until its
 //! registration changes. What it holds stays recorded without an instant its
 //! deletion is due at, so nothing wakes the tenant for it and the source is
@@ -18,6 +23,26 @@ use crate::error::SubscriptionForwardingError;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use futures::future::BoxFuture;
+use std::time::Duration;
+
+/// Whether a request may still bring a withdrawn copy to its source.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyArrival {
+    /// None is on its way.
+    Settled,
+    /// One may be, for this long.
+    OpenFor(Duration),
+}
+
+/// Whether a withdrawn copy is done with, though its source did not delete it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CopyAbsence {
+    /// Its source holds none and will not, or can be asked no more.
+    Final,
+    /// Its source may still come to hold it, or is still to be asked for the last
+    /// time, so the deletion stays owed.
+    Open,
+}
 
 /// Whether a context source has failed to delete a copy it still holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -71,10 +96,12 @@ pub trait WithdrawalLedger: Send + Sync + 'static {
         'life3: 'async_trait,
         Self: 'async_trait;
 
-    /// Owe `copy`, which nothing records, its deletion.
+    /// Owe `copy`, which nothing records, its deletion. `arrival` says whether it
+    /// may still be on its way.
     fn owe_withdrawal<'life0, 'life1, 'async_trait>(
         &'life0 self,
         copy: &'life1 ForwardedCopy,
+        arrival: CopyArrival,
     ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
@@ -83,6 +110,31 @@ pub trait WithdrawalLedger: Send + Sync + 'static {
 
     /// Record that the source holds nothing under `remote`.
     fn withdrawn<'life0, 'life1, 'async_trait>(&'life0 self, remote: &'life1 Identifier) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Put off the deletion `remote` is owed, whose source answered that it holds
+    /// none, while a request may still bring the copy there, and answer whether
+    /// one may.
+    fn await_arrival<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        remote: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<CopyAbsence, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Forget the deletion `remote` is owed, whose registration is not found, once
+    /// the row of that is gone, and answer [`CopyAbsence::Open`] while it stands. A
+    /// registration that has expired is asked through for the last time by the
+    /// sweep that removes it.
+    fn forget_orphan<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        remote: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<CopyAbsence, SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

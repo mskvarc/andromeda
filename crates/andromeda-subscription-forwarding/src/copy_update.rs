@@ -172,6 +172,7 @@ impl SubscriptionForwardingService {
             subscription,
             came_through,
             registration,
+            sender,
             ..
         } = at;
         if SubscriptionForwardAdmission::of_update(registration) == SubscriptionForwardAdmission::NotAdvertised {
@@ -209,6 +210,7 @@ impl SubscriptionForwardingService {
                     context: &form.context,
                     via: *came_through,
                 },
+                sender.deadline(),
             )
             .await;
         match (CopyUpdate::of(&forwarded), deletions) {
@@ -258,7 +260,9 @@ impl SubscriptionForwardingService {
             debug!(subscription = %subscription.id, registration = %registration.id, "registration does not advertise what replacing a copy takes; the copy stays outdated");
             match otherwise {
                 WithoutReplacement::Suspended => self.redirects.suspend(&subscription.id, &registration.id, debt).await?,
-                WithoutReplacement::Retried => self.postpone_copy(&subscription.id, registration).await?,
+                WithoutReplacement::Retried => {
+                    self.postpone_copy(&subscription.id, registration).await?;
+                }
             }
             return Ok(SourceVerdict::Ruled);
         }

@@ -28,6 +28,8 @@ pub mod compilation;
 pub mod compiled;
 /// Cooldown-window arithmetic.
 pub mod cooldown;
+/// What a subscription is created for.
+pub mod creation_origin;
 /// Context-source subscription lifecycle policy.
 pub mod csource;
 /// Compiled context-source-subscription cache.

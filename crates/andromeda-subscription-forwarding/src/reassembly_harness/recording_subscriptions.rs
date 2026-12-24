@@ -10,6 +10,7 @@ use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant
 use andromeda_ngsi_ld_model::subscription::{Subscription, SubscriptionStatus};
 use andromeda_ngsi_ld_query::page_window::PageWindow;
 use andromeda_subscription::{
+    creation_origin::CreationOrigin,
     error::SubscriptionError,
     notification_slot::{NotificationSlot, NotificationSlotGate, OutcomeRecord},
     notifying_since::{NotifyingRestart, NotifyingSince},
@@ -269,7 +270,7 @@ impl SubscriptionRecords for RecordingSubscriptions {
         id: &Identifier,
         fields: &SubscriptionFields<'_>,
         _status: SubscriptionStatus,
-        _incoming_via: Option<&Via>,
+        _origin: CreationOrigin<'_>,
     ) -> Result<(), SubscriptionError> {
         let mut document = json!({
             "id": id.as_str(),

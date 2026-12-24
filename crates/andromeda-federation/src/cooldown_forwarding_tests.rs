@@ -6,6 +6,7 @@ use crate::{
     acted_on_answer::ActedOnAnswer,
     cache::Cacheability,
     fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    forward_deadline::ForwardDeadline,
     forwarded_write::{ForwardWrite, WritePayload},
     local_source::LocalSource,
     mock_source::{endpoint, received},
@@ -203,6 +204,7 @@ async fn a_subscription_copy_after_a_timed_out_read_reaches_a_registration_that_
                 context: &context,
                 via: None,
             },
+            ForwardDeadline::OfRegistration,
         )
         .await;
     assert!(
@@ -237,7 +239,7 @@ async fn every_subscription_forward_after_a_timed_out_read_is_declined_by_a_regi
         SubscriptionForward::Delete { remote_id: &remote },
     ];
     for forward in forwards {
-        let forwarded = service.forward_subscription(&registration, forward).await;
+        let forwarded = service.forward_subscription(&registration, forward, ForwardDeadline::OfRegistration).await;
         pretty_assertions::assert_eq!(forwarded.admission, SubscriptionForwardAdmission::Forwarded);
         assert!(
             matches!(

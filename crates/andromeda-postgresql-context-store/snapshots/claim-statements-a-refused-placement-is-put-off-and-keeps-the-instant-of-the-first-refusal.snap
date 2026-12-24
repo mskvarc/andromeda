@@ -1,0 +1,27 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/claim_statements.rs
+---
+UPDATE
+  "forwarded_subscription_placements"
+SET
+  "lease_until" = CURRENT_TIMESTAMP + (
+    make_interval(
+      secs => LEAST($1 * POWER(2, "postponements"), $2)
+    )
+  ),
+  "postponements" = LEAST("postponements" + (1), 16),
+  "refused_since" = COALESCE("refused_since", NOW())
+WHERE
+  "local_subscription_key" IN (
+    SELECT
+      "subscription_key"
+    FROM
+      "subscriptions"
+    WHERE
+      "id" = $3
+  )
+  AND "registration_id" = $4
+1: Double 60
+2: Double 3600
+3: String 'urn:ngsi-ld:Subscription:local'
+4: String 'urn:ngsi-ld:ContextSourceRegistration:b'

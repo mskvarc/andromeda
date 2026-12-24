@@ -162,7 +162,18 @@ impl FederationService {
         request: reqwest::RequestBuilder,
         acted_on: ActedOnAnswer,
     ) -> Result<SentResponse, TransportFailure> {
-        let timeout = self.timeout_for(registration);
+        self.send_request_within(registration, request, acted_on, self.timeout_for(registration)).await
+    }
+
+    /// Send a request as [`Self::send_request`] does, waiting `timeout` for the
+    /// answer.
+    pub(crate) async fn send_request_within(
+        &self,
+        registration: &ContextSourceRegistration,
+        request: reqwest::RequestBuilder,
+        acted_on: ActedOnAnswer,
+        timeout: Duration,
+    ) -> Result<SentResponse, TransportFailure> {
         let exchanged = match request.timeout(timeout).build() {
             Ok(request) => exchange(&self.client, request).await,
             Err(error) => Err(ExchangeFailure::from(error)),

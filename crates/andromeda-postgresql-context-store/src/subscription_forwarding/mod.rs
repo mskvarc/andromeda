@@ -6,7 +6,7 @@ mod attempt_spacing;
 /// The statements over the claims of copies their source has not confirmed.
 mod claim_statements;
 /// The link of a companion to its local subscription.
-mod companion_link;
+pub(crate) mod companion_link;
 /// The statements that name every copy a source may hold, or forget copies.
 pub(crate) mod copy_identifiers;
 /// The updates and deletions a change of a subscription or a registration owes,

@@ -14,13 +14,13 @@ use crate::{
     mode_rules::claim_conflict_free,
     registration_body::RegistrationBody,
     resolved_update::apply_fragment,
-    store::held_registration::HeldRegistration,
+    store::{held_registration::HeldRegistration, removed_registration::RemovedRegistration},
     validation::{RegistrationShape, context_source_info_of, validate_shape},
 };
 use andromeda_jsonld::user_context_admission::AdmittedContext;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::notification::{CsrChange, CsrChangeEvent};
-use std::mem::take;
+use std::{mem::take, sync::Arc};
 
 impl RegistrationService {
     /// Merge an update fragment into an existing registration.
@@ -80,6 +80,14 @@ impl RegistrationService {
         })?;
         claim_conflict_free(write.as_mut(), self.engine(), resolved.mode, &resolved.information, id).await?;
         let written = write.update(id, &resolved).await?.require_applied(id)?;
+        if let Some(hook) = self.removal_hook.as_ref().filter(|_| !written.left_behind.is_empty()) {
+            Arc::clone(hook)
+                .moved(RemovedRegistration {
+                    registration: before.clone(), // clone: the announced change names the registration too
+                    forwarded: written.left_behind,
+                })
+                .await;
+        }
 
         self.emit_csr_change(CsrChangeEvent {
             csr_id: id.clone(),
@@ -102,7 +110,9 @@ mod tests {
         error::RegistrationError,
         fixed_store::{FixedStore, registration},
         registration_body::RegistrationBody,
+        removal_hook::RegistrationRemovalHook,
         service_fixture::{RecordingSink, offline_engine, service_over},
+        store::removed_registration::RemovedRegistration,
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{
@@ -116,8 +126,9 @@ mod tests {
         request_body::RequestBody,
     };
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
+    use futures::future::BoxFuture;
     use sonic_rs::{Value, json};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     const REGISTRATION_ID: &str = "urn:ngsi-ld:ContextSourceRegistration:update";
 
@@ -193,6 +204,44 @@ mod tests {
             .map(|selection| selection.to_string())
             .collect();
         pretty_assertions::assert_eq!(types, vec!["https://example.org/Vehicle".to_string()]);
+    }
+
+    /// A hook that logs the endpoint each registration handed over as moved named,
+    /// with the copies left there.
+    #[derive(Default)]
+    struct MoveLog(Mutex<Vec<(String, Vec<Identifier>)>>);
+
+    impl RegistrationRemovalHook for MoveLog {
+        fn removed(self: Arc<Self>, _removed: RemovedRegistration) -> BoxFuture<'static, ()> {
+            panic!("an update removes no registration")
+        }
+
+        fn moved(self: Arc<Self>, left: RemovedRegistration) -> BoxFuture<'static, ()> {
+            let endpoint = left.registration.access.endpoint.to_string();
+            self.0.lock().expect("move log").push((endpoint, left.forwarded));
+            Box::pin(async {})
+        }
+    }
+
+    /// Clause 5.9.3 with clause 5.8.1.4: the copies stay at the endpoint the
+    /// registration named before, so the hook is handed that one. An update that
+    /// keeps the endpoint leaves none behind.
+    #[tokio::test]
+    async fn an_update_that_names_another_endpoint_hands_the_hook_the_one_before() {
+        let copy: Identifier = "urn:ngsi-ld:Subscription:remote".parse().expect("valid URI");
+        let stored = registration(REGISTRATION_ID, "inclusive", &json!([{"entities": [{"type": "https://example.org/Vehicle"}]}]));
+        let store = Arc::new(FixedStore::new(vec![stored]).forwarding(vec![copy.clone()]));
+        let hook = Arc::new(MoveLog::default());
+        let service = service(&store).with_removal_hook(Arc::clone(&hook) as Arc<dyn RegistrationRemovalHook>);
+
+        for fragment in [json!({"description": "renamed"}), json!({"endpoint": "https://other.example.org"})] {
+            service
+                .update(&registration_id(), body_of(&fragment), &AdmittedContext::core_only())
+                .await
+                .expect("the fragment applies");
+        }
+
+        pretty_assertions::assert_eq!(*hook.0.lock().expect("move log"), vec![("https://peer.example.org".to_owned(), vec![copy])]);
     }
 
     /// The entity type the first selector of `registration` names.

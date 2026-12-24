@@ -148,6 +148,10 @@ impl RegistrationDirectory for PostgresRegistrationStore {
         registration_read::get(self, id).await
     }
 
+    async fn get_active(&self, ids: &[Identifier]) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
+        registration_read::get_active(self, ids).await
+    }
+
     async fn find_all_active(&self, after: Option<&Identifier>, limit: u32) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
         registration_read::find_all_active(self, after, limit).await
     }
@@ -157,6 +161,10 @@ impl RegistrationDirectory for PostgresRegistrationStore {
 impl RegistrationRouting for PostgresRegistrationStore {
     async fn find_matching(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<ContextSourceRegistration>, RegistrationError> {
         registration_read::find_matching(self, preselect).await
+    }
+
+    async fn find_matching_identifiers(&self, preselect: &RegistrationPreselect<'_>) -> Result<Vec<Identifier>, RegistrationError> {
+        registration_read::find_matching_identifiers(self, preselect).await
     }
 
     async fn committed_revision(&self) -> Result<CsourceChangeRevision, RegistrationError> {
