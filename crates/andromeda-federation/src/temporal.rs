@@ -173,6 +173,7 @@ impl FederationService {
             cacheability: Cacheability::Uncacheable,
             entity_map,
             acted_on: refused.acted_on(),
+            answers: None,
         };
         let asked = paging.temporal_answer().shape(client);
         let mut linked = LinkedPages::default();
@@ -377,5 +378,6 @@ pub(crate) const fn retrieve_conditions(request: ForwardRetrieveRequest<'_>, ref
         cacheability: Cacheability::Uncacheable,
         entity_map: request.entity_map,
         acted_on: refused.acted_on(),
+        answers: None,
     }
 }

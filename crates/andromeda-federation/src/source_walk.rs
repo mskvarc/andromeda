@@ -37,6 +37,7 @@
 
 use crate::{
     FederationService,
+    alike_reads::AskedRead,
     answer_standing::AnswerStanding,
     error::FederationError,
     forwarding_url::with_offset,
@@ -45,13 +46,12 @@ use crate::{
     read_fan_out::{ForwardedGetConditions, ForwardedRead, SourceAnswer},
     result_budget::{ResultBudget, ResultBudgetExceeded},
     source_continuation::SourceContinuation,
-    source_read::SourceRead,
 };
 use andromeda_fan_out::bounded::fan_out_unordered;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{query::body::Query, registration::ContextSourceRegistration};
-use futures::StreamExt;
+use futures::{StreamExt, future::try_join_all};
 use std::{collections::HashSet, mem, num::NonZeroU32};
 use url::Url;
 
@@ -202,6 +202,9 @@ impl FederationService {
     /// The first walk to cross `budget` ends them all: the walks still in
     /// flight are dropped and no target still waiting is contacted.
     ///
+    /// Targets whose requests don't differ walk one answer side by side, each
+    /// page of it asked for once.
+    ///
     /// # Errors
     ///
     /// Returns [`ResultBudgetExceeded`] once the targets together have
@@ -213,14 +216,18 @@ impl FederationService {
         conditions: ForwardedGetConditions<'_>,
         budget: &ResultBudget,
     ) -> Result<Vec<SourceAnswer<A>>, ResultBudgetExceeded> {
-        let mut walks = fan_out_unordered(targets, self.csr_concurrency.get(), |(registration, first)| async move {
-            self.walk_source::<A>(&registration, first, conditions, budget).await
+        let alike = self.alike_reads(targets, conditions).await;
+        let mut walks = fan_out_unordered(alike, self.csr_concurrency.get(), |reads| {
+            try_join_all(reads.into_iter().map(|asked| async move {
+                let AskedRead { registration, read, answers } = asked;
+                self.walk_source::<A>(&registration, read, conditions.reading(answers.as_ref()), budget).await
+            }))
         });
-        let mut answers = Vec::new();
-        while let Some(walk) = walks.next().await {
-            answers.push(walk?);
+        let mut gathered = Vec::new();
+        while let Some(walked) = walks.next().await {
+            gathered.extend(walked?);
         }
-        Ok(answers)
+        Ok(gathered)
     }
 
     /// Walk one source's answer from `first` to its last page, charging each
@@ -352,13 +359,7 @@ impl FederationService {
     /// Fetch one page, telling the source the location of the map in use
     /// (clause 5.5.14).
     async fn fetch_page(&self, registration: &ContextSourceRegistration, fetch: Fetch, conditions: ForwardedGetConditions<'_>) -> ForwardGetOutcome {
-        let read = SourceRead::builder()
-            .registration(registration)
-            .inbound(conditions.context)
-            .triggering(conditions.triggering)
-            .linked_map(conditions.entity_map.location_for(&registration.id))
-            .acted_on(conditions.acted_on)
-            .build();
+        let read = conditions.read_of(registration);
         match fetch {
             Fetch::Get(url) => self.forward_get(read, url, conditions.cacheability).await,
             Fetch::Post(url, body) => self.forward_post_query(read, url, &body).await,

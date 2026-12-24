@@ -162,6 +162,8 @@ mod n_fed_tmp_7620;
 mod n_fed_tmp_7621;
 mod n_fed_tmp_7622;
 mod n_fed_tmp_7630;
+mod n_fed_tmp_7680;
+mod n_fed_tmp_7700;
 mod n_fed_tmp_8000;
 mod n_fed_tmp_8001;
 mod n_fed_tmp_9397;

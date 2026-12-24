@@ -2,6 +2,7 @@
 
 use crate::{
     FederationService,
+    acted_on_answer::ActedOnAnswer,
     cache::Cacheability,
     entity_read::own_loop_warning,
     error::FederationError,
@@ -9,9 +10,9 @@ use crate::{
     forwarding_context::BodyPresence,
     forwarding_url::build_discovery_url,
     outcome::{ForwardGetOutcome, ForwardedDiscoveryResult},
+    read_fan_out::{ForwardedGetConditions, ForwardedRead},
     registration_payload::forwarding_decision,
-    request::{DiscoveryTarget, ForwardDiscoveryRequest},
-    source_read::SourceRead,
+    request::{DiscoveryTarget, EntityMapInUse, ForwardDiscoveryRequest},
     term_resolver::TermResolver,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -85,7 +86,7 @@ impl FederationService {
 
         let resolver = TermResolver::new(&self.engine, context);
         let resolver = &resolver;
-        fan_out_unordered(csrs, self.csr_concurrency.get(), |csr| async move {
+        let targets = fan_out_unordered(csrs, self.csr_concurrency.get(), |csr| async move {
             let url = match self.spelled_discovery(&csr, context, resolver, discovered, query_string).await {
                 Ok((segments, query_string)) => {
                     let segments = segments.iter().map(String::as_str).collect::<Vec<_>>();
@@ -93,34 +94,21 @@ impl FederationService {
                 }
                 Err(error) => Err(error),
             };
-            let read = SourceRead::builder().registration(&csr).inbound(context).triggering(triggering).build();
-            // Clause 6.3.17 allows caching for `/entities` only.
-            let outcome = self.forward_get(read, url, Cacheability::Uncacheable).await;
-            let registration_id = Some(csr.id.clone());
-            match outcome {
-                ForwardGetOutcome::Success(response) => Some(ForwardedDiscoveryResult {
-                    registration_id,
-                    body: Some(response.body),
-                    naming: *response.naming,
-                    warnings: response.warnings,
-                }),
-                // 404 is not abnormal per spec clause 6.3.17
-                ForwardGetOutcome::NotFound(_) => None,
-                other @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
-                    let warning = other.warning(&csr.id)?;
-                    warn!("Discovery forwarding to context source {} failed: {}", csr.id, warning);
-                    Some(ForwardedDiscoveryResult {
-                        registration_id,
-                        body: None,
-                        naming: ContextSpec::none(),
-                        warnings: vec![warning],
-                    })
-                }
-            }
+            (csr, ForwardedRead::Get(url))
         })
-        .filter_map(|entry| async move { entry })
         .collect()
-        .await
+        .await;
+        let conditions = ForwardedGetConditions {
+            context,
+            triggering,
+            // Clause 6.3.17 allows caching for `/entities` only.
+            cacheability: Cacheability::Uncacheable,
+            entity_map: EntityMapInUse::None,
+            acted_on: ActedOnAnswer::NoErrorAnswer,
+            answers: None,
+        };
+        let answers = self.fan_out_read(targets, discovery_answer, conditions).await;
+        answers.into_iter().filter_map(|answer| answer.entry).collect()
     }
 
     /// The discovery path segments and query string `registration` is sent,
@@ -149,6 +137,31 @@ impl FederationService {
             DiscoveryTarget::Attribute(name) => vec![collection, names.attr(name).await?.to_string()],
         };
         Ok((segments, names.query_string(query_string).await?))
+    }
+}
+
+/// What `registration`'s source answered a discovery query with; `None` for a
+/// 404, which clause 6.3.17 does not count as abnormal.
+fn discovery_answer(registration: &ContextSourceRegistration, outcome: ForwardGetOutcome) -> Option<ForwardedDiscoveryResult> {
+    let registration_id = Some(registration.id.clone()); // clone: the result names the registration it came from
+    match outcome {
+        ForwardGetOutcome::Success(response) => Some(ForwardedDiscoveryResult {
+            registration_id,
+            body: Some(response.body),
+            naming: *response.naming,
+            warnings: response.warnings,
+        }),
+        ForwardGetOutcome::NotFound(_) => None,
+        other @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
+            let warning = other.warning(&registration.id)?;
+            warn!("Discovery forwarding to context source {} failed: {}", registration.id, warning);
+            Some(ForwardedDiscoveryResult {
+                registration_id,
+                body: None,
+                naming: ContextSpec::none(),
+                warnings: vec![warning],
+            })
+        }
     }
 }
 

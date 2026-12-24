@@ -1,4 +1,4 @@
-//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationRouting::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, a read by identifier answers the fixed registration of that identifier as stored, expired or not, the committed change revision is the first one, and a listing of the active registrations answers nothing.
+//! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationRouting::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, a read by identifier answers the fixed registration of that identifier as stored, expired or not, the committed change revision is the first one, and a listing of the active registrations answers the whole fixed list as its first page.
 
 use crate::{FederationService, local_entity_type::LocalEntityTypeResolver, local_source::LocalSource};
 use andromeda_configuration::schema::federation::FederationConfig;
@@ -152,14 +152,15 @@ impl RegistrationDirectory for FixedRegistrationStore {
 
     fn find_all_active<'life0, 'life1, 'async_trait>(
         &'life0 self,
-        _after: Option<&'life1 Identifier>,
+        after: Option<&'life1 Identifier>,
         _limit: u32,
     ) -> BoxFuture<'async_trait, Result<Vec<ContextSourceRegistration>, RegistrationError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
     {
-        Box::pin(async { Ok(Vec::new()) })
+        let page = if after.is_none() { self.registrations.clone() } else { Vec::new() };
+        Box::pin(async { Ok(page) })
     }
 }
 

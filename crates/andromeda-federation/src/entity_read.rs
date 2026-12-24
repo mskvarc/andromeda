@@ -180,6 +180,7 @@ impl FederationService {
                         cacheability: Cacheability::Cacheable,
                         entity_map,
                         acted_on: ActedOnAnswer::NoErrorAnswer,
+                        answers: None,
                     },
                     budget,
                 )
@@ -298,6 +299,7 @@ impl FederationService {
                         cacheability: Cacheability::Cacheable,
                         entity_map,
                         acted_on: ActedOnAnswer::NoErrorAnswer,
+                        answers: None,
                     },
                 )
                 .await;

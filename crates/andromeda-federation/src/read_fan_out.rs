@@ -8,12 +8,14 @@
 use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
+    alike_reads::AskedRead,
     answer_standing::AnswerStanding,
     cache::Cacheability,
     error::FederationError,
     linked_pages::LinkedPages,
     outcome::{ForwardGetOutcome, ForwardReadOutcome, MatchedSources},
     request::{EntityMapInUse, TriggeringRequest},
+    shared_answers::AnswerReader,
     source_read::SourceRead,
 };
 use andromeda_fan_out::bounded::fan_out_unordered;
@@ -23,7 +25,7 @@ use andromeda_ngsi_ld_model::{
     query::body::Query,
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
 };
-use futures::StreamExt;
+use futures::{StreamExt, future::join_all, stream};
 use url::Url;
 
 /// One forwarded read, resolved to the request it sends: a GET (queryEntity or
@@ -42,10 +44,20 @@ pub(crate) enum ForwardedRead {
     },
 }
 
-/// What every GET of one fan-out carries, whichever registration receives it.
+impl ForwardedRead {
+    /// Where the read goes; `None` for one that could not be constructed.
+    pub(crate) fn url(&self) -> Option<&Url> {
+        match self {
+            ForwardedRead::Get(url) | ForwardedRead::PostQuery { url, .. } => url.as_ref().ok(),
+        }
+    }
+}
+
+/// What every GET of one fan-out carries, whichever registration receives it,
+/// and the answers a registration reads together with others.
 ///
-/// These four are one thing (the triggering request as each context source
-/// sees it), and none of them varies between the sources contacted. The
+/// What a GET carries is one thing (the triggering request as each context source
+/// sees it), and none of it varies between the sources contacted. The
 /// forwarded requests all resolve against the same JSON-LD context, extend the
 /// same `Via` chain and pass through the same headers (clauses 6.3.18, 6.3.19),
 /// are cacheable on the same terms (clause 6.3.17), and name the same
@@ -64,6 +76,30 @@ pub(crate) struct ForwardedGetConditions<'a> {
     /// The error answer the read is followed up after, which counts as no
     /// failure of the source.
     pub(crate) acted_on: ActedOnAnswer,
+    /// The answers the registration being asked reads together with others whose
+    /// request doesn't differ; `None` for one that is asked on its own, and for
+    /// the fan-out as a whole.
+    pub(crate) answers: Option<&'a AnswerReader>,
+}
+
+impl<'a> ForwardedGetConditions<'a> {
+    /// These conditions for a registration that reads `answers`.
+    pub(crate) const fn reading(self, answers: Option<&'a AnswerReader>) -> ForwardedGetConditions<'a> {
+        ForwardedGetConditions { answers, ..self }
+    }
+
+    /// The read `registration` is sent under these conditions, told the location
+    /// of the map in use (clause 5.5.14).
+    pub(crate) fn read_of<'b>(&'b self, registration: &'b ContextSourceRegistration) -> SourceRead<'b> {
+        SourceRead::builder()
+            .registration(registration)
+            .inbound(self.context)
+            .triggering(self.triggering)
+            .linked_map(self.entity_map.location_for(&registration.id))
+            .acted_on(self.acted_on)
+            .answers(self.answers)
+            .build()
+    }
 }
 
 /// What one contacted registration answered, before the caller folds it.
@@ -95,6 +131,9 @@ impl FederationService {
     /// batch query), telling each the location of the map in use (clause
     /// 5.5.14), and read each answer with `read`. Both answer with the entities
     /// they carried, so the caller reads them the same way (clause 6.3.17).
+    ///
+    /// Reads whose requests don't differ are one request, whose answer each of
+    /// their registrations reads.
     pub(crate) async fn fan_out_read<T: Send>(
         &self,
         targets: Vec<(ContextSourceRegistration, ForwardedRead)>,
@@ -102,34 +141,31 @@ impl FederationService {
         conditions: ForwardedGetConditions<'_>,
     ) -> Vec<SourceAnswer<T>> {
         let read = &read;
-        let ForwardedGetConditions {
-            context,
-            triggering,
-            cacheability,
-            entity_map,
-            acted_on,
-        } = conditions;
-        fan_out_unordered(targets, self.csr_concurrency.get(), |(registration, forwarded)| async move {
-            let source = SourceRead::builder()
-                .registration(&registration)
-                .inbound(context)
-                .triggering(triggering)
-                .linked_map(entity_map.location_for(&registration.id))
-                .acted_on(acted_on)
-                .build();
-            let outcome = match forwarded {
-                ForwardedRead::Get(url) => self.forward_get(source, url, cacheability).await,
-                ForwardedRead::PostQuery { url, body } => self.forward_post_query(source, url, &body).await,
-            };
-            let standing = AnswerStanding::after(&outcome, acted_on);
-            let entry = read(&registration, outcome);
-            SourceAnswer {
-                mode: registration.access.mode.unwrap_or_default(),
-                standing,
-                entry,
-                registration: registration.id,
-            }
+        let alike = self.alike_reads(targets, conditions).await;
+        fan_out_unordered(alike, self.csr_concurrency.get(), |reads| {
+            join_all(reads.into_iter().map(|asked| async move {
+                let AskedRead {
+                    registration,
+                    read: forwarded,
+                    answers,
+                } = asked;
+                let conditions = conditions.reading(answers.as_ref());
+                let source = conditions.read_of(&registration);
+                let outcome = match forwarded {
+                    ForwardedRead::Get(url) => self.forward_get(source, url, conditions.cacheability).await,
+                    ForwardedRead::PostQuery { url, body } => self.forward_post_query(source, url, &body).await,
+                };
+                let standing = AnswerStanding::after(&outcome, conditions.acted_on);
+                let entry = read(&registration, outcome);
+                SourceAnswer {
+                    mode: registration.access.mode.unwrap_or_default(),
+                    standing,
+                    entry,
+                    registration: registration.id,
+                }
+            }))
         })
+        .flat_map(stream::iter)
         .collect()
         .await
     }

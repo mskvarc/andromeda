@@ -20,6 +20,7 @@
 
 use crate::{
     FederationService,
+    alike_reads::AskedRead,
     incomplete_answer::{IncompleteReason, incomplete_answer},
     partial_page::{PartialPage, nearest_range_end},
     query_forwarding_error::QueryForwardingError,
@@ -38,7 +39,7 @@ use andromeda_ngsi_ld_lexicon::{
 use andromeda_ngsi_ld_model::{received::ContextualEntity, registration::ContextSourceRegistration, temporal::temporal_body::EvolutionShape};
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
 use chrono::{DateTime, Utc};
-use futures::StreamExt;
+use futures::{StreamExt, future::join_all, stream};
 use indexmap::IndexSet;
 use std::collections::HashSet;
 use url::Url;
@@ -64,9 +65,15 @@ impl FederationService {
         budget: HistoryBudget<'_>,
         asked: TemporalAnswer,
     ) -> Result<Vec<SourceAnswer<ReceivedTemporalAnswer<ReadTemporalEntity>>>, QueryForwardingError> {
-        fan_out_unordered(targets, self.csr_concurrency.get(), |(registration, first)| async move {
-            self.walk_history(&registration, first, conditions, budget, asked).await
+        let alike = self.alike_reads(targets, conditions).await;
+        fan_out_unordered(alike, self.csr_concurrency.get(), |reads| {
+            join_all(reads.into_iter().map(|one| async move {
+                let AskedRead { registration, read, answers } = one;
+                self.walk_history(&registration, read, conditions.reading(answers.as_ref()), budget, asked)
+                    .await
+            }))
         })
+        .flat_map(stream::iter)
         .collect::<Vec<_>>()
         .await
         .into_iter()

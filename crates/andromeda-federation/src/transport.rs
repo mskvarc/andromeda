@@ -113,7 +113,7 @@ impl FederationService {
             typed_headers.typed_insert(payload.media_type);
         }
 
-        let mut request = self.http_client.request(method, url).headers(typed_headers);
+        let mut request = self.client.http_client.request(method, url).headers(typed_headers);
         request = apply_custom_headers(request, &info, triggering.headers);
         if let Some(body) = &payload.body {
             request = request.body(body.clone());

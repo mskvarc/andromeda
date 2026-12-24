@@ -11,8 +11,11 @@ use crate::{
     forwarding_context::{BodyPresence, ForwardingDecision},
     outcome::{ForwardGetOutcome, ForwardedResponse, TransportFailure},
     partial_page::PartialPage,
+    read_fan_out::ForwardedRead,
     registration_payload::forwarding_decision,
     request::TriggeringRequest,
+    request_identity::RequestIdentity,
+    shared_answers::AnswerReader,
     source_continuation::SourceContinuation,
     source_exchange::SentResponse,
     source_read_warning::SourceReadWarning,
@@ -26,7 +29,6 @@ use andromeda_http_headers::{
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{query::body::Query, registration::ContextSourceRegistration};
-use std::sync::Arc;
 use tracing::debug;
 use typed_builder::TypedBuilder;
 use url::Url;
@@ -50,6 +52,10 @@ pub(crate) struct SourceRead<'a> {
     /// failure of the source.
     #[builder(default = ActedOnAnswer::NoErrorAnswer)]
     pub(crate) acted_on: ActedOnAnswer,
+    /// The answers the registration reads together with others whose request
+    /// doesn't differ; none for a request of its own.
+    #[builder(default = None)]
+    pub(crate) answers: Option<&'a AnswerReader>,
 }
 
 impl FederationService {
@@ -67,6 +73,30 @@ impl FederationService {
         }
     }
 
+    /// What the source sees of the request `forwarded` sends for `read`; `None`
+    /// when none can be built.
+    pub(crate) async fn request_identity(&self, read: SourceRead<'_>, forwarded: &ForwardedRead) -> Option<RequestIdentity> {
+        let (method, url, body) = match forwarded {
+            ForwardedRead::Get(url) => (reqwest::Method::GET, url, None),
+            ForwardedRead::PostQuery { url, body } => (reqwest::Method::POST, url, Some(OutgoingBody::Query(body))),
+        };
+        let url = url.as_ref().ok()?.clone(); // clone: the request that is sent owns the URL too
+        let payload = self.payload_for(read.registration, read.inbound, body).await.ok()?;
+        let request = self
+            .build_request(ForwardedRequest {
+                method,
+                url,
+                payload: &payload,
+                registration: read.registration,
+                triggering: read.triggering,
+                linked_map: read.linked_map,
+            })
+            .ok()?
+            .build()
+            .ok()?;
+        Some(RequestIdentity::of(&request))
+    }
+
     /// Make a GET request to a context source endpoint, and read its answer
     /// back in the client's terms.
     pub(crate) async fn forward_get(&self, read: SourceRead<'_>, url: Result<Url, FederationError>, cacheability: Cacheability) -> ForwardGetOutcome {
@@ -76,6 +106,7 @@ impl FederationService {
             triggering,
             linked_map,
             acted_on,
+            answers,
         } = read;
         if self.registration_loops(registration, triggering.via) {
             return ForwardGetOutcome::LoopDetected;
@@ -123,7 +154,7 @@ impl FederationService {
             Err(error) => return ForwardGetOutcome::Transport(TransportFailure::unprepared(error)),
         };
 
-        let sent = match self.send_request(registration, request, acted_on).await {
+        let sent = match self.send_read(registration, request, acted_on, answers).await {
             Ok(sent) => sent,
             Err(failure) => return ForwardGetOutcome::Transport(failure),
         };
@@ -152,6 +183,7 @@ impl FederationService {
             triggering,
             linked_map,
             acted_on,
+            answers,
         } = read;
         if self.registration_loops(registration, triggering.via) {
             return ForwardGetOutcome::LoopDetected;
@@ -186,7 +218,7 @@ impl FederationService {
             Err(error) => return ForwardGetOutcome::Transport(TransportFailure::unprepared(error)),
         };
 
-        let sent = match self.send_request(registration, request, acted_on).await {
+        let sent = match self.send_read(registration, request, acted_on, answers).await {
             Ok(sent) => sent,
             Err(failure) => return ForwardGetOutcome::Transport(failure),
         };
@@ -232,7 +264,7 @@ fn interpret_read_response(registration: &ContextSourceRegistration, answered: &
     // The body is read by the answer's own reader, which says why a body that
     // is not what it expects is refused.
     ForwardGetOutcome::Success(ForwardedResponse {
-        body: Arc::from(sent.body),
+        body: sent.body,
         naming: Box::new(ContextSpec::none()),
         warnings,
         entity_map: sent.entity_map,

@@ -13,6 +13,7 @@ use andromeda_outbound_http::{
 
 /// The forwarding client and the guard its address policy places in front of
 /// every request.
+#[derive(Clone)]
 pub(crate) struct ForwardingClient {
     /// The client, with the configured timeouts and automatic response
     /// decompression disabled.

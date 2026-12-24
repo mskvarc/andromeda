@@ -230,6 +230,7 @@ impl FederationService {
                     cacheability: Cacheability::Uncacheable,
                     entity_map: EntityMapInUse::None,
                     acted_on: ActedOnAnswer::NoErrorAnswer,
+                    answers: None,
                 },
             )
             .await;

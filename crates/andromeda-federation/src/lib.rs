@@ -4,6 +4,8 @@
 mod acted_on_answer;
 /// How a distributed aggregated temporal query gathers the instances of entities held in more than one part.
 pub mod aggregation_gathering;
+/// The reads of one fan-out that a context source can't tell apart.
+mod alike_reads;
 /// The body a context source answered a forwarded write with.
 pub mod answer_body;
 /// Reading a context source's answer of entities into the model.
@@ -195,12 +197,21 @@ pub mod remote_answer;
 pub mod remote_effect;
 /// Typed forwarding inputs.
 pub mod request;
+/// What a context source sees of a request.
+mod request_identity;
 /// The distinct entities and source rows one forwarded query may gather.
 pub mod result_budget;
 /// What a source answers a forwarded Retrieve Entity with.
 mod retrieval_answer;
 /// Which registrations may hold a part of the entity a temporal retrieval names.
 pub mod retrieval_holders;
+/// The history of a retrieved entity, read under a bound on its instances.
+pub mod retrieved_history;
+/// One answer read by every registration whose request a context source can't tell apart.
+mod shared_answers;
+/// A source several registrations lead to is asked a read once.
+#[cfg(test)]
+mod shared_read_forwarding_tests;
 /// Clause 6.3.17 single-source failure classification.
 pub mod single_source_failure;
 /// The warnings of a source's answer that is not read in full.
@@ -263,7 +274,6 @@ use andromeda_http_headers::{received_protocol::ReceivedProtocol, via::Via};
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::positive_milliseconds::PositiveMilliseconds;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use andromeda_outbound_http::endpoint_guard::PrivateIpGuard;
 use andromeda_registration::{
     registration_census::RegistrationCensus,
     store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting},
@@ -276,12 +286,8 @@ use std::{
 
 /// Service for forwarding NGSI-LD operations to registered context sources.
 pub struct FederationService {
-    /// Forwarding client with the configured timeouts and automatic response
-    /// decompression disabled.
-    http_client: reqwest::Client,
-    /// Refuses a Context Source endpoint resolving into address space the
-    /// broker will not reach on a client's behalf.
-    guard: PrivateIpGuard,
+    /// Sends every request to a Context Source.
+    client: ForwardingClient,
     /// Reads a registration back by identifier, and every active one for
     /// discovery.
     directory: Arc<dyn RegistrationDirectory>,
@@ -345,11 +351,10 @@ impl FederationService {
         local: LocalSource,
         config: &FederationConfig,
     ) -> Result<FederationService, FederationError> {
-        let ForwardingClient { http_client, guard } = ForwardingClient::configured(&config.forwarding)?;
+        let client = ForwardingClient::configured(&config.forwarding)?;
         let received_protocol = ReceivedProtocol::try_from("1.1").map_err(|error| FederationError::from(FederationInvariant::ForwardingProtocol(error)))?;
         Ok(FederationService {
-            http_client,
-            guard,
+            client,
             directory,
             routing,
             census,
