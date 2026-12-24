@@ -61,15 +61,17 @@ use crate::{
         execution_failure::ExecutionFailure,
         materialized_entities::MaterializedEntities,
         query_capture::{QueryCapture, Staging},
+        scopes_held_here::scopes_taken_here,
         source_instance_walk::SourceInstanceWalk,
         source_shortfall::SourceShortfall,
         split_verdict::{FilterGathering, SplitVerdict},
         status::{answered_detail, failure_detail},
+        temporal_failure::{TemporalStep, temporal_failure},
         temporal_local_entities::{LocalAdmission, LocalEntities},
         translation::temporal_parameters,
     },
 };
-use andromeda_context_space::snapshot_target::SnapshotTarget;
+use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_failure_classification::{
     parameter_failure::classify_parameter_error,
     query_failure::classify_query_error,
@@ -116,6 +118,9 @@ pub(super) struct TemporalCapture<'q> {
     /// Whether an entity may be spread over several sources, as the query or the
     /// deployment says.
     pub(super) split: SplitEntities,
+    /// Where the Scopes held here of an entity the sources alone answered are read,
+    /// `None` where the result takes none.
+    pub(super) scopes_here: Option<&'q ContextTarget>,
 }
 
 impl TemporalCapture<'_> {
@@ -197,6 +202,10 @@ impl SnapshotExecutor {
             Err(error) => return Ok(failure_detail(classify_query_error(&error).into_problem())),
         };
         let split = self.sources.forwarding.split_entities(params.split_entities);
+        let scopes_here = match scopes_taken_here(temporal, &self.sources.live_target, &params, context).await {
+            Ok(scopes_here) => scopes_here,
+            Err(error) => return temporal_failure(error, TemporalStep::Query),
+        };
         let capture = TemporalCapture {
             branch,
             snapshot_id,
@@ -206,6 +215,7 @@ impl SnapshotExecutor {
             context,
             filters: &filters,
             split,
+            scopes_here,
         };
         let mut shortfall = SourceShortfall::default();
         let failure = match FilterGathering::of(&params, split) {

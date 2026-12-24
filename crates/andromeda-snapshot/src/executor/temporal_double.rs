@@ -82,6 +82,11 @@ pub(super) struct BranchInstances {
     held: HashMap<Identifier, Vec<(AttributeName, InstanceDocument)>>,
     /// How often the branch was read.
     pub(super) reads: usize,
+    /// The Scope events in effect this broker holds of each entity, beside the
+    /// branch.
+    pub(super) scopes_here: HashMap<Identifier, Vec<TemporalHistoryRow>>,
+    /// How often those were read.
+    pub(super) scope_reads: usize,
 }
 
 impl BranchInstances {
@@ -230,9 +235,14 @@ impl TemporalHistoryReader for JudgedParts {
         &self,
         _scope: &TemporalReadScope<'_>,
         _compiled: &CompiledTemporalQuery,
-        _entity_ids: &[Identifier],
+        entity_ids: &[Identifier],
     ) -> Result<HashMap<Identifier, Vec<TemporalHistoryRow>>, TemporalError> {
-        unreached("in_effect_scope")
+        let mut branch = self.branch.lock().expect("no test panics holding the branch");
+        branch.scope_reads += 1;
+        let held = entity_ids
+            .iter()
+            .filter_map(|entity_id| Some((entity_id.clone(), branch.scopes_here.get(entity_id)?.clone())));
+        Ok(held.collect())
     }
 
     async fn window_relationship_instances(
@@ -339,12 +349,15 @@ impl CapturedHistory for JudgedParts {
     async fn staged_instances(&self, _branch: &SnapshotTarget, entity_id: &Identifier, sought: SoughtInstances) -> Result<Vec<StagedInstance>, TemporalError> {
         let mut branch = self.branch.lock().expect("no test panics holding the branch");
         branch.reads += 1;
-        let is_sought = |instance: &InstanceDocument| {
+        let is_sought = |name: &AttributeName, instance: &InstanceDocument| {
             let identity = instance.instance_id().cloned().map(InstanceIdentity::from_identifier);
             identity.is_some_and(|identity| sought.identities.contains(&identity))
-                || InstanceMoment::of(instance).dated().is_some_and(|dated| sought.dated.contains(&dated))
+                || InstanceMoment::of(instance)
+                    .dated()
+                    .zip(sought.dated.get(name))
+                    .is_some_and(|(dated, instants)| instants.contains(&dated))
         };
-        let held = branch.of(entity_id).filter(|(name, instance)| !name.is_scope() && is_sought(instance));
+        let held = branch.of(entity_id).filter(|(name, instance)| !name.is_scope() && is_sought(name, instance));
         Ok(held
             .map(|(name, instance)| StagedInstance {
                 attribute_name: name.clone(),

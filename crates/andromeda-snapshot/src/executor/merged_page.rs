@@ -7,8 +7,9 @@
 //! split query leave out of the merged entities go first. A source is not asked to reduce its part,
 //! nor, of a split query, to select by `attrs`, and one with a filter answers the
 //! instances of every dataset. The entities are therefore selected by the first
-//! and narrowed to the `datasetId`s next, then reduced to the members the query's
-//! lists keep (clause 5.7.4.5), and one left no member is not captured. An entity
+//! and narrowed to the `datasetId`s next. One this broker has nothing else of is given
+//! the Scope held here, before they are reduced to the members the query's lists keep
+//! (clause 5.7.4.5), since one left no member is not captured. An entity
 //! a filter leaves no instance is captured without one, as the query answers it.
 //! `lastN` is last: it counts the instances every other step left.
 //!
@@ -36,6 +37,7 @@ use crate::{
         left_out_versions::LeftOutVersions,
         merged_last_n::MergedLastN,
         page_holders::PageHolders,
+        scopes_held_here::{PageScopes, join_scopes_held_here},
         status::failure_detail,
         stored_entities::StoredEntities,
         temporal_capture::TemporalCapture,
@@ -93,6 +95,8 @@ pub(super) struct OtherPages<'p> {
     pub(super) entities: &'p mut StoredEntities,
     /// The versions left out of the query, whichever page they stand on.
     pub(super) left_out: &'p LeftOutVersions,
+    /// Whether this page stores the Scopes of its entities.
+    pub(super) scopes: PageScopes,
     /// What the branch holds.
     pub(super) before: StoredBefore<'p>,
 }
@@ -149,6 +153,9 @@ pub(super) async fn reduced_page(
         return temporal_failure(error, TemporalStep::Query).map(ReducedPage::Ended);
     }
     narrow_to_datasets(&mut merged, pass.params);
+    if let Err(error) = join_scopes_held_here(temporal, capture, &others, &mut merged).await {
+        return temporal_failure(error, TemporalStep::Query).map(ReducedPage::Ended);
+    }
     if let Err(error) = temporal.project_histories(&mut merged, selection.projection, capture.context).await {
         return temporal_failure(error, TemporalStep::Query).map(ReducedPage::Ended);
     }

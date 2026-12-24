@@ -27,7 +27,10 @@ use crate::{
 use andromeda_federation::temporal_result::{emptied_at_a_source, listed_without_data};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::{snapshot::ExecutionResultDetails, temporal::temporal_history::TemporalHistory};
-use andromeda_ngsi_ld_query::temporal::{emptied_entity::EmptiedEntity, window::TimeInterval};
+use andromeda_ngsi_ld_query::{
+    projection::expanded_projection_term::ExpandedProjectionTerm,
+    temporal::{emptied_entity::EmptiedEntity, window::TimeInterval},
+};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use std::mem;
 use tracing::warn;
@@ -134,7 +137,9 @@ impl SnapshotExecutor {
     /// Capture the Scopes held apart in `scopes`, every source being read to the
     /// end of the window.
     ///
-    /// An entity left no Scope is stored only where no page stored it.
+    /// An entity left no Scope is stored only where no page stored it. One no source
+    /// answered a Scope of takes the one held here where a page stored it, or left it out
+    /// because the lists of the query keep nothing else of it.
     ///
     /// Returns the query's failure, or `None` once they are stored.
     pub(super) async fn capture_scopes(
@@ -148,12 +153,19 @@ impl SnapshotExecutor {
             Ok(projection) => projection,
             Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
         };
+        // The Scope held here can be the one member the lists keep of an entity.
+        let scope_alone = !projection.keeps(&ExpandedProjectionTerm::Id) && !projection.keeps(&ExpandedProjectionTerm::Type);
         let emptied = emptied_at_a_source(capture.params, capture.split);
         let verdict = SplitVerdict::default();
         let entities: Vec<Identifier> = scopes.entities().cloned().collect(); // clone: a page takes the Scopes of the entities it names
         for entity_ids in entities.chunks(self.capture_page_size.max(1) as usize) {
-            let ScopeParts { held_here, answered } = scopes.take(entity_ids, emptied);
-            let answered_parts = || answered.iter().flat_map(|answer| &answer.entities);
+            let parts = scopes.take(entity_ids, emptied);
+            let with_a_scope = parts.with_a_scope();
+            let ScopeParts { held_here, answered } = parts;
+            let answered_parts = || {
+                let entities = answered.iter().flat_map(|answer| &answer.entities);
+                entities.filter(|entity| entity.instance_count() > 0)
+            };
             let selecting = answered_parts().chain(progress.selecting.of(entity_ids));
             let mut selected = match temporal.selected_by_a_part(selecting, capture.params, capture.context).await {
                 Ok(selected) => selected,
@@ -189,7 +201,13 @@ impl SnapshotExecutor {
                 ReducedPage::Ended(failure) => return Ok(Some(failure)),
             };
             documents.retain(|SettledDocument { document, .. }| {
-                document.instance_count() > 0 || document.id().is_none_or(|entity_id| !progress.captured.contains(entity_id))
+                let left_a_scope = document.instance_count() > 0;
+                let stored = document.id().is_some_and(|entity_id| progress.captured.contains(entity_id));
+                if document.id().is_none_or(|entity_id| with_a_scope.contains(entity_id)) {
+                    left_a_scope || !stored
+                } else {
+                    left_a_scope && (stored || scope_alone)
+                }
             });
             if let Some(failure) = self.store_captured(capture, documents, progress).await? {
                 return Ok(Some(failure));

@@ -6,7 +6,14 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, attribute_type::A
 use andromeda_ngsi_ld_model::{
     entity_system_times::EntitySystemTimes,
     registration::forwarding_mode::ForwardingMode,
-    temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
+    temporal::{
+        StreamExtent,
+        TemporalHistoryRow,
+        TemporalValue,
+        evolution_instance::EvolutionInstance,
+        temporal_document::TemporalDocument,
+        temporal_history::TemporalHistory,
+    },
 };
 use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use chrono::{DateTime, Datelike, Utc};
@@ -70,6 +77,23 @@ pub(super) fn recorded(number: u32, attributes: &Value) -> TemporalDocument {
         entity.attributes_mut().insert(scope, events);
     }
     TemporalDocument::new(entity, EntitySystemTimes::default(), IndexMap::new())
+}
+
+/// The Scope `path` this broker recorded on `day`.
+pub(super) fn scope_row(path: &str, day: u32) -> TemporalHistoryRow {
+    TemporalHistoryRow {
+        attribute_name: properties::SCOPE.as_str().parse().expect("a valid attribute name"),
+        attribute_type: AttributeType::Property,
+        dataset_id: None,
+        value: TemporalValue::Scopes(vec![path.parse().expect("a scope path")]),
+        observed_at: Some(at(day)),
+        recorded_at: at(day),
+        created_at: Some(at(day)),
+        modified_at: Some(at(day)),
+        instance: EvolutionInstance::Scope,
+        metadata: None,
+        stream_extent: StreamExtent::Whole,
+    }
 }
 
 /// The days `document` holds a `speed` instance of, and how many Scope

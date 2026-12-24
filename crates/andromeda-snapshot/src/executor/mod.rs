@@ -72,6 +72,8 @@ pub mod preparation;
 mod query_capture;
 /// Settling the entities several queries of a Snapshot retrieved.
 mod retrieved_again;
+/// The Scopes this broker holds of the entities a capture has from Context Sources alone.
+mod scopes_held_here;
 /// What the `attrs` list of a captured split query selects by, beside the datasets the query names.
 mod selecting_answers;
 /// The stretch of the time axis one page of a temporal capture settles.

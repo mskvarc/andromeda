@@ -63,6 +63,11 @@ impl EntityHolders {
         self.here.contains(entity_id)
     }
 
+    /// The entities this broker has a part of.
+    pub(super) const fn here(&self) -> &HashSet<Identifier> {
+        &self.here
+    }
+
     /// Whether the entity `entity_id` is held in parts.
     pub(super) fn is_in_parts(&self, entity_id: &Identifier) -> bool {
         self.met.get(entity_id) == Some(&Holders::Several)

@@ -6,12 +6,13 @@ use crate::executor::{
     captured_pass::CapturePass,
     history_fixture::{at, identifier},
     merged_page::{OtherPages, PageParts, PageSelection, ReducedPage, reduced_page},
+    scopes_held_here::scopes_taken_here,
     settled_stretch::SettledStretch,
     split_verdict::SplitVerdict,
     temporal_capture::TemporalCapture,
     translation::temporal_parameters,
 };
-use andromeda_context_space::{snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
+use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
 use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::{
@@ -108,6 +109,9 @@ pub(super) async fn reduced(temporal: &TemporalService, pass: CapturePass<'_>, p
         context: &context,
         filters: &ExpandedRegistrationFilters::default(),
         split: SplitEntities::Split,
+        scopes_here: scopes_taken_here(temporal, &ContextTarget::Live, pass.params, &context)
+            .await
+            .expect("the names expand"),
     };
     let selection = PageSelection {
         selected: &selected,

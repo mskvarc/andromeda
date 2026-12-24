@@ -18,9 +18,13 @@
 //! the whole window at once, only the entities whose part held here takes
 //! several pages are stored in stretches, and their Scopes are held until the
 //! last of those pages.
+//!
+//! An entity a source answered without a Scope is held too, with its types: this
+//! broker can have the Scope of it, which joins with the others.
 
-use crate::executor::source_parts::as_answer;
+use crate::executor::{scopes_held_here::PageScopes, source_parts::as_answer};
 use andromeda_federation::outcome::ForwardedTemporalEntities;
+use andromeda_ngsi_ld_entity::document::EntityDocument;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     registration::forwarding_mode::ForwardingMode,
@@ -31,7 +35,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_query::temporal::{emptied_entity::EmptiedEntity, window::TemporalWindow};
 use indexmap::IndexMap;
-use std::mem;
+use std::{collections::HashSet, mem};
 
 /// Whether a source has data of an entity in the window of the query, without
 /// which the entity it answered joins no other part (clause 5.7.4.4).
@@ -51,7 +55,8 @@ struct AnsweredScope {
     /// The mode of that registration, which says how it joins the others (clause
     /// 4.3.6.2).
     mode: ForwardingMode,
-    /// The history, as an evolution of the entity holding nothing else.
+    /// The history, as an evolution of the entity holding nothing else, and none of it
+    /// where the source answered no Scope.
     scope: TemporalDocument,
     /// Whether the source has data of the entity beside it.
     data: SourceData,
@@ -72,6 +77,15 @@ pub(super) struct ScopeParts {
     pub(super) held_here: Vec<TemporalHistory>,
     /// The ones of the sources whose part of the entity joins.
     pub(super) answered: Vec<ForwardedTemporalEntities>,
+}
+
+impl ScopeParts {
+    /// The entities a holder has a Scope of.
+    pub(super) fn with_a_scope(&self) -> HashSet<Identifier> {
+        let answered = self.answered.iter().flat_map(|answer| &answer.entities);
+        let scoped = self.held_here.iter().chain(answered).filter(|part| part.instance_count() > 0);
+        scoped.filter_map(TemporalHistory::id).cloned().collect() // clone: the identifiers outlive the parts, which the merge takes
+    }
 }
 
 /// Where the Scopes of the entities are while their instances are stored.
@@ -96,7 +110,15 @@ impl ScopeKeeping {
         }
     }
 
-    /// The entities a Scope is held apart of.
+    /// Whether the page that is stored next stores the Scopes of its entities.
+    pub(super) const fn of_a_page(&self) -> PageScopes {
+        match self {
+            ScopeKeeping::WithInstances => PageScopes::Stored,
+            ScopeKeeping::ApartForPage(_) | ScopeKeeping::ApartForCapture(_) => PageScopes::HeldApart,
+        }
+    }
+
+    /// The entities a Scope is held apart of, or a source answered without one.
     pub(super) fn entities(&self) -> impl Iterator<Item = &Identifier> {
         let held = match self {
             ScopeKeeping::WithInstances => None,
@@ -147,7 +169,7 @@ impl HeldScopes {
         }
     }
 
-    /// The entities a Scope is held of.
+    /// The entities a Scope is held of, or a source answered without one.
     pub(super) fn entities(&self) -> impl Iterator<Item = &Identifier> {
         self.entities.keys()
     }
@@ -210,18 +232,26 @@ impl HeldScopes {
     /// [`HeldScopes::take_answered`] for `history`, answered through
     /// `registration` in `mode`.
     pub(super) fn take_part(&mut self, registration: Option<&Identifier>, mode: ForwardingMode, history: &mut TemporalHistory) {
-        let scope = scope_of(history);
+        let scope = scope_of(history).or_else(|| history.instances().map(without_scope));
         let data = self.data_of(history);
-        // clone: the Scopes are held past the pass that names their entity
-        let Some(entity_id) = scope.as_ref().and_then(TemporalDocument::id).or_else(|| history.id()).cloned() else {
+        let Some(scope) = scope else {
             return;
         };
-        let answered = self.entities.get_mut(&entity_id).map(|scopes| &mut scopes.answered);
-        let known = answered.and_then(|answered| answered.iter_mut().find(|part| part.registration.as_ref() == registration));
-        match (known, scope) {
-            (Some(known), _) if data == SourceData::Answered => known.data = data,
-            (Some(_), _) | (None, None) => {}
-            (None, Some(scope)) => self.entities.entry(entity_id).or_default().answered.push(AnsweredScope {
+        // clone: the Scopes are held past the pass that names their entity
+        let Some(entity_id) = scope.id().cloned() else {
+            return;
+        };
+        let answered = &mut self.entities.entry(entity_id).or_default().answered;
+        match answered.iter_mut().find(|part| part.registration.as_ref() == registration) {
+            Some(known) => {
+                if known.scope.instance_count() == 0 {
+                    known.scope = scope;
+                }
+                if data == SourceData::Answered {
+                    known.data = data;
+                }
+            }
+            None => answered.push(AnsweredScope {
                 registration: registration.cloned(), // clone: a later pass finds the source's Scope by its registration
                 mode,
                 scope,
@@ -260,6 +290,13 @@ fn scope_of(history: &mut TemporalHistory) -> Option<TemporalDocument> {
     };
     let scoped = document.instances().any(|(name, _)| name.is_scope());
     scoped.then(|| document.split_instances(|name, _| name.is_scope()))
+}
+
+/// The entity `document` is of, holding nothing.
+fn without_scope(document: &TemporalDocument) -> TemporalDocument {
+    // clone: the entity is stored with its types where another holder has a Scope of it
+    let entity = EntityDocument::new(document.id().cloned(), document.types().to_vec(), None, None, IndexMap::new());
+    TemporalDocument::new(entity, document.system_times(), IndexMap::new())
 }
 
 #[cfg(test)]

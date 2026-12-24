@@ -232,6 +232,7 @@ impl CaptureProgress {
     /// it.
     pub(super) fn others(&mut self, pass: CapturePass<'_>) -> OtherPages<'_> {
         OtherPages {
+            scopes: self.scopes.of_a_page(),
             last_n: self.last_n.as_mut(),
             entities: &mut self.entities,
             left_out: &self.left_out,

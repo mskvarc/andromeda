@@ -3,7 +3,7 @@ use crate::executor::{
     capture_progress::{CaptureProgress, LocalRest, SettledHere},
     captured_pass::CapturePass,
     held_scopes::{HeldScopes, ScopeParts},
-    history_fixture::{answer, at, identifier, recorded, vehicle},
+    history_fixture::{answer, at, identifier, recorded, scope_row, vehicle},
     instance_walk::InstanceWalk,
     left_out_versions::LeftOutVersions,
     materialized_entities::MaterializedEntities,
@@ -19,7 +19,10 @@ use crate::executor::{
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
-use andromeda_ngsi_ld_lexicon::{time::rendering::instant_text, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{
+    time::{date_time::NgsiLdDateTime, rendering::instant_text},
+    time_prop::TimeProp,
+};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetFilter,
@@ -34,7 +37,7 @@ use andromeda_ngsi_ld_vocabulary::expanded::properties;
 use andromeda_temporal::service::{TemporalRange, TemporalService};
 use chrono::{DateTime, Datelike, Utc};
 use pretty_assertions::assert_eq;
-use sonic_rs::{JsonValueMutTrait, Value, json};
+use sonic_rs::{JsonValueMutTrait, JsonValueTrait, Value, json};
 use std::{
     iter,
     mem,
@@ -198,6 +201,8 @@ struct Captured {
     most_waiting: usize,
     /// How often the branch was read.
     branch_reads: usize,
+    /// How often the Scopes held here were read beside the pages.
+    scope_reads: usize,
 }
 
 impl Captured {
@@ -336,15 +341,23 @@ async fn captured(members: &Value, last_n: Option<u32>, here: &Holder, sources: 
 /// What a capture of the queries `asked` stores of vehicle 1, one after the
 /// other, as [`captured`] runs one.
 async fn captured_by(asked: &[Asked<'_>], here: &Holder, sources: &[Holder]) -> Captured {
-    let branch = Arc::new(Mutex::new(BranchInstances::default()));
+    let mut branch = BranchInstances::default();
+    let scoped_on = here.scopes.iter().map(|event| {
+        let written = event["https://uri.etsi.org/ngsi-ld/observedAt"][0]["@value"].as_str().expect("an instant");
+        written.parse::<NgsiLdDateTime>().expect("a valid instant").get().day()
+    });
+    branch.scopes_here.insert(identifier(1), scoped_on.map(|day| scope_row("/a", day)).collect());
+    let branch = Arc::new(Mutex::new(branch));
     let temporal = holding(Arc::clone(&branch));
     let mut captured = Captured::default();
     let mut histories = BranchHistories::beside(MaterializedEntities::default(), Utc::now());
     for asked in asked {
-        let params = query(&temporal, asked.members, asked.last_n);
+        let window = TimeInterval::After(at(asked.since));
+        let mut params = query(&temporal, asked.members, asked.last_n);
+        params.set_interval(window);
         let rig = Rig {
             params: &params,
-            window: TimeInterval::After(at(asked.since)),
+            window,
             temporal: &temporal,
             branch: &branch,
             here,
@@ -354,6 +367,7 @@ async fn captured_by(asked: &[Asked<'_>], here: &Holder, sources: &[Holder]) -> 
     }
     let branch = branch.lock().expect("no test panics holding the branch");
     captured.branch_reads = branch.reads;
+    captured.scope_reads = branch.scope_reads;
     for (name, instance) in branch.of(&identifier(1)) {
         if name.is_scope() {
             let set = instance.instant_on(TimeProp::Observed).expect("a Scope event is observed");
@@ -909,6 +923,105 @@ async fn the_scope_in_force_when_the_window_opens_is_stored_with_the_entity() {
             let captured = captured_by(&[asked], &here, slice::from_ref(&source)).await;
             assert_eq!(captured.scopes, kept, "{label}, lastN {last_n:?}");
             assert!(captured.passes > 1);
+        }
+    }
+}
+
+/// Clauses 4.18, 5.7.4.4 and 5.16.1.4: this broker has no level of the vehicle in the
+/// window, so no page reads its part of it. Its Scope is the vehicle's all the same, and
+/// the latest set by the opening is in force, whichever holder set it and in whichever
+/// pass a source answers its own. One statement reads it, once the sources are read.
+#[tokio::test]
+async fn the_scope_held_here_joins_the_levels_a_source_alone_has() {
+    let here = |scopes: &[u32]| Holder {
+        without_levels: WithoutLevels::LeftOut,
+        ..Holder::of(others([1])).scoped(scopes)
+    };
+    for (held_here, held_there, kept) in [
+        (vec![2], vec![], vec![2]),
+        (vec![3], vec![2], vec![3]),
+        (vec![2], vec![3], vec![3]),
+        (vec![2], vec![3, 7], vec![3, 7]),
+        (vec![2, 8], vec![3], vec![3, 8]),
+        (vec![], vec![2], vec![2]),
+    ] {
+        for (label, last_n, sources) in [
+            ("one answer", None, vec![Holder::of(others(5..=12)).scoped(&held_there)]),
+            ("one answer, lastN", Some(30), vec![Holder::of(others(5..=12)).scoped(&held_there)]),
+            ("several passes", None, vec![Holder::of(others(5..=12)).scoped(&held_there).paging(3)]),
+            (
+                "several passes, lastN",
+                Some(30),
+                vec![Holder::of(others(5..=12)).scoped(&held_there).paging(3)],
+            ),
+        ] {
+            let asked = Asked {
+                since: 4,
+                members: &json!({}),
+                last_n,
+            };
+            let captured = captured_by(&[asked], &here(&held_here), &sources).await;
+            assert_eq!(captured.scopes, kept, "{held_here:?} here, {held_there:?} there, {label}");
+            assert_eq!(captured.levels.len(), 8, "{held_here:?} here, {held_there:?} there, {label}");
+            assert_eq!(captured.scope_reads, 1, "{label}");
+            assert_eq!(captured.passes > 1, sources[0].page != usize::MAX, "{label}");
+            let twice = captured_by(&[asked, asked], &here(&held_here), &sources).await;
+            assert_eq!(twice.scopes, kept, "two queries, {held_here:?} here, {held_there:?} there, {label}");
+        }
+    }
+}
+
+/// A second source names the vehicle in a later pass, once the levels of the first are
+/// stored. No page stores a Scope held here that the later source ended.
+#[tokio::test]
+async fn the_scope_held_here_waits_for_the_one_of_a_later_pass() {
+    for (held_here, held_there) in [(2, 3), (3, 2)] {
+        let here = Holder {
+            without_levels: WithoutLevels::LeftOut,
+            ..Holder::of(others([1])).scoped(&[held_here])
+        };
+        let later = Holder {
+            without_levels: WithoutLevels::LeftOut,
+            ..Holder::of(others([12])).scoped(&[held_there]).beside_another(5..=11).paging(3)
+        };
+        let asked = Asked {
+            since: 4,
+            members: &json!({}),
+            last_n: None,
+        };
+        let captured = captured_by(&[asked], &here, &[Holder::of(others(5..=11)).paging(3), later]).await;
+        assert_eq!((captured.scopes, captured.levels.len()), (vec![3], 8), "{held_here} here, {held_there} there");
+        assert!(captured.passes > 1 && captured.scope_reads == 1);
+    }
+}
+
+/// The lists of the query say whether the Snapshot holds the Scope, which can be the
+/// one member they keep. Of a `scopeQ` each holder judges its own Scope, so the one
+/// held here isn't stored with what a source selected by another.
+#[tokio::test]
+async fn the_scope_held_here_joins_where_the_query_has_a_use_for_it() {
+    let here = Holder {
+        without_levels: WithoutLevels::LeftOut,
+        ..Holder::of(others([1])).scoped(&[2])
+    };
+    for (members, levels, scopes) in [
+        (json!({"attrs": [LEVEL]}), 8, vec![]),
+        (json!({"pick": ["id", LEVEL]}), 8, vec![]),
+        (json!({"omit": ["scope"]}), 8, vec![]),
+        (json!({"scopeQ": "/b"}), 8, vec![]),
+        (json!({"pick": ["scope"]}), 0, vec![2]),
+        (json!({"pick": ["id", LEVEL, "scope"]}), 8, vec![2]),
+    ] {
+        for page in [usize::MAX, 3] {
+            let asked = Asked {
+                since: 4,
+                members: &members,
+                last_n: None,
+            };
+            let source = Holder::of(others(5..=12)).paging(page);
+            let captured = captured_by(&[asked], &here, slice::from_ref(&source)).await;
+            assert_eq!((captured.levels.len(), captured.scopes), (levels, scopes.clone()), "{members}, {page} at once");
+            assert_eq!(captured.scope_reads, usize::from(!scopes.is_empty()), "{members}, {page} at once");
         }
     }
 }
