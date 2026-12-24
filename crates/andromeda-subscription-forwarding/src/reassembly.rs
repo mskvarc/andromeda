@@ -22,7 +22,7 @@ use crate::{
     forwarded_claim::{HeldCopy, SettledPlacement},
     forwarding_invariant::ForwardingInvariant,
     inbound::{InboundData, InboundNotification},
-    mapping::{NotifyingCopy, NotifyingRecord},
+    mapping::NotifyingCopy,
     notification_narrowing::{narrow_entity, notified_part},
     received_entity::read_notified,
     redirect_ledger::CopyStanding,
@@ -134,7 +134,10 @@ impl SubscriptionForwardingService {
                 document,
                 system_times,
                 previous,
-            }) = self.relayed_document(part, reading).await?
+            }) = self
+                .relayed_document(part, reading)
+                .await?
+                .and_then(|part| notified_part(part, reading.compiled))
             else {
                 continue;
             };
@@ -146,8 +149,8 @@ impl SubscriptionForwardingService {
                 }
             };
             system_times.restore(&mut entity);
-            // `id` and `type` stay whatever the projection lists: Table 5.2.4-1
-            // makes both mandatory, so the copy's `data` carries Entities.
+            // The typed entity always holds its `id` and `type`; the projection
+            // is applied to both as the copy is written.
             narrow_entity(&mut entity, reading.compiled, &mut local_expansions).await?;
             let previous = self.relayed_previous(previous.as_ref(), reading, local).await;
             data.push(entity, previous);

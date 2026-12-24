@@ -1,9 +1,11 @@
 //! Turning one entity mutation into the subscriptions it matched.
 //!
 //! Matching happens in memory against the shared subscription cache, then the
-//! entity-level filters (`q`, `geoQ`, `scopeQ`) narrow it further. The records
-//! are written in the same transaction as the mutation that raised them, which
-//! is what makes a notification crash-consistent with the change it describes.
+//! entity-level filters (`q`, `geoQ`, `scopeQ`) narrow it further, and a
+//! subscription whose `pick` or `omit` leaves the entity no member is recorded
+//! none of it. The records are written in the same transaction as the mutation
+//! that raised them, which is what makes a notification crash-consistent with
+//! the change it describes.
 
 use crate::{NotificationWriteConfig, change_notifier::ChangeNotifier, deletion_outline::DeletionWatchers, snapshot_supply::SnapshotSupply};
 use andromeda_context_commit::{change_event::ChangeEvent, subscription_match::SubscriptionMatch};
@@ -124,7 +126,8 @@ impl NotificationWriteConfig {
             current: entity_snapshot.as_deref(),
             previous: previous_snapshot.map(|previous| &**previous),
         };
-        let mut readings = ChangeReadings::of(change, states, Utc::now());
+        let now = Utc::now();
+        let mut readings = ChangeReadings::of(change, states, now);
         if subscription_cache.places_by_geo(target, entity_types) {
             readings.project_carried();
         }
@@ -153,6 +156,7 @@ impl NotificationWriteConfig {
         let matching = narrow_by_change_filters(subscription_cache, outcome.matched, &mut readings, HopResolution::Deferred);
         matching
             .into_iter()
+            .filter(|sub| sub.notifies_a_member(change, states, now))
             .map(|sub| {
                 // clone: each match outlives the borrowed inputs, so it owns the entity id, the change and the system-time record.
                 SubscriptionMatch::builder()

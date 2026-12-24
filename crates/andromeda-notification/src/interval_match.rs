@@ -3,9 +3,10 @@
 //!
 //! The store reads a periodic notification's candidates through the query
 //! engine, which keeps only the entities the subscription's `q`, `geoQ` and
-//! `scopeQ` accept. The entity filters a change-driven notification applies
-//! decide them again here, at the instant the store judged them at, so an
-//! entity is notified only when both executions accept it.
+//! `scopeQ` accept and its `pick` and `omit` leave a member of. The entity
+//! filters a change-driven notification applies decide them again here, at the
+//! instant the store judged them at, so an entity is notified only when both
+//! executions accept it.
 
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{error::EntityError, query::EntityQueryService};
@@ -36,7 +37,7 @@ pub(crate) async fn matching_entities(
         let roots: Vec<&EntityState> = entities.iter().collect();
         entity_query.linked_filter_states(target, &roots, &hops, at).await?
     };
-    Ok(admitted(sub, entities, &linked))
+    Ok(admitted(sub, entities, &linked, at))
 }
 
 /// The entities as they stand at `at`.
@@ -54,14 +55,20 @@ fn standing_at(mut entities: Vec<EntityState>, at: DateTime<Utc>) -> Vec<EntityS
 }
 
 /// The entities the subscription's entity filters admit, a hop crossing into
-/// `linked`.
-fn admitted(sub: &CompiledSubscription, entities: Vec<EntityState>, linked: &LinkedStates) -> Vec<EntityState> {
-    entities.into_iter().filter(|entity| matches_entity_filters(sub, entity, linked)).collect()
+/// `linked`, that its `pick` and `omit` leave a member of at `at`.
+fn admitted(sub: &CompiledSubscription, entities: Vec<EntityState>, linked: &LinkedStates, at: DateTime<Utc>) -> Vec<EntityState> {
+    entities
+        .into_iter()
+        .filter(|entity| matches_entity_filters(sub, entity, linked) && sub.notified_members.left_in(entity, at))
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::interval_match::{admitted, standing_at};
+    use crate::{
+        interval_match::{admitted, standing_at},
+        periodic_fixture::stored_projection,
+    };
     use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
     use andromeda_ngsi_ld_entity::{
         entity_state::EntityState,
@@ -113,7 +120,7 @@ mod tests {
     /// The entities `subscription` notifies of, as they stand at `at`, a hop
     /// crossing into `linked`.
     fn filtered(subscription: Subscription, entities: Vec<EntityState>, at: DateTime<Utc>, linked: &LinkedStates) -> Vec<EntityState> {
-        admitted(&compiled(subscription), standing_at(entities, at), linked)
+        admitted(&compiled(subscription), standing_at(entities, at), linked, at)
     }
 
     fn compiled(subscription: Subscription) -> CompiledSubscription {
@@ -220,6 +227,24 @@ mod tests {
             &LinkedStates::new(),
         );
         assert_eq!(matched, vec![vehicle("2030-01-01T00:00:00Z")]);
+    }
+
+    /// Clause 5.8.6: an entity the `pick` leaves no member of at the tick's
+    /// instant is not one the notification carries.
+    #[test]
+    fn a_periodic_pick_carries_only_the_entities_it_leaves_a_member_of() {
+        let picking = |attribute: &str| {
+            let mut subscription = sonic_rs::to_string(&speeding())
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the subscription serialises");
+            subscription["q"] = Value::new_null();
+            subscription["notification"]["pick"] = stored_projection(&[attribute]);
+            sonic_rs::from_value(&subscription).expect("valid subscription")
+        };
+        let carried = |attribute: &str, at: &str| filtered(picking(attribute), vec![vehicle("2030-01-01T00:00:00Z")], instant(at), &LinkedStates::new()).len();
+        assert_eq!(carried(SPEED, "2029-01-01T00:00:00Z"), 1);
+        assert_eq!(carried(SPEED, "2030-01-01T00:00:00Z"), 0);
+        assert_eq!(carried("https://example.org/brand", "2029-01-01T00:00:00Z"), 0);
     }
 
     /// Clause 5.8.6: "If none of query, geoquery and Scope query are defined,

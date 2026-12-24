@@ -28,6 +28,15 @@ use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use tracing::{debug, error};
 
+/// The instants of one evaluation of a due subscription.
+#[derive(Clone, Copy, Debug)]
+struct IntervalTick {
+    /// The grid point it was found due at.
+    cutoff: DateTime<Utc>,
+    /// The instant its entities were read and matched at.
+    at: DateTime<Utc>,
+}
+
 /// Evaluation of due entity interval subscriptions, one subscription at a
 /// time; how many run at once is the caller's to bound.
 ///
@@ -118,8 +127,8 @@ impl IntervalNotificationOperation {
     ///
     /// Clause 5.8.6 fixes no instant within the tick, and clause 4.22 makes an
     /// expired Entity or instance invalid, so one instant, taken before the
-    /// first read, decides what stands for every statement the store runs and
-    /// for the evaluation in memory alike.
+    /// first read, decides what stands for every statement the store runs, for
+    /// the evaluation in memory and for what the notification carries alike.
     ///
     /// A subscription that matched nothing still records `cutoff` as the
     /// instant it answered its grid at, so the sweep stops re-reading it, and
@@ -166,13 +175,13 @@ impl IntervalNotificationOperation {
             return None;
         }
 
-        self.prepare_notification(sub, entities, cutoff).await
+        self.prepare_notification(sub, entities, IntervalTick { cutoff, at }).await
     }
 
     /// Claim the slot of the due subscription `sub`, which matched `entities`
-    /// at `cutoff`, then write its notification (clause 5.8.6), or answer
+    /// at `tick`, then write its notification (clause 5.8.6), or answer
     /// `None` when none is to be sent.
-    async fn prepare_notification(&self, sub: &Subscription, entities: Vec<EntityState>, cutoff: DateTime<Utc>) -> Option<PreparedNotification> {
+    async fn prepare_notification(&self, sub: &Subscription, entities: Vec<EntityState>, tick: IntervalTick) -> Option<PreparedNotification> {
         // Clause 5.8.1.4: once `expiresAt` is reached no notification is sent.
         // The sweep selected the subscription as in force at `cutoff`, but the
         // matching read may have outlasted that, so the send is admitted
@@ -188,7 +197,7 @@ impl IntervalNotificationOperation {
         // endpoint's `cooldown` still suppresses a notification that would
         // follow too soon after a failure. A periodic claim records the tick
         // itself, so the send path needs no separate write.
-        let gate = NotificationSlotGate::at(cutoff, NotificationCadence::Periodic, sub.notification.endpoint.cooldown.as_ref());
+        let gate = NotificationSlotGate::at(tick.cutoff, NotificationCadence::Periodic, sub.notification.endpoint.cooldown.as_ref());
         let record = match self.accounting.claim_notification_slot(&self.target, &sub.id, gate).await {
             Ok(NotificationSlot::Claimed(record)) => record,
             Ok(NotificationSlot::Suppressed(_)) => return None,
@@ -237,7 +246,7 @@ impl IntervalNotificationOperation {
             selection: GeometrySelection::new(None, sub.filters.dataset_id.as_deref().unwrap_or_default()),
             context: delivery.body_context(),
         };
-        let data = match self.payload().entities(sub, entities, shape).await {
+        let data = match self.payload(tick.at).entities(sub, entities, shape).await {
             Ok(data) => data,
             Err(e) => {
                 error!("IntervalWorker failed to build notification payload for {}: {}", sub.id, e);
@@ -292,13 +301,14 @@ impl IntervalNotificationOperation {
     }
 
     /// What a due subscription's notification carries of the entities it
-    /// matched.
-    fn payload(&self) -> PeriodicPayload<'_> {
+    /// matched at `at`.
+    fn payload(&self, at: DateTime<Utc>) -> PeriodicPayload<'_> {
         PeriodicPayload {
             target: &self.target,
             engine: &self.engine,
             entity_system_times: self.entity_system_times.as_ref(),
             entity_query: &self.entity_query,
+            at,
         }
     }
 
@@ -315,7 +325,7 @@ impl IntervalNotificationOperation {
 #[cfg(test)]
 mod tests {
     use crate::{
-        interval::{IntervalNotificationDeps, IntervalNotificationOperation},
+        interval::{IntervalNotificationDeps, IntervalNotificationOperation, IntervalTick},
         notifier_test_double::{ClaimRecordingStore, NoEntities, NoSubscriptions, entity_query, offline_engine, transport},
     };
     use andromeda_context_space::context_target::ContextTarget;
@@ -374,7 +384,7 @@ mod tests {
         let store = Arc::new(ClaimRecordingStore::default());
 
         let prepared = operation(&store)
-            .prepare_notification(&periodic_expiring_at(expires_at), vec![vehicle()], cutoff)
+            .prepare_notification(&periodic_expiring_at(expires_at), vec![vehicle()], IntervalTick { cutoff, at: cutoff })
             .await;
 
         assert!(prepared.is_none(), "nothing is prepared to send");
@@ -389,7 +399,9 @@ mod tests {
         let subscription = periodic_expiring_at(Utc::now() + TimeDelta::hours(1));
         let store = Arc::new(ClaimRecordingStore::default());
 
-        operation(&store).prepare_notification(&subscription, vec![vehicle()], cutoff).await;
+        operation(&store)
+            .prepare_notification(&subscription, vec![vehicle()], IntervalTick { cutoff, at: cutoff })
+            .await;
 
         pretty_assertions::assert_eq!(
             store.claims(),

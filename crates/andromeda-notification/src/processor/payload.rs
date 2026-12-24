@@ -12,7 +12,7 @@ use crate::{
         entity_instants::{ExpiryStamp, notified_instants},
         join::notified_linked_graph,
         notified_entity::{DeletedRendering, NotifiedEntity},
-        selection::{Selection, SelectionRule},
+        selection::Selection,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -20,7 +20,7 @@ use andromeda_entity::query::{EntityQueryService, notification_join::linked_attr
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_linked_retrieval::join::RetrievingJoin;
 use andromeda_ngsi_ld_compaction::entity_compactor::{EntityCompactor, EntityRead};
-use andromeda_ngsi_ld_entity::{entity_state::EntityState, reads::attribute_change::AttributeChangeKind};
+use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_model::{
     entity::Entity,
     entity_change::{EntityChange, EntityLifecycle},
@@ -28,7 +28,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_render::{notification_data::DataShape, notified_changes::HeldAttributes, structural_projection::StructuralProjection};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use andromeda_subscription::compiled::CompiledSubscription;
+use andromeda_subscription::{compiled::CompiledSubscription, selection_rule::SelectionRule};
 use chrono::{DateTime, Utc};
 use iri_rs::IriBuf;
 use std::{slice::from_ref, sync::Arc};
@@ -61,14 +61,6 @@ pub(super) struct NotificationBuildParams<'a> {
     pub(super) entity_query: &'a EntityQueryService,
     /// Renderings and resolutions shared by every notification of the change.
     pub(super) cache: &'a NotificationCompactionCache,
-}
-
-/// The selection a subscription applies to every entity it is notified of.
-pub(crate) fn subscription_rule(sub: &CompiledSubscription) -> SelectionRule<'_> {
-    SelectionRule {
-        list: sub.list_in_force(),
-        dataset_ids: sub.dataset_id.as_deref(),
-    }
 }
 
 /// The `data` one notification carries for a subscription (clause 5.8.6),
@@ -211,7 +203,7 @@ impl Rendering<'_, '_> {
 /// subscription selects, so a `notification.attributes` list changes neither.
 async fn notified_entity(params: &NotificationBuildParams<'_>, rendering: &Rendering<'_, '_>) -> Result<RootedNotification, NotificationError> {
     let sub = params.sub;
-    let rule = subscription_rule(sub);
+    let rule = sub.selection_rule();
     let standing = Reading::StandingAt(params.now);
     let instants = match sub.notification_sys_attrs {
         SysAttrsInclusion::Include => params.sys_attrs,
@@ -283,14 +275,7 @@ async fn deleted_rendering(
     let Some(previous) = params.previous else {
         return Ok(None);
     };
-    let deleted = params
-        .change
-        .instances
-        .iter()
-        .filter(|instance| instance.kind == AttributeChangeKind::Deleted)
-        .filter(|instance| sub.watched_attrs.as_ref().is_none_or(|watched| watched.contains(instance.key.attr.as_str())))
-        .map(|instance| &instance.key);
-    let Some(selection) = Selection::deleted(previous, params.notified, deleted, rule) else {
+    let Some(selection) = Selection::deleted(previous, params.notified, sub.watched_deletions(params.change), rule) else {
         return Ok(None);
     };
     let key = rendering.key(NotifiedSource::Previous, selection, Reading::AsRecorded, sub.notification_sys_attrs);

@@ -18,6 +18,7 @@
 //! one statement of the rule, [`ProjectedMembers::admits`].
 
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_query::{dataset_selector::DatasetFilter, projection::projected_members::ProjectedMembers};
 use chrono::{DateTime, Utc};
 use derive_more::IsVariant;
@@ -42,15 +43,7 @@ pub enum ProjectionRemainder {
 /// standing and named count.
 #[must_use]
 pub fn remainder_under(state: &EntityState, members: &ProjectedMembers, datasets: &DatasetFilter, now: DateTime<Utc>) -> ProjectionRemainder {
-    let returned = state
-        .attributes()
-        .iter()
-        .filter(|(_, instances)| {
-            instances
-                .iter()
-                .any(|(dataset_id, instance)| datasets.selects(dataset_id) && !instance.expired_at(now))
-        })
-        .map(|(name, _)| name.as_str());
+    let returned = state.standing_attributes_in(datasets, now).map(AttributeName::as_str);
     if members.admits(returned, state.scope_presence()) {
         ProjectionRemainder::Members
     } else {

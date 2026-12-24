@@ -77,7 +77,7 @@ fn change_matches(recording: &NotificationWriteConfig, target: &ContextTarget, c
 mod tests {
     use crate::{
         NotificationWriteConfig,
-        building_subscription_fixture::{BUILDING_TYPE_IRI, building_subscription_cache, subscription_key},
+        building_subscription_fixture::{BUILDING_TYPE_IRI, building_subscription_cache, picking_building_subscription_cache, subscription_key},
         side_effect_notification::owed_subscription_matches,
     };
     use andromeda_context_commit::change_event::ChangeEvent;
@@ -97,7 +97,7 @@ mod tests {
     use chrono::{TimeZone, Utc};
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
-    use std::sync::Arc;
+    use std::{slice::from_ref, sync::Arc};
 
     const ENTITY_ID: &str = "urn:ngsi-ld:Building:owed";
     const CATEGORY_IRI: &str = "https://uri.etsi.org/ngsi-ld/default-context/category";
@@ -170,6 +170,22 @@ mod tests {
         created.current_payload = Some(Arc::new(building("office")));
 
         assert!(owed_subscription_matches(&recording().await, &ContextTarget::Live, &[created]).is_empty());
+    }
+
+    /// Clause 5.8.6: nothing is recorded for a subscription whose `pick` leaves
+    /// the entity no member, so nothing waits in its queue for it.
+    #[tokio::test]
+    async fn an_owed_change_a_pick_leaves_no_member_of_is_recorded_for_none() {
+        let mut created = change(EntityLifecycle::Created, AttributeChangeKind::Created, &[BUILDING_TYPE_IRI]);
+        created.current_payload = Some(Arc::new(building("office")));
+
+        for (picked, recorded) in [(CATEGORY_IRI, 1), ("https://uri.etsi.org/ngsi-ld/default-context/name", 0)] {
+            let recording = NotificationWriteConfig {
+                subscription_cache: picking_building_subscription_cache(picked),
+            };
+            let matches = owed_subscription_matches(&recording, &ContextTarget::Live, from_ref(&created));
+            assert_eq!(matches.len(), recorded, "{picked}");
+        }
     }
 
     /// A deletion carries only what was removed; the match stores it with the

@@ -3,6 +3,7 @@
 use crate::{
     compiled::{CompiledCsrSubscription, CompiledSubscription},
     geo_filter::SubscriptionGeoFilter,
+    notified_members::NotifiedMembers,
     stored_subscription::StoredSubscription,
     subscription_query::SubscriptionQuery,
 };
@@ -44,6 +45,7 @@ pub fn compile_subscription(stored: &StoredSubscription, language_matching: Lang
     } else {
         Some(fail_closed_query(language_matching))
     };
+    let notification_projection = notification_projection(&sub.notification);
     CompiledSubscription {
         id: sub.id.clone(), // clone: compiled state outlives the persisted value.
         key: stored.key,
@@ -60,7 +62,8 @@ pub fn compile_subscription(stored: &StoredSubscription, language_matching: Lang
         throttling_secs: sub.delivery.throttling,
         time_interval_secs: sub.delivery.time_interval,
         notification_attributes: notification_attributes(&sub.notification),
-        notification_projection: notification_projection(&sub.notification),
+        notified_members: NotifiedMembers::of(&notification_projection, sub.filters.dataset_id.as_deref()),
+        notification_projection,
         notification_format: sub.notification.format,
         notification_sys_attrs: if sub.notification.sys_attrs.unwrap_or(false) {
             SysAttrsInclusion::Include

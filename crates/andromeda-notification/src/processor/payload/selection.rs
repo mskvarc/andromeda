@@ -12,72 +12,16 @@
 //! defined entity members listed", clause 5.7.1.5's sentence verbatim.
 
 use crate::processor::payload::selected_instances::{Kept, Narrowed, SelectedInstances};
-use andromeda_linked_retrieval::{keyword::Keyword, narrowing::list::ListInForce};
+use andromeda_linked_retrieval::keyword::Keyword;
 use andromeda_ngsi_ld_entity::{attributes::Attributes, entity_state::EntityState, reads::attribute_instance_key::AttributeInstanceKey};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::entity_change::EntityChange;
-use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelector, projection::attribute_iri_index::AttributeIriIndex};
-use andromeda_ngsi_ld_vocabulary::prefix;
+use andromeda_subscription::selection_rule::SelectionRule;
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
     sync::Arc,
 };
-
-/// What a subscription selects of every entity it is notified of.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SelectionRule<'r> {
-    /// The subscription's list in force, its terms by expanded name.
-    pub(crate) list: ListInForce<'r>,
-    /// The subscription's `datasetId` selectors (Table 5.2.12-1).
-    pub(crate) dataset_ids: Option<&'r [DatasetSelector]>,
-}
-
-impl SelectionRule<'_> {
-    /// Which of the entity's own members (`scope` and its `expiresAt`)
-    /// travel with the selected attributes.
-    ///
-    /// Whether `scope` does is the list's clause 4.21 keyword rule. The
-    /// entity's `expiresAt` is no member a list decides, so it stays, as a
-    /// query's `pick` leaves it; and the clause 4.8 system attributes are
-    /// `sysAttrs`'s alone to decide, whatever the selection.
-    pub(crate) fn entity_members(self) -> EntityMembers {
-        if self.list.keeps_keyword(Keyword::Scope) {
-            EntityMembers::Kept
-        } else {
-            EntityMembers::Unscoped
-        }
-    }
-
-    /// Whether the rule keeps the attribute `name` at all.
-    ///
-    /// The state keys its attributes by the expanded IRI the terms carry, so
-    /// the list matches them without an index.
-    fn keeps_attribute(self, name: &AttributeName) -> bool {
-        self.list.returns_attribute(name.as_str(), &AttributeIriIndex::default())
-    }
-
-    /// Whether the rule keeps the instance of `name` carrying `dataset_id`.
-    ///
-    /// Table 5.2.12-1: `@none` selects the default instance. The selectors
-    /// apply to the attributes a client names; the attributes the NGSI-LD core
-    /// vocabulary defines (`location` and its siblings) are carried whole.
-    fn keeps_instance(self, name: &AttributeName, dataset_id: Option<&Identifier>) -> bool {
-        match self.dataset_ids {
-            Some(selectors) if is_dataset_selectable(name) => selectors.iter().any(|selector| selector.selects(dataset_id)),
-            Some(_) | None => true,
-        }
-    }
-}
-
-/// Whether a `datasetId` selection reaches the attribute `name`: every
-/// attribute outside the NGSI-LD core namespace, and the ones the core context's
-/// `@vocab` coined for undeclared terms.
-fn is_dataset_selectable(name: &AttributeName) -> bool {
-    let core = prefix::NGSI_LD.as_str();
-    let coined = name.as_str().strip_prefix(core).is_some_and(|rest| rest.starts_with("default-context/"));
-    !name.as_str().starts_with(core) || coined
-}
 
 /// Which of the entity's own members are carried.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -89,6 +33,23 @@ pub(crate) enum EntityMembers {
     Unscoped,
     /// Only `id`, `type` and the selected attributes travel.
     Dropped,
+}
+
+impl EntityMembers {
+    /// Which of the entity's own members (`scope` and its `expiresAt`) travel
+    /// with the attributes `rule` selects.
+    ///
+    /// Whether `scope` does is the list's clause 4.21 keyword rule. The
+    /// entity's `expiresAt` is no member a list decides, so it stays, as a
+    /// query's `pick` leaves it; and the clause 4.8 system attributes are
+    /// `sysAttrs`'s alone to decide, whatever the selection.
+    fn under(rule: SelectionRule<'_>) -> EntityMembers {
+        if rule.list.keeps_keyword(Keyword::Scope) {
+            EntityMembers::Kept
+        } else {
+            EntityMembers::Unscoped
+        }
+    }
 }
 
 /// The members of one entity state a notification carries.
@@ -108,21 +69,19 @@ pub(crate) enum Selection {
 impl Selection {
     /// What `rule` selects of `state`.
     pub(crate) fn of(state: &EntityState, rule: SelectionRule<'_>) -> Selection {
-        let mut narrowed = rule.entity_members() != EntityMembers::Kept;
+        let members = EntityMembers::under(rule);
+        let mut narrowed = members != EntityMembers::Kept;
         let mut instances = SelectedInstances::new();
         for (name, held) in state.attributes().iter() {
             let kept = if rule.keeps_attribute(name) {
-                instances.keep(name, held, |dataset_id| rule.keeps_instance(name, dataset_id))
+                instances.keep(name, held, |dataset_id| rule.keeps_instance(dataset_id))
             } else {
                 Kept::None
             };
             narrowed = narrowed || kept != Kept::Every;
         }
         if narrowed {
-            Selection::Narrowed {
-                instances,
-                members: rule.entity_members(),
-            }
+            Selection::Narrowed { instances, members }
         } else {
             Selection::Whole
         }
@@ -158,11 +117,7 @@ impl Selection {
         deleted: impl IntoIterator<Item = &'k AttributeInstanceKey>,
         rule: SelectionRule<'_>,
     ) -> Option<Selection> {
-        let wanted = deleted
-            .into_iter()
-            .filter(|key| rule.keeps_attribute(&key.attr) && rule.keeps_instance(&key.attr, key.dataset_id.as_ref()))
-            .filter(|key| !held_instance(current, key));
-        let instances = held_of(previous, wanted);
+        let instances = held_of(previous, rule.reported_deletions(previous, current, deleted));
         (!instances.is_empty()).then_some(Selection::Narrowed {
             instances,
             members: EntityMembers::Dropped,
@@ -222,19 +177,11 @@ fn held_of<'k>(state: &EntityState, keys: impl IntoIterator<Item = &'k Attribute
     instances
 }
 
-/// Whether `state` holds the instance `key` names.
-fn held_instance(state: &EntityState, key: &AttributeInstanceKey) -> bool {
-    state
-        .attributes()
-        .get(key.attr.as_str())
-        .is_some_and(|held| held.contains(key.dataset_id.as_ref()))
-}
-
 #[cfg(test)]
 mod tests {
     use crate::processor::payload::{
         selected_instances::{AttributeSelection, SelectedInstances},
-        selection::{EntityMembers, Selection, SelectionRule},
+        selection::{EntityMembers, Selection},
     };
     use andromeda_linked_retrieval::narrowing::{list::ListInForce, list_terms::ListTerms};
     use andromeda_ngsi_ld_entity::{
@@ -247,6 +194,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_model::entity_change::{EntityChange, EntityLifecycle};
     use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelector, projection::expanded_projection_term::ExpandedProjectionTerm};
+    use andromeda_subscription::selection_rule::SelectionRule;
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
     use sonic_rs::{Value, json};
@@ -370,15 +318,21 @@ mod tests {
         assert_eq!(Selection::of(&state, rule(ListInForce::Unrestricted, Some(&both))), Selection::Whole);
     }
 
-    /// The NGSI-LD core attributes are carried whole by a `datasetId`
-    /// selection, while a client's attributes are narrowed.
+    /// Clause 5.8.6 has "only the Attribute instances" of a named dataset
+    /// included, whichever attribute they are of: the `location` of clause
+    /// 5.2.4 is narrowed as the attributes a client names are.
     #[test]
-    fn a_dataset_selection_leaves_the_core_attributes_whole() {
+    fn a_dataset_selection_narrows_the_location_as_any_attribute() {
         let state = vehicle();
-        let other = selectors(&["urn:ngsi-ld:Dataset:other"]);
-        let selected = Selection::of(&state, rule(ListInForce::Unrestricted, Some(&other))).apply(&state).into_owned();
-        assert_eq!(datasets_of(&selected, LOCATION), vec![None, Some(NAMED)]);
-        assert!(selected.attributes().get(SPEED).is_none());
+        for (named, location, speed) in [
+            (selectors(&[NAMED]), vec![Some(NAMED)], vec![Some(NAMED)]),
+            (selectors(&["@none"]), vec![None], vec![None]),
+            (selectors(&["urn:ngsi-ld:Dataset:other"]), Vec::new(), Vec::new()),
+        ] {
+            let selected = Selection::of(&state, rule(ListInForce::Unrestricted, Some(&named))).apply(&state).into_owned();
+            assert_eq!(datasets_of(&selected, LOCATION), location, "{named:?}");
+            assert_eq!(datasets_of(&selected, SPEED), speed, "{named:?}");
+        }
     }
 
     /// Table 5.2.14.1-1 with clause 4.21: `notification.attributes`, a

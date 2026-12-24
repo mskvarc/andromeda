@@ -1,7 +1,13 @@
 //! Compiled subscriptions filtering on a `q` written with the example
 //! namespace, for the tests of the matching passes.
 
-use crate::{compiled::CompiledSubscription, geo_filter::SubscriptionGeoFilter, notifying_since::NotifyingSince, subscription_query::SubscriptionQuery};
+use crate::{
+    compiled::CompiledSubscription,
+    geo_filter::SubscriptionGeoFilter,
+    notified_members::NotifiedMembers,
+    notifying_since::NotifyingSince,
+    subscription_query::SubscriptionQuery,
+};
 use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
 use andromeda_ngsi_ld_model::{
     notification::NotificationTrigger,
@@ -63,5 +69,6 @@ pub(crate) fn filtering(key: i64, q: &str, triggers: Vec<NotificationTrigger>, g
         ngsild_conformance: None,
         lang: None,
         notification_projection: ExpandedProjection::default(),
+        notified_members: NotifiedMembers::default(),
     }
 }

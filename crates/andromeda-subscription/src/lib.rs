@@ -85,6 +85,8 @@ mod notification_context;
 pub mod notification_slot;
 /// The rules a subscription request's notification is checked against.
 mod notification_validation;
+/// Whether the entity a notification is about keeps a member.
+pub mod notified_members;
 /// Since when a Subscription may be notified of a change, and which committed
 /// changes that leaves owed to it.
 pub mod notifying_since;
@@ -102,6 +104,8 @@ mod refresh_order;
 mod request_validation;
 /// Spelling a stored subscription in the terms of the reader's `@context`.
 mod response_compaction;
+/// What a subscription has its notifications carry of an entity.
+pub mod selection_rule;
 /// How selectors are placed into the candidate index.
 pub mod selector_routing;
 /// Subscription lifecycle status transitions.

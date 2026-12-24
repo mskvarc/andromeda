@@ -2,7 +2,7 @@
 //! tests of a periodic notification's read.
 
 use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::SubscriptionKey};
-use andromeda_ngsi_ld_query::filter::language_matching::LanguageMatching;
+use andromeda_ngsi_ld_query::{filter::language_matching::LanguageMatching, projection::written_projection_list::WrittenProjectionList};
 use andromeda_subscription::{
     compilation::compile_subscription,
     compiled::CompiledSubscription,
@@ -40,6 +40,14 @@ pub(crate) fn periodic(members: &Value) -> CompiledSubscription {
         },
         LanguageMatching::TagEquality,
     )
+}
+
+/// The stored form of a `pick` or `omit`, one list per element.
+pub(crate) fn stored_projection(lists: &[&str]) -> Value {
+    let parsed: Vec<WrittenProjectionList> = lists.iter().map(|raw| raw.parse().expect("a valid projection list")).collect();
+    sonic_rs::to_string(&parsed)
+        .and_then(|text| sonic_rs::from_str::<Value>(&text))
+        .expect("the projection serializes")
 }
 
 /// The instant a tick is evaluated at.

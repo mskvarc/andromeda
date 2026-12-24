@@ -9,3 +9,4 @@ pub mod geo_property;
 pub mod instance_family;
 pub mod member_name;
 pub mod removed_instance;
+pub mod standing_attributes;

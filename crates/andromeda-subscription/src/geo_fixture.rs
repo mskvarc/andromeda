@@ -8,6 +8,7 @@ use crate::{
     compiled::CompiledSubscription,
     geo_filter::SubscriptionGeoFilter,
     geo_routing::Placement,
+    notified_members::NotifiedMembers,
     notifying_since::NotifyingSince,
 };
 use andromeda_context_commit::{change_event::ChangeEvent, store_instant::StoreInstant, subscription_key::SubscriptionKey};
@@ -123,6 +124,7 @@ pub(crate) fn subscription(
         ngsild_conformance: None,
         lang: None,
         notification_projection: ExpandedProjection::default(),
+        notified_members: NotifiedMembers::default(),
     }
 }
 

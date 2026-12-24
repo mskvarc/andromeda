@@ -855,3 +855,104 @@ async fn a_failed_completion_keeps_the_throttling_slot() {
     pretty_assertions::assert_eq!(ids(&relayed(&mut scene).await), vec![id.as_str()]);
     pretty_assertions::assert_eq!((scene.slots_claimed(), scene.deliveries_succeeded()), (1, 1));
 }
+
+/// The stored notification member of a local subscription picking `pick`.
+fn picking(pick: &[&str]) -> Value {
+    json!({"format": "normalized", "pick": stored_projection(pick)})
+}
+
+/// Clause 5.8.6: a relayed entity the local `pick` leaves no member of leaves
+/// the copy, and a copy without an entity is not sent: it claims no slot. One
+/// the `pick` leaves its `id` is sent by it.
+#[tokio::test]
+async fn a_relayed_entity_the_pick_leaves_no_member_of_is_not_notified() {
+    let fuel = default_iri("fuel");
+    let speeding = json!({"speed": property(&json!(40))});
+    let fuelled = json!([
+        compact_vehicle("urn:ngsi-ld:Vehicle:1", &[("speed", property(&json!(40)))]),
+        compact_vehicle("urn:ngsi-ld:Vehicle:2", &[("fuel", property(&json!(9)))])
+    ]);
+    let unfuelled = json!([compact_vehicle("urn:ngsi-ld:Vehicle:1", &[("speed", speeding["speed"].clone())])]);
+    for split in [false, true] {
+        for (pick, data, expected) in [
+            (vec![fuel], &unfuelled, Vec::new()),
+            (vec![fuel], &fuelled, vec![json!({"fuel": property(&json!(9))})]),
+            (vec!["id", fuel], &unfuelled, vec![json!({"id": "urn:ngsi-ld:Vehicle:1"})]),
+        ] {
+            let mut scene = ReassemblyScene::start(SceneSpec {
+                subscription_members: json!({"splitEntities": split, "notification": picking(&pick)}),
+                ..SceneSpec::default()
+            })
+            .await;
+
+            scene.post(&notification(data)).await.expect("the notification is handled");
+
+            pretty_assertions::assert_eq!(relayed(&mut scene).await, expected, "{pick:?}, split {split}");
+            pretty_assertions::assert_eq!(scene.slots_claimed(), usize::from(!expected.is_empty()), "{pick:?}, split {split}");
+        }
+    }
+}
+
+/// Clause 5.8.6: the deletion a source reports is a member of the copy, that
+/// of an attribute under its name and that of an entity as its `deletedAt`.
+#[tokio::test]
+async fn a_relayed_deletion_is_notified_under_a_pick() {
+    let mut deleted = compact_vehicle("urn:ngsi-ld:Vehicle:2", &[]);
+    deleted["deletedAt"] = json!("2026-10-06T12:00:00Z");
+    let mut scene = ReassemblyScene::start(SceneSpec {
+        subscription_members: json!({"notification": picking(&[default_iri("fuel")])}),
+        ..SceneSpec::default()
+    })
+    .await;
+    let data = json!([
+        compact_vehicle("urn:ngsi-ld:Vehicle:1", &[("fuel", json!("urn:ngsi-ld:null")), ("speed", property(&json!(40)))]),
+        deleted
+    ]);
+
+    scene.post(&notification(&data)).await.expect("the notification is handled");
+
+    pretty_assertions::assert_eq!(
+        relayed(&mut scene).await,
+        vec![json!({"fuel": "urn:ngsi-ld:null"}), json!({"deletedAt": "2026-10-06T12:00:00Z"})]
+    );
+}
+
+/// Clause 5.8.6: "only the Attribute instances are to be included that match
+/// the datasetId member in Subscription", whichever holder of a split entity
+/// they come from and whatever the copy at the source named.
+#[tokio::test]
+async fn a_relayed_entity_carries_the_instances_of_the_named_dataset_alone() {
+    let id = identifier("urn:ngsi-ld:Vehicle:1");
+    let named = |value: i32, dataset: &str| json!({"type": "Property", "value": value, "datasetId": dataset});
+    let third = AnsweringSource::start(&identifier("urn:ngsi-ld:ContextSourceRegistration:third")).await;
+    third
+        .answer(
+            &id,
+            &compact_vehicle(id.as_str(), &[("temp", json!([property(&json!(21)), named(22, "urn:ngsi-ld:Dataset:a")]))]),
+        )
+        .await;
+    let data = json!([compact_vehicle(
+        id.as_str(),
+        &[("speed", json!([named(40, "urn:ngsi-ld:Dataset:a"), named(41, "urn:ngsi-ld:Dataset:b")]))]
+    )]);
+    let speed = named(40, "urn:ngsi-ld:Dataset:a");
+    for (split, expected) in [
+        (false, compact_vehicle(id.as_str(), &[("speed", speed.clone())])),
+        (
+            true,
+            compact_vehicle(id.as_str(), &[("speed", speed.clone()), ("temp", named(22, "urn:ngsi-ld:Dataset:a"))]),
+        ),
+    ] {
+        let mut scene = ReassemblyScene::start(SceneSpec {
+            subscription_members: json!({"splitEntities": split, "datasetId": ["urn:ngsi-ld:Dataset:a"]}),
+            held: vec![held_vehicle(id.as_str(), &[("name", json!("Roadster"))])],
+            registrations: vec![third.registration()],
+            ..SceneSpec::default()
+        })
+        .await;
+
+        scene.post(&notification(&data)).await.expect("the notification is handled");
+
+        pretty_assertions::assert_eq!(relayed(&mut scene).await, vec![expected], "split {split}");
+    }
+}

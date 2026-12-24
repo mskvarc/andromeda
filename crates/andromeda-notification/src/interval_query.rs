@@ -3,10 +3,11 @@
 //!
 //! When the interval is reached, clause 5.8.6 sends "all the subscribed
 //! Entities that match the query, geoquery and Scope query conditions". The
-//! entity selectors, the `q`, the `geoQ` and the `scopeQ` are the members a
-//! Query Entities request carries, so the store reads the candidates through
-//! the same query engine, and only the Entities its filters keep are read at
-//! all. The evaluation in memory decides them again, at the same instant.
+//! entity selectors, the `q`, the `geoQ`, the `scopeQ`, and the `pick` and
+//! `omit` with the `datasetId`s are the members a Query Entities request
+//! carries, so the store reads the candidates through the same query engine,
+//! and only the Entities it would answer are read at all. The evaluation in
+//! memory decides them again, at the same instant.
 
 use andromeda_ngsi_ld_query::{
     entity::compiled::CompiledEntityQuery,
@@ -19,8 +20,9 @@ use chrono::{DateTime, Utc};
 
 /// The query reading the Entities `sub` notifies of as they stand at `at`:
 /// its selectors as a union (clause 5.2.33) under its `q`, `geoQ` and
-/// `scopeQ`, every Entity when it names none of them, and `None` when a
-/// stored `geoQ` that no longer compiles admits no Entity.
+/// `scopeQ`, every Entity when it names none of them, less those its `pick`
+/// and `omit` leave no member of, and `None` when a stored `geoQ` that no
+/// longer compiles admits no Entity.
 pub(crate) fn interval_query(sub: &CompiledSubscription, at: DateTime<Utc>) -> Option<CompiledEntityQuery> {
     let filters = match sub.entity_filters() {
         EntityFilterSet::AdmitsNothing => return None,
@@ -33,6 +35,8 @@ pub(crate) fn interval_query(sub: &CompiledSubscription, at: DateTime<Utc>) -> O
         .q(filters.q.cloned())
         .geo(filters.geo.cloned())
         .scope_q(filters.scope.cloned())
+        .projected_members(sub.notified_members.projected.clone())
+        .member_datasets(sub.notified_members.datasets.clone())
         .standing(StandingInstant::At(at))
         .build();
     Some(CompiledEntityQuery::builder().selection(selection).build())
@@ -42,13 +46,14 @@ pub(crate) fn interval_query(sub: &CompiledSubscription, at: DateTime<Utc>) -> O
 mod tests {
     use crate::{
         interval_query::interval_query,
-        periodic_fixture::{VEHICLE, periodic, tick},
+        periodic_fixture::{VEHICLE, periodic, stored_projection, tick},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_query::{
+        dataset_selector::DatasetFilter,
         entity::compiled::CompiledEntityQuery,
         name_stage::Expanded,
-        projection::projected_members::ProjectedMembers,
+        projection::projected_members::{ProjectedMembers, ScopeRetention},
         standing_instant::StandingInstant,
         type_selection::TypeSelection,
     };
@@ -138,6 +143,35 @@ mod tests {
                 query.selection.standing,
             ),
             (true, true, true, StandingInstant::At(tick()))
+        );
+    }
+
+    /// Clause 5.8.6: the Entities a `pick` leaves no member of are not notified,
+    /// so the query leaves them out as a Query Entities with that `pick` and
+    /// `datasetId` does, and a `datasetId` alone narrows no selection.
+    #[test]
+    fn a_pick_is_read_with_the_datasets_its_members_are_in() {
+        let speed = "https://example.org/speed";
+        let endpoint = json!({"uri": "http://subscriber.example.org/notify"});
+        let picking = query_of(&json!({
+            "entities": [{"type": VEHICLE}],
+            "datasetId": ["@none"],
+            "notification": {"pick": stored_projection(&[speed]), "endpoint": endpoint}
+        }));
+        assert_eq!(
+            (picking.selection.projected_members, picking.selection.member_datasets),
+            (
+                ProjectedMembers::AnyOf {
+                    attributes: vec![IriBuf::new(speed.to_owned()).expect("valid IRI")],
+                    scope: ScopeRetention::Removed,
+                },
+                DatasetFilter::DefaultOnly
+            )
+        );
+        let whole = query_of(&json!({"entities": [{"type": VEHICLE}], "datasetId": ["@none"]}));
+        assert_eq!(
+            (whole.selection.projected_members, whole.selection.member_datasets),
+            (ProjectedMembers::Unconditional, DatasetFilter::Unfiltered)
         );
     }
 }

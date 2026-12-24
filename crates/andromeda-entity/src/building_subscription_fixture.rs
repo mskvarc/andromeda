@@ -9,9 +9,13 @@ use andromeda_context_commit::{store_instant::StoreInstant, subscription_key::Su
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::subscription::Subscription;
-use andromeda_ngsi_ld_query::filter::language_matching::LanguageMatching;
+use andromeda_ngsi_ld_query::{
+    filter::language_matching::LanguageMatching,
+    projection::{expanded_projection_list::ExpandedProjectionList, expanded_projection_term::ExpandedProjectionTerm},
+};
 use andromeda_subscription::{
     cache::SubscriptionCache,
+    compilation::compile_subscription,
     error::SubscriptionError,
     notifying_since::NotifyingSince,
     store::subscription_lookup::SubscriptionLookup,
@@ -19,6 +23,7 @@ use andromeda_subscription::{
 };
 use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
+use iri_rs::IriBuf;
 use sonic_rs::json;
 use std::sync::Arc;
 
@@ -65,6 +70,20 @@ pub(crate) async fn twin_building_subscription_cache() -> Arc<SubscriptionCache>
         EVERY_TRIGGER,
     )
     .await
+}
+
+/// A subscription cache for the live branch holding the one Building
+/// subscription, its notification picking the attribute `picked` alone.
+pub(crate) fn picking_building_subscription_cache(picked: &str) -> Arc<SubscriptionCache> {
+    let mut stored = stored_building_subscription(SUBSCRIPTION_ID, SUBSCRIPTION_KEY, EVERY_TRIGGER);
+    let picked = ExpandedProjectionTerm::Attribute {
+        iri: IriBuf::new(picked.to_owned()).expect("a valid IRI"),
+        linked: Vec::new(),
+    };
+    stored.subscription.notification.pick = Some(vec![ExpandedProjectionList::from(vec![picked])]);
+    let cache = SubscriptionCache::new(TenantRef::UnnamedDefault, LanguageMatching::TagEquality);
+    cache.insert(&ContextTarget::Live, compile_subscription(&stored, LanguageMatching::TagEquality));
+    Arc::new(cache)
 }
 
 /// A subscription cache for the live branch loaded with the Building

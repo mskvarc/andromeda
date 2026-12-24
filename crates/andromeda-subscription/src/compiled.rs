@@ -11,6 +11,7 @@ use crate::{
     entity_filter_set::EntityFilterSet,
     geo_filter::SubscriptionGeoFilter,
     notification_slot::NotificationCadence,
+    notified_members::NotifiedMembers,
     notifying_since::NotifyingSince,
     subscription_query::SubscriptionQuery,
 };
@@ -156,6 +157,9 @@ pub struct CompiledSubscription {
     /// compile to (clause 4.21); empty on both sides when the subscription
     /// set neither.
     pub notification_projection: ExpandedProjection,
+    /// What an entity has to carry for that projection to leave its
+    /// notification a member.
+    pub notified_members: NotifiedMembers,
     /// Requested notification representation format.
     pub notification_format: Option<ResponseFormat>,
     /// Whether system attributes remain in notification data.

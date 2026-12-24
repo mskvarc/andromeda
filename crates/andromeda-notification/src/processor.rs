@@ -432,6 +432,7 @@ mod tests {
         geo_filter::SubscriptionGeoFilter,
         geo_routing::Placement,
         matching::{matches_entity_filters, matches_subscription},
+        notified_members::NotifiedMembers,
         notifying_since::NotifyingSince,
         subscription_query::SubscriptionQuery,
     };
@@ -510,6 +511,7 @@ mod tests {
             ngsild_conformance: None,
             lang: None,
             notification_projection: ExpandedProjection::default(),
+            notified_members: NotifiedMembers::default(),
         }
     }
 

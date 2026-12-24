@@ -57,6 +57,7 @@ use andromeda_subscription::{
     geo_routing::Placement,
     indexed_subscription::IndexedSubscription,
     matching::{matches_entity_filters, matches_entity_filters_memoised},
+    notified_members::NotifiedMembers,
     notifying_since::NotifyingSince,
     subscription_query::SubscriptionQuery,
 };
@@ -252,6 +253,7 @@ fn subscription(key: i64, q: Option<Filter<Expanded>>, geo_q: SubscriptionGeoFil
         ngsild_conformance: None,
         lang: None,
         notification_projection: ExpandedProjection::default(),
+        notified_members: NotifiedMembers::default(),
     };
     subscription.number_terms(terms);
     Ok(subscription)

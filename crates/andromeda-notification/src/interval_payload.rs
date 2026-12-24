@@ -14,7 +14,7 @@ use crate::{
         compaction::compact_notified_state,
         entity_instants::{ExpiryStamp, notified_instants},
         notified_entity::NotifiedEntity,
-        selection::{Selection, SelectionRule},
+        selection::Selection,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -37,8 +37,11 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection;
 use andromeda_ngsi_ld_render::{notification_data::DataShape, notified_changes::HeldAttributes, structural_projection::StructuralProjection};
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use andromeda_subscription::compilation::{notification_attributes, notification_projection};
-use chrono::Utc;
+use andromeda_subscription::{
+    compilation::{notification_attributes, notification_projection},
+    selection_rule::SelectionRule,
+};
+use chrono::{DateTime, Utc};
 use iri_rs::IriBuf;
 use std::{collections::HashMap, sync::Arc};
 use tracing::debug;
@@ -54,6 +57,9 @@ pub(crate) struct PeriodicPayload<'a> {
     pub(crate) entity_system_times: &'a dyn EntitySystemTimesReader,
     /// Linked-entity resolution for `join`.
     pub(crate) entity_query: &'a EntityQueryService,
+    /// The instant the entities were matched at, which the notification reads
+    /// them at.
+    pub(crate) at: DateTime<Utc>,
 }
 
 impl PeriodicPayload<'_> {
@@ -80,7 +86,7 @@ impl PeriodicPayload<'_> {
         let read = EntityRead {
             id_override: None,
             sys_attrs,
-            now: Utc::now(),
+            now: self.at,
         };
         let mut roots = Vec::with_capacity(entities.len());
         for entity in &entities {

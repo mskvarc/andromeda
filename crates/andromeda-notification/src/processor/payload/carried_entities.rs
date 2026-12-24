@@ -65,9 +65,8 @@ pub(crate) struct NotifiedLinks<'a> {
 /// written once as `data` says.
 ///
 /// Clause 4.21, the `id` / `type` / `scope` half of the subscription's
-/// projection, narrows each notified entity's `type` and `scope`; clause 5.8.6
-/// holds `id` back from that rule, since a notification carries Entities and
-/// an Entity is only actionable with its `id` (clause 4.5.1). Clause 5.8.6
+/// projection, narrows each notified entity's `id`, `type` and `scope`. The
+/// caller passes none the projection leaves without a member. Clause 5.8.6
 /// amends "every Entity within the payload body" to the `ngsildConformance`
 /// version: the fallback tables of clause 4.3.6.8 are applied by the walk that
 /// writes each entity in the format the subscriber receives, to the Linked

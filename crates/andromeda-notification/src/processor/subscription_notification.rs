@@ -23,6 +23,7 @@ use andromeda_delivery::{dispatch::DeliveryResult, request::NotificationDelivery
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_render::{geometry_selection::GeometrySelection, notification_data::DataShape};
 use andromeda_subscription::{
+    change_readings::ChangedStates,
     compiled::CompiledSubscription,
     notification_slot::{NotificationSlot, NotificationSlotGate, Suppression, Withholding},
 };
@@ -66,7 +67,8 @@ pub(super) enum SubscriptionNotified {
     /// refused the slot, as carried.
     Withheld(Withholding),
     /// No notification is owed: the subscription expired before it was
-    /// generated, or the store found it no longer active.
+    /// generated, its `pick` or `omit` leaves the Entity no member, or the
+    /// store found it no longer active.
     NotOwed,
 }
 
@@ -81,6 +83,19 @@ impl NotificationProcessor {
         // `notifiedAt` carries.
         let generated_at = Utc::now();
         if !compiled_sub.standing.notifies_at(generated_at) {
+            return SubscriptionNotified::NotOwed;
+        }
+        // Decided before the slot is claimed: an Entity that is not notified
+        // opens no throttling window and counts no notification.
+        let states = ChangedStates {
+            current: change.notified.map(|notified| &**notified),
+            previous: change.event.previous_attributes.as_deref(),
+        };
+        if !compiled_sub.notifies_a_member(&change.event.change, states, change.now) {
+            debug!(
+                "Subscription {} is owed no notification of {}: no member is left of it",
+                subscription_id, change.event.entity_id
+            );
             return SubscriptionNotified::NotOwed;
         }
         let gate = NotificationSlotGate::at(generated_at, compiled_sub.cadence(), compiled_sub.endpoint_cooldown.as_ref());
@@ -189,6 +204,7 @@ mod tests {
     use crate::{
         notifier_test_double::{ClaimRecordingStore, NoEntities, NoSubscriptions, entity_query, offline_engine, transport},
         pending_change::PendingCommits,
+        periodic_fixture::stored_projection,
         processor::{
             NotificationProcessor,
             NotificationProcessorDeps,
@@ -237,12 +253,18 @@ mod tests {
     /// A change-driven subscription on every Vehicle that expires at
     /// `expires_at`.
     fn expiring_at(expires_at: DateTime<Utc>) -> CompiledSubscription {
+        picking(&["id", "type"], expires_at)
+    }
+
+    /// A change-driven subscription on every Vehicle that expires at
+    /// `expires_at`, its notification reduced to `pick`.
+    fn picking(pick: &[&str], expires_at: DateTime<Utc>) -> CompiledSubscription {
         let subscription = sonic_rs::from_value(&json!({
             "id": "urn:ngsi-ld:Subscription:expiring",
             "type": "Subscription",
             "entities": [{"type": "https://example.org/Vehicle"}],
             "expiresAt": instant_text(expires_at),
-            "notification": {"endpoint": {"uri": "http://subscriber.example.org/notify", "accept": "application/json"}},
+            "notification": {"pick": stored_projection(pick), "endpoint": {"uri": "http://subscriber.example.org/notify", "accept": "application/json"}},
             "status": "active",
             "createdAt": "2024-01-01T00:00:00Z",
             "modifiedAt": "2024-01-01T00:00:00Z"
@@ -315,5 +337,17 @@ mod tests {
         let claimed = notify(&subscription, Utc::now()).await;
 
         pretty_assertions::assert_eq!(claimed, vec![subscription.id]);
+    }
+
+    /// Clause 5.8.6: an entity the `pick` leaves no member of is not notified,
+    /// so it claims no slot, which would open a throttling window and count a
+    /// notification nobody was sent.
+    #[tokio::test]
+    async fn a_change_the_pick_leaves_no_member_of_claims_no_slot() {
+        let subscription = picking(&["https://example.org/speed"], Utc::now() + TimeDelta::hours(1));
+
+        let claimed = notify(&subscription, Utc::now()).await;
+
+        pretty_assertions::assert_eq!(claimed, Vec::<Identifier>::new());
     }
 }

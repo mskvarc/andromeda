@@ -143,6 +143,7 @@ mod tests {
         error::SubscriptionError,
         geo_filter::SubscriptionGeoFilter,
         geo_routing::{Placed, PlacedType},
+        notified_members::NotifiedMembers,
         notifying_since::NotifyingSince,
         selector_routing::{SelectorRouting, SelectorShape},
     };
@@ -219,6 +220,7 @@ mod tests {
             ngsild_conformance: None,
             lang: None,
             notification_projection: ExpandedProjection::default(),
+            notified_members: NotifiedMembers::default(),
         })
     }
 
