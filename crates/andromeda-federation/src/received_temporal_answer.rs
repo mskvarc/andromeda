@@ -12,12 +12,13 @@ use crate::{
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::{
     received::{ContextualEntity, ReceivedElement, ReceivedEntities},
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
-    temporal::temporal_body::TemporalBody,
+    temporal::{temporal_attribute::TemporalAttribute, temporal_body::TemporalBody},
 };
+use chrono::{DateTime, Utc};
 use tracing::warn;
 
 /// One source's answer of Temporal Evolutions: each entity held as written
@@ -59,6 +60,20 @@ impl ReceivedTemporalAnswer<ReadTemporalEntity> {
     /// How many attribute instances the answer carries.
     pub(crate) fn instance_count(&self) -> usize {
         self.entities.iter().map(|read| body_instance_count(&read.body)).sum()
+    }
+
+    /// The instants on `timeproperty` of the attribute instances the answer carries, the
+    /// Scope history aside.
+    pub(crate) fn axis_instants(&self, timeproperty: TimeProp) -> impl Iterator<Item = DateTime<Utc>> {
+        self.entities
+            .iter()
+            .filter_map(|read| match &read.body {
+                TemporalBody::Evolution(entity) => Some(entity.attrs.values()),
+                TemporalBody::Aggregated(_) => None,
+            })
+            .flatten()
+            .flat_map(TemporalAttribute::instances)
+            .filter_map(move |instance| instance.common().instant_on(timeproperty))
     }
 }
 

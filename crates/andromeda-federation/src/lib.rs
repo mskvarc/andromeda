@@ -224,6 +224,8 @@ mod source_exchange;
 pub mod source_identity;
 /// How much of each source's answer a forwarded temporal read asks for.
 pub mod source_paging;
+/// Whether the answers of a source to the passes over a history lead on.
+pub mod source_progress;
 /// Which of the registrations matching a forwarded read it contacts.
 pub mod source_reach;
 /// Reads forwarded to one registration and how their answers are read back.

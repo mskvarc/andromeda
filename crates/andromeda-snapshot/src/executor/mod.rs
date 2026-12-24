@@ -80,8 +80,6 @@ mod source_instance_walk;
 mod source_parts;
 /// Every page the Context Sources answer a captured temporal query over one window, read before it is stored.
 mod source_pass;
-/// Whether the answers of a source to the passes of a capture lead on.
-mod source_progress;
 /// The failed Context Sources a Snapshot query's answer was given without.
 mod source_shortfall;
 /// Deciding a split temporal capture's filters over the gathered parts of the entities its sources contributed to.

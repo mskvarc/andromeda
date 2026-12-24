@@ -11,7 +11,7 @@ use wiremock::ResponseTemplate;
 
 /// Pins: Query Temporal Evolution of Entities with splitEntities true as aggregatedValues totalCount and a q over a
 /// source answering every request 206 with the same Content-Range, so that its window never advances, answers with
-/// the instances read, a 111 NGSILD-Warning naming the registration and the cut-short history, and no error
+/// the instances read, a 111 NGSILD-Warning naming the registration and the page it repeats, and no error
 /// Clause: 5.7.4.4, 6.3.10, 6.3.17
 /// Recorded: 6.3.17 fixes the warning code and leaves its text to the broker; Andromeda names the registration and
 /// says the answer is incomplete
@@ -63,10 +63,7 @@ async fn a_fed_tmp_9026_a_source_window_that_does_not_advance_is_an_incomplete_a
             .with_header(CONTENT_RANGE, "DateTime 2020-01-01T00:00:00Z-2020-08-01T13:00:00Z/*")
             .with_header_containing(warning.clone(), "111")
             .with_header_containing(warning.clone(), registration_id.to_string().as_str())
-            .with_header_containing(
-                warning,
-                "cut its history short at an instant it cannot be resumed past; its answer is incomplete"
-            )
+            .with_header_containing(warning, "answered a page it already answered instead of the next one; its answer is incomplete")
     );
     broker.registrations().delete(&registration_id).send().await?;
     Ok(())

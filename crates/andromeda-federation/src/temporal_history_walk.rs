@@ -8,8 +8,7 @@
 //! instants it did answer for. An aggregate of the merged instances (clause
 //! 5.7.4.4) needs every instance of the window, so the walk asks the source
 //! again with the window resumed at the instant the answer stopped at, until
-//! no answer is partial. The resumed instant must advance, or a source whose
-//! instances share one instant beyond its page size would be asked forever.
+//! no answer is partial or the source leads no further ([`SourceProgress`]).
 //!
 //! An entity the source left out of its first answer comes with the Scopes in
 //! force in the rest of the window, so the answer says which those are.
@@ -21,19 +20,21 @@
 use crate::{
     FederationService,
     alike_reads::AskedRead,
-    incomplete_answer::{IncompleteReason, incomplete_answer},
+    incomplete_answer::history_cut_short,
     partial_page::{PartialPage, nearest_range_end},
     query_forwarding_error::QueryForwardingError,
     read_fan_out::{ForwardedGetConditions, ForwardedRead, SourceAnswer},
     received_temporal_answer::ReceivedTemporalAnswer,
     result_budget::ResultBudget,
     source_paging::{HistoryBudget, TemporalAnswer},
+    source_progress::{ResumedPass, SourceProgress, WindowReading},
     temporal_answer_reading::ReadTemporalEntity,
 };
 use andromeda_fan_out::bounded::fan_out_unordered;
 use andromeda_ngsi_ld_lexicon::{
     identifier::Identifier,
     time::{date_time::NgsiLdDateTime, rendering::instant_text},
+    time_prop::TimeProp,
     time_rel::TimeRel,
 };
 use andromeda_ngsi_ld_model::{received::ContextualEntity, registration::ContextSourceRegistration, temporal::temporal_body::EvolutionShape};
@@ -108,16 +109,19 @@ impl FederationService {
             TemporalAnswer::AsRequested | TemporalAnswer::Scope => return Ok(answer),
         }
         let answered_first = gathered.entities.len();
-        let mut resumed_at: Option<DateTime<Utc>> = None;
+        let mut progress = SourceProgress::default();
+        let mut resumed: Option<ResumedPass> = None;
+        let mut window = WindowReading::Honoured;
         while let Some(stopped_at) = nearest_range_end(&gathered.partial_pages, PageDirection::Forward) {
-            let resumed = first_url
-                .as_ref()
-                .filter(|_| resumed_at.is_none_or(|previous| stopped_at > previous))
-                .and_then(|url| resumed_window(url, stopped_at));
-            let Some(resumed) = resumed else {
-                // The stop stays on the answer: a history that could not be resumed is
-                // complete only up to it (clause 6.3.10).
-                gathered.warnings.push(incomplete_answer(&registration.id, IncompleteReason::HistoryCutShort));
+            // The stop stays on the answer: a history that leads no further, or can't be
+            // resumed, is complete only up to it (clause 6.3.10).
+            if let Some(ended) = progress.end_of(&registration.id, resumed, Some(stopped_at), window) {
+                gathered.warnings.push(ended);
+                break;
+            }
+            let rest = first_url.and_then(|url| resumed_window(url, stopped_at).zip(timeproperty_of(url)));
+            let Some((rest, timeproperty)) = rest else {
+                gathered.warnings.push(history_cut_short(&registration.id));
                 break;
             };
             // A page that named no range cannot be resumed, so the answer stays
@@ -128,7 +132,7 @@ impl FederationService {
             // budget a second time.
             let resumed_budget = ResultBudget::new(budget.entities.limits());
             let page = self
-                .walk_source::<ReceivedTemporalAnswer<ContextualEntity>>(registration, ForwardedRead::Get(Ok(resumed)), conditions, &resumed_budget)
+                .walk_source::<ReceivedTemporalAnswer<ContextualEntity>>(registration, ForwardedRead::Get(Ok(rest)), conditions, &resumed_budget)
                 .await?;
             let Some(page) = page.entry else {
                 break;
@@ -138,15 +142,36 @@ impl FederationService {
             // the model, each instance once; what is charged is what the page
             // carried, the instances at the instant two pages meet included.
             budget.instances.charge(page.instance_count())?;
+            let pass = ResumedPass {
+                at: stopped_at,
+                direction: PageDirection::Forward,
+            };
+            window = pass.window_reading(page.axis_instants(timeproperty));
+            progress.bring(page.axis_instants(timeproperty).filter(|instant| pass.reads_on_to(*instant)).count());
+            resumed = Some(pass);
             gathered.entities.extend(page.entities);
             gathered.warnings.extend(page.warnings);
             gathered.dropped.absorb(page.dropped);
             gathered.partial_pages.extend(page.partial_pages);
-            resumed_at = Some(stopped_at);
         }
         gathered.late = late_among(&gathered.entities, answered_first);
         Ok(answer)
     }
+}
+
+/// Leave `gathered` as the source of `registration` answered it, `failed` being the
+/// warnings of the request for the rest: it is complete up to where it stopped
+/// (clause 6.3.10).
+fn cut_short(
+    registration: &ContextSourceRegistration,
+    gathered: &mut ReceivedTemporalAnswer<ReadTemporalEntity>,
+    failed: Vec<NgsiLdWarning>,
+    budget: HistoryBudget<'_>,
+) -> Result<(), QueryForwardingError> {
+    budget.instances.charge(gathered.instance_count())?;
+    gathered.warnings.extend(failed);
+    gathered.warnings.push(history_cut_short(&registration.id));
+    Ok(())
 }
 
 /// The entities of `gathered` the first `answered_first` elements of it don't name.
@@ -157,6 +182,14 @@ fn late_among(gathered: &[ReadTemporalEntity], answered_first: usize) -> Vec<Ide
     let named: HashSet<&Identifier> = first.iter().filter_map(|read| read.id.as_ref()).collect();
     let late: IndexSet<&Identifier> = rest.iter().filter_map(|read| read.id.as_ref()).filter(|id| !named.contains(id)).collect();
     late.into_iter().cloned().collect() // clone: the entities are named in a request of their own
+}
+
+/// The Temporal Property the window of `first` is on, or `None` when it does not read.
+fn timeproperty_of(first: &Url) -> Option<TimeProp> {
+    match first.query_pairs().find(|(name, _)| name == "timeproperty") {
+        Some((_, value)) => value.parse().ok(),
+        None => Some(TimeProp::default()),
+    }
 }
 
 /// `first` with its window resumed at `stopped_at` (clause 6.3.10), or `None`

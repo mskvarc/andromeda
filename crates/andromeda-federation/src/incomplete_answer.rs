@@ -25,6 +25,10 @@ pub(crate) enum IncompleteReason<'a> {
     /// query may gather, the last of which still points at a next one.
     #[error("answered empty pages that still point at a next one")]
     EmptyPagesWithNext,
+    /// The source answered one part of its history after another without an instance
+    /// it had not answered, the last of which still stops short of the window.
+    #[error("answered parts of its history without a new instance that still stop short")]
+    HistoryWithoutEnd,
     /// The source's next-page pointer is not followed.
     #[error("{0}")]
     Unfollowable(&'a UnfollowableNext),
@@ -42,6 +46,7 @@ impl IncompleteReason<'_> {
             | IncompleteReason::PointedBack
             | IncompleteReason::PageRepeated
             | IncompleteReason::EmptyPagesWithNext
+            | IncompleteReason::HistoryWithoutEnd
             | IncompleteReason::Unfollowable(_) => WarnCode::RevalidationFailed,
         }
     }
@@ -68,6 +73,20 @@ pub(crate) fn incomplete_answer(registration: &Identifier, reason: IncompleteRea
 #[must_use]
 pub fn history_cut_short(registration: &Identifier) -> NgsiLdWarning {
     incomplete_answer(registration, IncompleteReason::HistoryCutShort)
+}
+
+/// How many parts of a history in a row a source may answer without a new instance.
+///
+/// A partial answer names the instant it stops at (clause 6.3.10), and a source that
+/// reads a stretch of time for each stops short of an open window for ever. A gap in
+/// its history spans as many stretches as this at most.
+pub const FRUITLESS_PARTS: u32 = 100;
+
+/// The clause 6.3.17 warning of the source `registration` names, which answered
+/// [`FRUITLESS_PARTS`] of its history without a new instance.
+#[must_use]
+pub fn history_without_end(registration: &Identifier) -> NgsiLdWarning {
+    incomplete_answer(registration, IncompleteReason::HistoryWithoutEnd)
 }
 
 /// The clause 6.3.17 warning of the source `registration` names, which answered

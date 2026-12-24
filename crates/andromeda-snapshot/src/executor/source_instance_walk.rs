@@ -39,9 +39,12 @@ use crate::executor::{
     instance_walk::{WalkRefusal, rest_of_window},
     last_n_tally::LastNTally,
     settled_stretch::SettledStretch,
+};
+use andromeda_federation::{
+    outcome::ForwardedTemporalEntities,
+    partial_page::PartialPage,
     source_progress::{ResumedPass, SourceProgress, WindowReading},
 };
-use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::TimeInterval};
@@ -192,7 +195,9 @@ impl SourceInstanceWalk {
         let resumed = self.resumed_at.map(|at| ResumedPass { at, direction: self.direction });
         let disregarding: HashSet<Identifier> = answers
             .iter()
-            .filter(|answer| resumed.is_some_and(|resumed| resumed.is_disregarded_by(&answer.entities, self.timeproperty)))
+            .filter(|answer| {
+                resumed.is_some_and(|resumed| resumed.window_reading(axis_instants(&answer.entities, self.timeproperty)) == WindowReading::Disregarded)
+            })
             .filter_map(|answer| answer.registration_id.clone()) // clone: the answers change while they are settled
             .collect();
         for answer in answers.iter_mut() {
@@ -291,6 +296,15 @@ pub(crate) fn refuse_unpositioned(answers: &[ForwardedTemporalEntities]) -> Resu
     Ok(())
 }
 
+/// The instants on `timeproperty` of what `entities` hold, the Scope history aside.
+fn axis_instants(entities: &[TemporalHistory], timeproperty: TimeProp) -> impl Iterator<Item = DateTime<Utc>> {
+    entities
+        .iter()
+        .filter_map(TemporalHistory::instances)
+        .flat_map(TemporalDocument::axis_instances)
+        .filter_map(move |(_, instance)| instance.instant_on(timeproperty))
+}
+
 /// The `lastN` a walk in `direction` reads, if any.
 const fn requested_last_n(direction: PageDirection) -> Option<NonZeroU32> {
     match direction {
@@ -323,7 +337,7 @@ impl Answered {
                 return false;
             }
         }
-        self.progress.bring(document);
+        self.progress.bring(document.axis_instances().count());
         if let Some(id) = document.id() {
             if let Some(held) = self.reached.get_mut(id) {
                 record_reach(&mut held.attributes, document, reach, direction);

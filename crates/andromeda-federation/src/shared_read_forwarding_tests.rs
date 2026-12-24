@@ -6,6 +6,7 @@ use crate::{
     cooldown::FailureScope,
     fixed_registration_store::{FixedRegistrationStore, offline_service_over},
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
+    incomplete_answer::{FRUITLESS_PARTS, history_without_end, page_repeated},
     instance_budget::InstanceBudget,
     mock_source::{answer_in_turn, endpoint, received},
     operation::ForwardingOperation,
@@ -303,23 +304,14 @@ async fn the_pages_of_an_answer_are_each_asked_for_once() {
     assert_eq!(store.recorded_outcomes(), 9);
 }
 
-/// Clause 6.3.10: the rest of a history a source cut short is asked for from
-/// where it stopped, once for the registrations that read it.
-#[tokio::test]
-async fn a_history_is_walked_to_its_end_once() {
-    let source = MockServer::start().await;
-    let page = |day: u32| json!([{"id": VEHICLE, "type": "Vehicle", "speed": [{"type": "Property", "value": day, "observedAt": format!("2020-01-0{day}T00:00:00Z")}]}]);
-    let cut = ResponseTemplate::new(StatusCode::PARTIAL_CONTENT)
-        .set_body_raw(sonic_rs::to_vec(&page(1)).expect("the answer serializes"), "application/json")
-        .insert_header("Content-Range", "DateTime 2019-01-01T00:00:00Z-2020-01-01T00:00:00Z/*");
-    answer_in_turn(&source, "GET", "/ngsi-ld/v1/temporal/entities", [cut, answer(&page(2))]).await;
-    let (service, _) = service_over((0..3).map(|number| registration(&source, &number.to_string(), "Vehicle", &json!({}))).collect());
+/// What the walk of every vehicle's history over an open window is answered with.
+async fn walked(service: &FederationService) -> ForwardReadOutcome<ForwardedTemporalEntities> {
     let query: TemporalQueryParameters =
         serde_urlencoded::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=max")
             .expect("a valid temporal query");
     let budget = ResultBudget::new(service.result_limits());
     let instances = InstanceBudget::new(service.max_query_instances());
-    let outcome = service
+    service
         .forward_temporal_query(
             &ContextTarget::Live,
             ForwardTemporalQueryRequest {
@@ -344,7 +336,21 @@ async fn a_history_is_walked_to_its_end_once() {
             },
         )
         .await
-        .expect("the query is forwarded");
+        .expect("the query is forwarded")
+}
+
+/// Clause 6.3.10: the rest of a history a source cut short is asked for from
+/// where it stopped, once for the registrations that read it.
+#[tokio::test]
+async fn a_history_is_walked_to_its_end_once() {
+    let source = MockServer::start().await;
+    let page = |day: u32| json!([{"id": VEHICLE, "type": "Vehicle", "speed": [{"type": "Property", "value": day, "observedAt": format!("2020-01-0{day}T00:00:00Z")}]}]);
+    let cut = ResponseTemplate::new(StatusCode::PARTIAL_CONTENT)
+        .set_body_raw(sonic_rs::to_vec(&page(1)).expect("the answer serializes"), "application/json")
+        .insert_header("Content-Range", "DateTime 2019-01-01T00:00:00Z-2020-01-01T00:00:00Z/*");
+    answer_in_turn(&source, "GET", "/ngsi-ld/v1/temporal/entities", [cut, answer(&page(2))]).await;
+    let (service, _) = service_over((0..3).map(|number| registration(&source, &number.to_string(), "Vehicle", &json!({}))).collect());
+    let outcome = walked(&service).await;
     assert_eq!(received(&source).await.len(), 2);
     let held: Vec<usize> = outcome
         .results
@@ -353,6 +359,59 @@ async fn a_history_is_walked_to_its_end_once() {
         .map(TemporalHistory::instance_count)
         .collect();
     assert_eq!(held, [2, 2, 2]);
+}
+
+/// Clause 6.3.10: a source that reads a stretch of time for each answer stops short of
+/// an open window for ever. It is asked on past a gap, and no further than a number of
+/// empty answers in a row.
+#[tokio::test]
+async fn a_history_without_an_end_is_asked_for_a_bounded_number_of_times() {
+    let stretch = |hour: u32, body: &Value| {
+        let until = format!("2020-01-{:02}T{:02}:00:00Z", 1 + hour / 24, hour % 24);
+        ResponseTemplate::new(StatusCode::PARTIAL_CONTENT)
+            .set_body_raw(sonic_rs::to_vec(body).expect("the answer serializes"), "application/json")
+            .insert_header("Content-Range", format!("DateTime 2019-01-01T00:00:00Z-{until}/*"))
+    };
+    let source = MockServer::start().await;
+    let gap = 90;
+    let answers = (1..400).map(|hour| {
+        let read = |at: &str| json!([{"id": VEHICLE, "type": "Vehicle", "speed": [{"type": "Property", "value": 12, "observedAt": at}]}]);
+        let body = match hour {
+            1 => read("2020-01-01T00:30:00Z"),
+            hour if hour == gap => read("2020-01-04T17:30:00Z"),
+            _ => json!([]),
+        };
+        stretch(hour, &body)
+    });
+    answer_in_turn(&source, "GET", "/ngsi-ld/v1/temporal/entities", answers).await;
+    let (service, _) = service_over(vec![registration(&source, "a", "Vehicle", &json!({}))]);
+    let outcome = walked(&service).await;
+    let asked = u32::try_from(received(&source).await.len()).expect("a small number");
+    assert_eq!(asked, gap + FRUITLESS_PARTS);
+    let warnings: Vec<&NgsiLdWarning> = outcome.results.iter().flat_map(|answer| &answer.warnings).collect();
+    let registration: Identifier = "urn:ngsi-ld:ContextSourceRegistration:a".parse().expect("a valid identifier");
+    assert_eq!(warnings, [&history_without_end(&registration)]);
+}
+
+/// A source that disregards the window answers the same instance whatever is left of it,
+/// and says each time that it stopped later. Nothing it is asked again brings more.
+#[tokio::test]
+async fn a_source_that_answers_the_same_instance_again_is_asked_no_further() {
+    let source = MockServer::start().await;
+    let answers = (2..60).map(|minute| {
+        ResponseTemplate::new(StatusCode::PARTIAL_CONTENT)
+            .set_body_raw(sonic_rs::to_vec(&json!([vehicle()])).expect("the answer serializes"), "application/json")
+            .insert_header("Content-Range", format!("DateTime 2019-01-01T00:00:00Z-2020-01-01T00:{minute:02}:00Z/*"))
+    });
+    answer_in_turn(&source, "GET", "/ngsi-ld/v1/temporal/entities", answers).await;
+    let (service, _) = service_over(vec![registration(&source, "a", "Vehicle", &json!({}))]);
+    let outcome = walked(&service).await;
+    assert_eq!(received(&source).await.len(), 2);
+    let warnings: Vec<&NgsiLdWarning> = outcome.results.iter().flat_map(|answer| &answer.warnings).collect();
+    let registration: Identifier = "urn:ngsi-ld:ContextSourceRegistration:a".parse().expect("a valid identifier");
+    assert_eq!(warnings, [&page_repeated(&registration)]);
+    let held = outcome.results.iter().flat_map(|answer| &answer.entities).map(TemporalHistory::instance_count);
+    assert_eq!(held.collect::<Vec<_>>(), [1]);
 }
 
 /// Clause 6.23: the body of a batch query is part of what the source sees.

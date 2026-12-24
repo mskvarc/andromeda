@@ -1,7 +1,7 @@
 //! The members every NGSI-LD attribute family carries (ETSI GS CIM 009 clause 5.2).
 
 use crate::attribute::{instance::AttributeValue, nested_null::NestedMember};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::rendering::instant_text};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier, time::rendering::instant_text, time_prop::TimeProp};
 use andromeda_ngsi_ld_representation::redefined_members::RedefinedMembers;
 use andromeda_ngsi_ld_vocabulary::compact::properties as compact_properties;
 use chrono::{DateTime, Utc};
@@ -36,6 +36,20 @@ pub struct CommonAttributeFields {
     /// core term, or holding a member written under one, held as written for
     /// the JSON-LD processor; empty for an instance written with no such term.
     pub redefined: RedefinedMembers,
+}
+
+impl CommonAttributeFields {
+    /// The instant the instance carries on one of the four Temporal Properties (clauses
+    /// 4.8 and 5.2.21), `None` when it carries none there.
+    #[must_use]
+    pub const fn instant_on(&self, timeproperty: TimeProp) -> Option<DateTime<Utc>> {
+        match timeproperty {
+            TimeProp::Observed => self.observed_at,
+            TimeProp::Created => self.created_at,
+            TimeProp::Modified => self.modified_at,
+            TimeProp::Deleted => self.deleted_at,
+        }
+    }
 }
 
 // Hand-written: the members are written flat beside the family's own, and a
