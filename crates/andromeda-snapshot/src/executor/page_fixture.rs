@@ -94,7 +94,7 @@ pub(super) fn whole_pass<'p>(params: &'p AdmittedTemporalRequest, verdict: &'p S
 }
 
 /// What the page of `pass` that holds `parts` stores beside what `others` did.
-pub(super) async fn reduced(temporal: &TemporalService, pass: CapturePass<'_>, parts: PageParts, others: OtherPages<'_>) -> Vec<SettledDocument> {
+pub(super) async fn reduced(temporal: &TemporalService, pass: CapturePass<'_>, parts: PageParts<'_>, others: OtherPages<'_>) -> Vec<SettledDocument> {
     let context = ContextSpec::core_only();
     let every_part = parts.answered.iter().flat_map(|answer| &answer.entities).chain(&parts.held_here);
     let selected = temporal.selected_by_a_part(every_part, pass.params, &context).await.expect("the names expand");

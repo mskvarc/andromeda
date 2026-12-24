@@ -1,6 +1,7 @@
 //! Whose instances decide the aggregation eligibility of a temporal read.
 
 use crate::{
+    append_intent::TemporalObservationIdentity,
     error::TemporalError,
     group_naming::GroupNaming,
     merged_instances::AnsweredInstances,
@@ -136,6 +137,7 @@ impl TemporalHistoryReader for ShapedReader {
         _scope: &TemporalReadScope<'_>,
         _compiled: &CompiledTemporalQuery,
         _entity_ids: &[Identifier],
+        _replaced: &[TemporalObservationIdentity],
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
         panic!("no split query is read")
     }

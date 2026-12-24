@@ -15,7 +15,9 @@
 //! query's.
 //! A Scope is valid until the entity's next Scope event, whichever holder has
 //! it (clause 4.18), so the one in force when the interval opens stays, and it
-//! is the latest any part holds.
+//! is the latest any part holds. An instance this broker holds in a later version
+//! that its own part of the read leaves out joins nothing either: the merge
+//! settles versions before a dataset or `lastN` leaves any out (clause 4.5.5.3).
 //! An attribute left with nothing is removed, and under a temporal query a
 //! source's entity left with no data at all joins nothing: "if the time
 //! series, for all the concerned Attributes of an Entity, does not include
@@ -33,7 +35,10 @@ use crate::{outcome::ForwardedTemporalEntities, split_entities::SplitEntities};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     registration::forwarding_mode::ForwardingMode,
-    temporal::{temporal_document::MergeMode, temporal_history::TemporalHistory},
+    temporal::{
+        temporal_document::{MergeMode, held_versions::HeldVersions},
+        temporal_history::TemporalHistory,
+    },
 };
 use andromeda_ngsi_ld_query::{
     query_error::QueryError,
@@ -124,8 +129,8 @@ fn without_data<'h>(answered: impl IntoIterator<Item = &'h TemporalHistory>, emp
 }
 
 /// What the part a source answered of an entity is narrowed to as it joins.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SourceNarrowing {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SourceNarrowing<'v> {
     /// The window of the query.
     pub window: TemporalWindow,
     /// The `aggrPeriodDuration` of the query, which a period may reach past the
@@ -134,21 +139,25 @@ pub struct SourceNarrowing {
     /// What an entity stands for that a source gave no data of in a whole answer.
     /// One of an answer that stops short joins in any case.
     pub emptied: EmptiedEntity,
+    /// The versions held here of the instances the sources answered, where the
+    /// part read here may lack one; `None` where it lacks none.
+    pub held: Option<&'v HeldVersions>,
 }
 
-impl SourceNarrowing {
+impl SourceNarrowing<'_> {
     /// The narrowing of the parts the sources asked for `params` under `split`
-    /// answer.
+    /// answer, where the part read here lacks no version of an instance.
     ///
     /// # Errors
     ///
     /// Returns [`QueryError`] when the window of `params` doesn't read back,
     /// which validation has already ruled out.
-    pub fn of(params: &TemporalQueryParameters, split: SplitEntities) -> Result<SourceNarrowing, QueryError> {
+    pub fn of(params: &TemporalQueryParameters, split: SplitEntities) -> Result<SourceNarrowing<'static>, QueryError> {
         Ok(SourceNarrowing {
             window: params.window()?,
             duration: params.aggr_period_duration,
             emptied: emptied_at_a_source(params, split),
+            held: None,
         })
     }
 }
@@ -157,14 +166,21 @@ impl SourceNarrowing {
 /// without a temporal query it always does, under one while it holds data in
 /// the window, or came without any and `emptied` answers it. The Scope in force
 /// when the window opens was set before it, and is no data in it.
-fn in_window(entity: &mut TemporalHistory, narrowing: SourceNarrowing) -> bool {
+///
+/// A part whose instances all give way to versions held here joins with the types
+/// it names: its source has data of the entity in the window.
+fn in_window(entity: &mut TemporalHistory, narrowing: SourceNarrowing<'_>) -> bool {
     let joins = joins(entity, narrowing);
     entity.retain_window(narrowing.window, narrowing.duration);
+    match (entity, narrowing.held) {
+        (TemporalHistory::Instances(document), Some(held)) => held.settle(document),
+        (TemporalHistory::Instances(_), None) | (TemporalHistory::Aggregates(_), _) => {}
+    }
     joins
 }
 
 /// The entities of `answer` whose part joins as `narrowing` says.
-pub fn joining_entities(answer: &ForwardedTemporalEntities, narrowing: SourceNarrowing) -> impl Iterator<Item = &Identifier> {
+pub fn joining_entities<'h>(answer: &'h ForwardedTemporalEntities, narrowing: SourceNarrowing<'h>) -> impl Iterator<Item = &'h Identifier> {
     let narrowing = SourceNarrowing {
         emptied: emptied_in(answer, narrowing.emptied),
         ..narrowing
@@ -177,7 +193,13 @@ pub fn joining_entities(answer: &ForwardedTemporalEntities, narrowing: SourceNar
 }
 
 /// Whether a source's `entity` joins as `narrowing` says.
-fn joins(entity: &TemporalHistory, SourceNarrowing { window, duration, emptied }: SourceNarrowing) -> bool {
+fn joins(entity: &TemporalHistory, narrowing: SourceNarrowing<'_>) -> bool {
+    let SourceNarrowing {
+        window,
+        duration,
+        emptied,
+        held: _,
+    } = narrowing;
     let kept_without_data = emptied == EmptiedEntity::Answered && !entity.holds_data();
     let holds_data = match entity {
         TemporalHistory::Instances(document) => document.instances().any(|(_, instance)| instance.lies_within(window)),
@@ -200,7 +222,7 @@ fn join(held: &mut TemporalHistory, part: TemporalHistory, mode: MergeMode, wind
 pub fn merge_temporal_query_results(
     local_entities: Vec<TemporalHistory>,
     mut remote_results: Vec<ForwardedTemporalEntities>,
-    narrowing: SourceNarrowing,
+    narrowing: SourceNarrowing<'_>,
 ) -> Vec<TemporalHistory> {
     if remote_results.is_empty() {
         return local_entities;
@@ -248,7 +270,7 @@ pub fn merge_temporal_query_results(
 pub fn merge_temporal_retrieve_results(
     local_entity: Option<TemporalHistory>,
     mut remote_results: Vec<ForwardedTemporalEntities>,
-    narrowing: SourceNarrowing,
+    narrowing: SourceNarrowing<'_>,
 ) -> Option<TemporalHistory> {
     let mut result = local_entity;
     supplements_last(&mut remote_results);

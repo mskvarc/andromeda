@@ -145,10 +145,16 @@ pub(crate) fn concerned_instances(compiled: &CompiledTemporalQuery, names: &Quer
     // Clause 5.7.4.4 step S8 (5.7.3.4 for a retrieval): the `datasetId`
     // parameter keeps only the instances of the datasets it names. It filters
     // the instances an Entity is represented with, never which Entities are.
-    instances_of_every_dataset(compiled, names).add(dataset_condition(
+    instances_of_every_dataset(compiled, names).add(of_named_datasets(compiled))
+}
+
+/// The rows under [`Ah`] of the datasets `compiled` names, or of any when it names
+/// none.
+pub(crate) fn of_named_datasets(compiled: &CompiledTemporalQuery) -> Condition {
+    dataset_condition(
         &Expr::col((Ah, HistoryGrain::DatasetKey)),
         &DatasetFilter::from_selectors(&compiled.instances.dataset_id_filter),
-    ))
+    )
 }
 
 /// The rows under [`Ah`] placed in the window, of the Attributes `compiled`

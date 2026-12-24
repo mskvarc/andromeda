@@ -279,6 +279,7 @@ impl Rig<'_> {
                 held_here: here.histories,
                 answered: progress.parts.take(&entity_ids, here.settled),
                 emptied: EmptiedEntity::LeftOut,
+                versions: None,
             };
             let documents = reduced(self.temporal, pass, parts, progress.others(pass)).await;
             self.store(&documents, progress);
@@ -302,6 +303,7 @@ impl Rig<'_> {
             held_here,
             answered,
             emptied: EmptiedEntity::Answered,
+            versions: None,
         };
         let verdict = SplitVerdict::default();
         let pass = CapturePass {

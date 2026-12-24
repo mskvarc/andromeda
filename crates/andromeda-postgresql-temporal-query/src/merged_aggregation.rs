@@ -3,7 +3,10 @@
 //!
 //! What an aggregate of the merged Entity is of are the instances a listing of
 //! it has, and those depend on when the request's filters and `datasetId`s are
-//! applied. Where every holder narrows its own part, this broker's is narrowed
+//! applied. The `datasetId`s always keep theirs of the merged Entity: a version in
+//! a dataset the request does not name can be the one that stands, so it is
+//! staged with the others and the aggregation reads it as a key alone. Where every
+//! holder reads the filters over its own part, this broker's is narrowed by them
 //! before the answered instances join it ([`set_filtered_apart`]), and the
 //! filters are not read again, since they would then read the other parts:
 //! `speed==1|brand=="x"` keeps every `speed` beside the brand, and a holder
@@ -20,7 +23,8 @@ use crate::{
     alias::Ah,
     history::{aggregated_history, concerned_instances, instances_of_every_dataset},
     represented_filters::met_beside,
-    returned_instances::{instances_the_filters_keep, of_returned_attributes},
+    returned_instances::of_returned_attributes,
+    settling_versions::settling_versions,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{split_filter::LeafTruths, temporal::compiled::CompiledTemporalQuery};
@@ -39,13 +43,12 @@ use std::slice;
 /// read: those of the Attributes and the datasets the request names, of an
 /// Attribute the response holds.
 #[must_use]
-pub fn aggregated_instances(compiled: &CompiledTemporalQuery, names: &QueryNames) -> Condition {
+fn aggregated_instances(compiled: &CompiledTemporalQuery, names: &QueryNames) -> Condition {
     of_returned_attributes(concerned_instances(compiled, names), compiled, names)
 }
 
-/// The history rows under [`Ah`] that join those of the other parts where the
-/// filters and the `datasetId`s are applied after the merge: a version in a
-/// dataset the request does not name can be the one that stands.
+/// The history rows under [`Ah`] that join those of the other parts, whatever
+/// their `datasetId`, before the filters are read.
 #[must_use]
 pub fn instances_to_merge(compiled: &CompiledTemporalQuery, names: &QueryNames) -> Condition {
     of_returned_attributes(instances_of_every_dataset(compiled, names), compiled, names)
@@ -53,7 +56,8 @@ pub fn instances_to_merge(compiled: &CompiledTemporalQuery, names: &QueryNames) 
 
 /// Give the write identity `apart` to every row `joined` admits under [`Ah`] of
 /// the part of `entity_id` staged in `branch` that the filters of `compiled`
-/// leave out; `None` when they narrow nothing.
+/// leave out, so that it settles no answered instance; `None` when they narrow
+/// nothing.
 ///
 /// # Errors
 ///
@@ -67,8 +71,8 @@ pub fn set_filtered_apart(
     apart: SimpleExpr,
 ) -> Result<Option<UpdateStatement>, RenderError> {
     let of = HistoryOf::Entity(Expr::val(entity_id.as_str()));
-    let kept = instances_the_filters_keep(branch, &of, compiled, names)?;
-    Ok(kept.map(|kept| set_apart(branch, &of, kept, joined, apart)))
+    let settling = settling_versions(branch, &of, compiled, names)?;
+    Ok(settling.map(|settling| set_apart(branch, &of, settling, joined, apart)))
 }
 
 /// Give the write identity `apart` to every row `joined` admits under [`Ah`] of

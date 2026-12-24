@@ -8,6 +8,7 @@
 //! named datasets of its own part, and no step reads what it leaves out.
 
 use crate::query::temporal::TemporalQueryParameters;
+use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
 use andromeda_ngsi_ld_query::temporal::emptied_entity::EmptiedEntity;
 
 impl TemporalQueryParameters {
@@ -37,6 +38,26 @@ impl TemporalQueryParameters {
     #[must_use]
     pub fn leaves_out_instances(&self) -> bool {
         self.names_datasets() || self.selects_over_every_dataset()
+    }
+
+    /// Whether the part of an entity a holder answers the query with may lack a
+    /// version of an instance that the merge settles another holder's version by.
+    ///
+    /// The `datasetId`s and `lastN` keep instances of the merged entity (clauses
+    /// 5.7.3.4 and 5.7.4.4), and a holder applies them to its own part. The last n
+    /// on `observedAt` lack none that matters: the later version is the one observed
+    /// later, and where a holder has n observed after its own, the earlier version
+    /// of another holder is none of the last n either.
+    #[must_use]
+    pub fn withholds_versions(&self) -> bool {
+        self.names_datasets() || (self.last_n.is_some() && self.timeproperty_or_default() != TimeProp::Observed)
+    }
+
+    /// Whether the query has a filter that keeps instances by what they hold: `q` or
+    /// the geoquery (clause 5.7.4.4).
+    #[must_use]
+    pub const fn filters_instances(&self) -> bool {
+        self.q.is_some() || self.geo.0.is_some()
     }
 
     /// What an entity stands for that a holder answers the query with and gives
@@ -93,6 +114,23 @@ mod tests {
         assert!(query("datasetId=@none").names_datasets() && !query("attrs=speed").names_datasets());
         assert!(query("datasetId=@none").leaves_out_instances() && query("attrs=speed").leaves_out_instances());
         assert!(!query("type=Vehicle").leaves_out_instances());
+    }
+
+    /// Clause 4.5.5.3 orders the versions of an instance by `observedAt`, so the last
+    /// n on another Temporal Property can leave out the one that stands.
+    #[test]
+    fn a_dataset_or_the_last_n_on_another_property_withholds_a_version() {
+        for (raw, withholds) in [
+            ("type=Vehicle", false),
+            ("q=speed%3E50", false),
+            ("datasetId=@none", true),
+            ("lastN=2", false),
+            ("lastN=2&timeproperty=observedAt", false),
+            ("lastN=2&timeproperty=modifiedAt", true),
+            ("timeproperty=modifiedAt", false),
+        ] {
+            assert_eq!(query(raw).withholds_versions(), withholds, "{raw}");
+        }
     }
 
     /// Clause 5.7.4.4: the last step keeps the instances "which meet the

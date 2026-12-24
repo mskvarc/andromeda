@@ -200,11 +200,15 @@ impl RetrievalRound<'_> {
             RetrievedParts::Merged(answered) => {
                 let local = self.over_the_page(local, cut.as_ref()).await?;
                 let local = local.decided_alone().with_instance(self.instance)?;
-                computed_there = SourceAggregates::of(&answered, |_| local_part == LocalPart::Included);
-                // Clause 5.7.3.4 knows no split entities, so a source applied the whole retrieval.
-                let narrowing = SourceNarrowing::of(self.params, SplitEntities::Complete)
-                    .map_err(TemporalError::from)
-                    .with_instance(self.instance)?;
+                computed_there = SourceAggregates::of(self.params, &answered, |_| local_part == LocalPart::Included);
+                // Clause 5.7.3.4 knows no split entities, so a source is told all of the retrieval but its `pick` and `omit`.
+                let versions = self.versions_beside(local_part, &answered).await?;
+                let narrowing = SourceNarrowing {
+                    held: Some(&versions),
+                    ..SourceNarrowing::of(self.params, SplitEntities::Complete)
+                        .map_err(TemporalError::from)
+                        .with_instance(self.instance)?
+                };
                 merge_temporal_retrieve_results(local, answered, narrowing)
             }
             RetrievedParts::AggregatedHere(answered) => {
@@ -328,7 +332,7 @@ impl RetrievalRound<'_> {
     }
 
     /// How the retrieval's text is read.
-    const fn reading(&self) -> QueryReading<'_> {
+    pub(super) const fn reading(&self) -> QueryReading<'_> {
         QueryReading {
             context: self.request.context,
             language_targeting: self.service.language_targeting(),

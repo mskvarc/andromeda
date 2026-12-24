@@ -30,6 +30,7 @@ use crate::temporal::{
         in_effect_gathering::{InEffectGathering, instance_documents},
         key_instances::GatheredKeys,
         merged_history::{MergedTemporalHistory, RemoteParts, merge_forwarded_history},
+        versions_beside::versions_beside_the_parts,
     },
     whole_range_cut::WholeRangeCut,
 };
@@ -285,6 +286,14 @@ pub(crate) struct ContributionMerge<'r> {
 }
 
 impl<'r> ContributionMerge<'r> {
+    /// How the query's text is read.
+    pub(crate) const fn reading(&self) -> QueryReading<'r> {
+        QueryReading {
+            context: self.context,
+            language_targeting: self.language_targeting,
+        }
+    }
+
     /// The query the entities put together from their parts are aggregated under.
     pub(crate) fn over_the_page(&self) -> &'r AdmittedTemporalRequest {
         self.cut.map_or(self.params, WholeRangeCut::params)
@@ -299,8 +308,9 @@ impl<'r> ContributionMerge<'r> {
 ///
 /// # Errors
 ///
-/// The classified failure of settling the filters, of rendering a merged
-/// aggregation, or the clause 4.12 refusal of a merge exceeding the budget.
+/// The classified failure of settling the filters, of looking up the versions held
+/// here of what the sources answered, of rendering a merged aggregation, or the
+/// clause 4.12 refusal of a merge exceeding the budget.
 pub(crate) async fn merge_with_contributions(
     service: &TemporalService,
     merge: ContributionMerge<'_>,
@@ -318,8 +328,18 @@ pub(crate) async fn merge_with_contributions(
         in_effect: in_effect.as_ref(),
     };
     let settlement = settle_contributions(service, settled, merge.contributed, instance).await?;
+    let beside = versions_beside_the_parts(service, merge, forwarded.as_ref(), instance).await?;
+    let versions = settlement.as_ref().map_or(&beside, |settlement| &settlement.versions);
     let rendered = render_contributions(service, settled, merge, settlement.as_ref(), keys, instance).await?;
-    let mut merged = merge_forwarded_history(local_entities, forwarded, merge.filtering, merge.shape.remote_parts(), merge.params, instance)?;
+    let mut merged = merge_forwarded_history(
+        local_entities,
+        forwarded,
+        merge.filtering,
+        merge.shape.remote_parts(),
+        versions,
+        merge.params,
+        instance,
+    )?;
     if let Some(settlement) = settlement {
         retain_settled(&mut merged.entities, merge.contributed, &settlement);
         if let Some(narrowing) = &settlement.narrowing {
@@ -415,8 +435,7 @@ mod tests {
         let contributed = ContributedEntities::new([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")], ContributedRendering::Local);
         let settlement = SplitSettlement {
             retained: [id("urn:ngsi-ld:Vehicle:2")].into_iter().collect(),
-            incomplete: Vec::new(),
-            narrowing: None,
+            ..SplitSettlement::default()
         };
         retain_settled(&mut entities, &contributed, &settlement);
         pretty_assertions::assert_eq!(
@@ -473,8 +492,7 @@ mod tests {
         let contributed = ContributedEntities::new([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")], ContributedRendering::Local);
         let settlement = SplitSettlement {
             retained: [id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")].into_iter().collect(),
-            incomplete: Vec::new(),
-            narrowing: None,
+            ..SplitSettlement::default()
         };
         retain_settled(&mut entities, &contributed, &settlement);
         pretty_assertions::assert_eq!(

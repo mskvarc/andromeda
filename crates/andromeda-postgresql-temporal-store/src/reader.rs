@@ -24,6 +24,7 @@ use andromeda_postgresql_stored_values::{
 use andromeda_postgresql_temporal_query::stage1::build_stage1_entity_ids;
 use andromeda_telemetry::statement::ObservedStatement;
 use andromeda_temporal::{
+    append_intent::TemporalObservationIdentity,
     error::TemporalError,
     group_naming::GroupNaming,
     merged_instances::AnsweredInstances,
@@ -214,8 +215,9 @@ impl TemporalHistoryReader for TemporalRepository {
         scope: &TemporalReadScope<'_>,
         compiled: &CompiledTemporalQuery,
         entity_ids: &[Identifier],
+        replaced: &[TemporalObservationIdentity],
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
-        self.read_filter_leaf_truths(&branch_of(scope), compiled, entity_ids).await
+        self.read_filter_leaf_truths(&branch_of(scope), compiled, entity_ids, replaced).await
     }
 
     async fn in_effect_scope(

@@ -8,7 +8,7 @@ use andromeda_ngsi_ld_lexicon::{
     instance_identity::InstanceIdentity,
     time::{date_time::NgsiLdDateTime, system_instant::SystemInstant},
 };
-use andromeda_ngsi_ld_model::temporal::TemporalHistoryRow;
+use andromeda_ngsi_ld_model::temporal::{TemporalHistoryRow, temporal_document::held_versions::EntityVersions};
 use andromeda_ngsi_ld_render::temporal::history_row::{HistoryRowRenderError, neutral_row_to_instance};
 use chrono::{DateTime, Utc};
 use std::{collections::HashMap, mem};
@@ -18,6 +18,9 @@ use std::{collections::HashMap, mem};
 pub enum InstanceRole {
     /// It is aggregated, and keys the groups of its Attribute's value.
     Aggregated,
+    /// It is of a dataset the request does not name. The merge reads it as the
+    /// aggregated ones, and it keys the groups alone.
+    OfAnotherDataset,
     /// It keys the groups alone.
     KeyAlone,
 }
@@ -116,48 +119,14 @@ pub(crate) fn whole_document(row: TemporalHistoryRow) -> Result<InstanceDocument
     neutral_row_to_instance(row).map_err(|error| TemporalError::from(TemporalInvariant::RenderedInstance(error)))
 }
 
-/// The instance `identity` names with the two instants that order its versions
-/// (clause 4.5.5.3), and nothing else of it.
-///
-/// # Errors
-///
-/// Returns [`TemporalError`] when the stored identity or `observed_at` no longer
-/// reads.
-pub(crate) fn version_document(
-    identity: InstanceIdentity,
-    observed_at: Option<DateTime<Utc>>,
-    modified_at: Option<DateTime<Utc>>,
-) -> Result<InstanceDocument, TemporalError> {
-    let unreadable = |error| TemporalError::from(TemporalInvariant::RenderedInstance(error));
-    let instance_id = identity
-        .into_identifier()
-        .map_err(|error| unreadable(HistoryRowRenderError::InstanceId(error)))?;
-    let observed_at = observed_at
-        .map(NgsiLdDateTime::normalise)
-        .transpose()
-        .map_err(|error| unreadable(HistoryRowRenderError::Instant(error)))?;
-    Ok(InstanceDocument::builder()
-        .instance_id(Some(instance_id))
-        .observed_at(observed_at.map(Slot::Set))
-        .modified_at(modified_at.map(SystemInstant::new))
-        .build())
-}
-
-/// The instance `row` recorded.
-///
-/// # Errors
-///
-/// Returns [`TemporalError`] when the stored row no longer reads as it.
-pub(crate) fn whole_document(row: TemporalHistoryRow) -> Result<InstanceDocument, TemporalError> {
-    neutral_row_to_instance(row).map_err(|error| TemporalError::from(TemporalInvariant::RenderedInstance(error)))
-}
-
 /// The held instances of each Attribute, by what they are read for.
 #[derive(Default)]
 pub(super) struct HeldParts {
     /// Those aggregated.
     pub(super) aggregated: HashMap<AttributeName, HeldOfAttribute>,
-    /// Those that key the groups alone.
+    /// The versions of those of another dataset.
+    pub(super) of_another_dataset: EntityVersions,
+    /// Those that key the groups alone, the ones of another dataset among them.
     pub(super) keys: HashMap<AttributeName, HeldOfAttribute>,
 }
 
@@ -171,6 +140,10 @@ impl HeldParts {
         } = instance;
         let part = match role {
             InstanceRole::Aggregated => &mut self.aggregated,
+            InstanceRole::OfAnotherDataset => {
+                self.of_another_dataset.add(&attribute_name, &document);
+                &mut self.keys
+            }
             InstanceRole::KeyAlone => &mut self.keys,
         };
         part.entry(attribute_name).or_default().push(position, document);

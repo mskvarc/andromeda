@@ -3,14 +3,17 @@
 
 use crate::{
     aggregation_conflict::AggregationConflict,
+    append_intent::TemporalObservationIdentity,
     error::TemporalError,
     group_naming::{GroupNaming, NamedGroups},
+    local_versions::{HeldVersion, SoughtVersions},
     merged_instances::{AnsweredInstances, SoughtInstances},
     merged_parts::MergedEntity,
     observed_instance::ObservedInstance,
     outcome::TemporalEntityIdOutcome,
     port::{
         captured_history::CapturedHistory,
+        held_version_reader::{HeldVersionReader, SettlingVersions},
         history_reader::{
             HistoryStream,
             MergedAggregationOutcome,
@@ -128,8 +131,9 @@ impl TemporalHistoryReader for StubBroker {
         _scope: &TemporalReadScope<'_>,
         _compiled: &CompiledTemporalQuery,
         entity_ids: &[Identifier],
+        replaced: &[TemporalObservationIdentity],
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
-        Ok(self.leaf_truths_of(entity_ids))
+        Ok(self.leaf_truths_of(entity_ids, replaced))
     }
 
     async fn in_effect_scope(
@@ -265,6 +269,22 @@ impl TemporalHistoryReader for StubBroker {
         _shapes: &HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
     ) -> Result<HashMap<AttributeName, HashSet<RecordedAttributeShape>>, TemporalError> {
         Ok(HashMap::new())
+    }
+}
+
+#[async_trait]
+impl HeldVersionReader for StubBroker {
+    async fn held_versions(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        settling: SettlingVersions<'_>,
+        _sought: Vec<SoughtVersions>,
+    ) -> Result<Vec<HeldVersion>, TemporalError> {
+        self.version_reads.fetch_add(1, Ordering::Relaxed);
+        Ok(match settling {
+            SettlingVersions::InWindow(_) => self.held_versions.clone(),
+            SettlingVersions::KeptHere(_) => Vec::new(),
+        })
     }
 }
 

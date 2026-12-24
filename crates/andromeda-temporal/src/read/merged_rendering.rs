@@ -65,8 +65,8 @@ impl TemporalService {
     /// The aggregates are of the instances a listing of the same request has:
     /// one that several parts hold is aggregated once, in the version clause
     /// 4.5.5.3 leaves standing, whether or not it carries an `instanceId`.
-    /// `narrowing` says whether the parts were narrowed by the filters and the
-    /// `datasetId`s before they are put together or are after.
+    /// `narrowing` says whether the parts were narrowed by the filters before they
+    /// are put together or are after. The `datasetId`s are read after it.
     ///
     /// The key instances of a part take no part in the entity but for the group
     /// its aggregated instances fall in: they give it no type and hold nothing

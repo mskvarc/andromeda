@@ -43,15 +43,18 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_retry::retry_delay::RetryDelay;
 use andromeda_temporal::{
+    append_intent::TemporalObservationIdentity,
     error::TemporalError,
     group_naming::GroupNaming,
     instance_limits::TemporalInstanceLimits,
+    local_versions::{HeldVersion, SoughtVersions},
     merged_instances::{AnsweredInstances, SoughtInstances},
     merged_parts::MergedEntity,
     observed_instance::ObservedInstance,
     outcome::TemporalEntityIdOutcome,
     port::{
         captured_history::CapturedHistory,
+        held_version_reader::{HeldVersionReader, SettlingVersions},
         history_reader::{HistoryStream, MergedAggregationOutcome, RecordedAttributeShape, ShapeHolders, TemporalAggregationOutcome, TemporalHistoryReader},
         mutation_barrier::TemporalMutationBarrier,
         mutator::{TemporalDeleteScope, TemporalMutator},
@@ -144,6 +147,7 @@ fn serving(parts: JudgedParts) -> TemporalService {
         TemporalServicePorts {
             entity_snapshots: Arc::clone(&parts) as Arc<dyn EntitySnapshotReader>,
             reader: Arc::clone(&parts) as Arc<dyn TemporalHistoryReader>,
+            version_reader: Arc::clone(&parts) as Arc<dyn HeldVersionReader>,
             mutation_barrier: Arc::clone(&parts) as Arc<dyn TemporalMutationBarrier>,
             mutator: Arc::clone(&parts) as Arc<dyn TemporalMutator>,
             captured_history: Arc::clone(&parts) as Arc<dyn CapturedHistory>,
@@ -189,6 +193,7 @@ impl TemporalHistoryReader for JudgedParts {
         _scope: &TemporalReadScope<'_>,
         _compiled: &CompiledTemporalQuery,
         entity_ids: &[Identifier],
+        _replaced: &[TemporalObservationIdentity],
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
         let judged = entity_ids
             .iter()
@@ -293,6 +298,18 @@ impl TemporalHistoryReader for JudgedParts {
         _shapes: &HashMap<AttributeName, HashSet<RecordedAttributeShape>>,
     ) -> Result<HashMap<AttributeName, HashSet<RecordedAttributeShape>>, TemporalError> {
         unreached("held_attribute_shapes")
+    }
+}
+
+#[async_trait]
+impl HeldVersionReader for JudgedParts {
+    async fn held_versions(
+        &self,
+        _scope: &TemporalReadScope<'_>,
+        _settling: SettlingVersions<'_>,
+        _sought: Vec<SoughtVersions>,
+    ) -> Result<Vec<HeldVersion>, TemporalError> {
+        Ok(Vec::new())
     }
 }
 

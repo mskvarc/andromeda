@@ -21,6 +21,7 @@ use andromeda_ngsi_ld_model::{
     registration::forwarding_mode::ForwardingMode,
     temporal::{
         temporal_body::{EvolutionShape, TemporalBody},
+        temporal_document::held_versions::HeldVersions,
         temporal_history::TemporalHistory,
     },
 };
@@ -555,6 +556,43 @@ fn the_last_period_of_a_source_joins_though_it_ends_after_the_window() {
         let retrieved = merge_temporal_retrieve_results(None, answers(), narrowing).expect("an entity");
         for merged in [&queried[0], &retrieved] {
             assert_eq!(merged.instant_span(TimeProp::Observed), Some((january(5), january(last))), "{duration}");
+        }
+    }
+}
+
+/// Clauses 4.5.5.3, 5.7.3.4 and 5.7.4.4: versions are settled before the `datasetId`s
+/// keep theirs. This broker holds a later version of the speed of day 1 in a dataset
+/// the query doesn't name, so its own part lacks it, and the source's is none of the
+/// merged entity. The source has data of the entity all the same, so its type joins.
+#[tokio::test]
+async fn an_instance_held_here_in_a_later_version_joins_nothing() {
+    let part_here = || history(json!({"id": "urn:a", "type": "T"}));
+    let held_later = history(json!({"id": "urn:a", "type": "T", "speed": [observed(2, 9, Some("urn:i:1"))]})).await;
+    let mut versions = HeldVersions::default();
+    let entity_id: Identifier = "urn:a".parse().expect("an identifier");
+    let later = held_later.instances().expect("a history of instances");
+    for (name, instance) in later.instances() {
+        versions.add(&entity_id, name, instance);
+    }
+    for (answered, left) in [
+        (json!([observed(1, 1, Some("urn:i:1"))]), Vec::new()),
+        (json!([observed(1, 1, Some("urn:i:1")), observed(3, 3, Some("urn:i:2"))]), vec![january(3)]),
+        (json!([observed(1, 12, Some("urn:i:1"))]), vec![january(12)]),
+    ] {
+        let mut answers = Vec::new();
+        for _ in 0..2 {
+            let part = history(json!({"id": "urn:a", "type": "U", "speed": answered})).await;
+            answers.push(vec![forwarded(ForwardingMode::Inclusive, vec![part])]);
+        }
+        let narrowing = SourceNarrowing {
+            held: Some(&versions),
+            ..narrowed(observed_within(TimeInterval::After(january(1))), EmptiedEntity::LeftOut)
+        };
+        let queried = merge_temporal_query_results(vec![part_here().await], answers.remove(0), narrowing);
+        let retrieved = merge_temporal_retrieve_results(Some(part_here().await), answers.remove(0), narrowing).expect("an entity");
+        for merged in [&queried[0], &retrieved] {
+            assert_eq!(speed_instants(merged), left, "{answered}");
+            assert_eq!(merged.instances().map(|document| document.types().len()), Some(2), "{answered}");
         }
     }
 }

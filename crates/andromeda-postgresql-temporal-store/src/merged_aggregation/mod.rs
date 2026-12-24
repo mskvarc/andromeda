@@ -8,8 +8,9 @@
 //! the temporal catalogue, the stream catalogue and the history take the
 //! entity's local rows, the ones an answered instance may be are read back and
 //! settled with the answers by the rule that merges a listing, the rows
-//! displaced leave, the answered instances that stand join, and the aggregation
-//! statement runs against what is left. Where the Scope in force keys the
+//! displaced leave, the answered instances that stand join, the rows the filters
+//! leave out of the merged entity are set apart, and the aggregation statement
+//! runs against what is left. Where the Scope in force keys the
 //! groups, the Scope events held here and the answered ones are staged beside
 //! them. The copies drop when the transaction commits; what lasts is only the
 //! dictionary names the answered attributes, types and datatypes were interned
@@ -22,6 +23,8 @@ mod answered_staging;
 mod copied_history;
 /// The staged local rows an answered instance may be.
 mod held_versions;
+/// Setting apart the staged local rows the filters leave out.
+mod left_out;
 /// Staging the Scope history the groups are keyed by.
 mod staged_scope;
 /// The staging tables, and the entity and streams the history is staged under.
@@ -63,7 +66,7 @@ use andromeda_postgresql_stored_values::dataset_key::DatasetKey;
 use andromeda_postgresql_temporal_query::{
     aggregation_group::AggregationGroupSpan,
     alias::Ah,
-    merged_aggregation::{aggregated_instances, build_merged_aggregation_query, instances_to_merge},
+    merged_aggregation::{build_merged_aggregation_query, instances_to_merge},
 };
 use andromeda_temporal::{
     error::TemporalError,
@@ -159,10 +162,13 @@ impl TemporalRepository {
         // transaction, where no other connection sees its key yet.
         let names = self.resolve_query_names_on(&mut tx, compiled).await?;
         let staging = staging_of(snapshot.as_ref());
+        if let (LocalPart::Included, Some(restriction)) = (entity.local, entity.restriction) {
+            self.set_unmet_rows_apart(&mut tx, &staging, entity, (compiled, &names), restriction, &writes)
+                .await?;
+        }
         let mut compiled = Cow::Borrowed(compiled);
         let (spans, periods) = loop {
-            let statement = build_merged_aggregation_query(&staging, entity.entity_id, &compiled, &names, entity.narrowing, writes.joined())
-                .map_err(TemporalStoreError::Render)?;
+            let statement = build_merged_aggregation_query(&staging, entity.entity_id, &compiled, &names, writes.joined());
             let pg_rows = statement.to_query().fetch_all(&mut *tx).await.map_err(TemporalStoreError::from)?;
             let spans = decode_group_spans(&pg_rows)?;
             match decode_aggregation_rows(&pg_rows, &spans, entity.entity_id, &compiled).map(|rows| naming.name(rows)) {
@@ -199,11 +205,7 @@ impl TemporalRepository {
     ) -> Result<(), TemporalError> {
         let names = self.resolve_query_names_on(tx, compiled).await?;
         let keys = names.attributes.keys_of(value_keys(compiled).map(|key| key.reading.attribute().as_str()));
-        let joining = match entity.restriction {
-            None => aggregated_instances(compiled, &names),
-            Some(_) => instances_to_merge(compiled, &names),
-        };
-        let Some(copied) = CopiedHistory::of(entity.local, joining, compiled, keys) else {
+        let Some(copied) = CopiedHistory::of(entity.local, instances_to_merge(compiled, &names), compiled, keys) else {
             return Ok(());
         };
         self.copy_part(tx, snapshot, entity, copied, writes).await?;

@@ -6,18 +6,21 @@
 //! aggregated", and the aggregated entity holds one version of an instance
 //! several sources answer under one `instanceId`. A filter that holds over a part
 //! holds over the entity as long as the parts have no instance in common, so only
-//! an entity whose parts do is put together to be judged.
+//! an entity whose parts do is put together to be judged. The part held here is
+//! judged in the store, so of an instance this broker holds a version of, the
+//! answered one is left out of its part unless it is the later one.
 
 use andromeda_ngsi_ld_entity::document::instance_document::InstanceDocument;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
-use andromeda_ngsi_ld_model::temporal::temporal_document::{MergeMode, TemporalDocument};
+use andromeda_ngsi_ld_model::temporal::temporal_document::{MergeMode, TemporalDocument, held_versions::HeldVersions};
 use indexmap::IndexMap;
 use std::{borrow::Cow, collections::HashSet};
 
 /// The parts of `answered` as the filters read them: each as it was answered, and
 /// in the place of those of an entity that share an instance the entity they make
-/// together, its instances ordered by `timeproperty`.
-pub(crate) fn standing_parts<'a>(answered: &[&'a TemporalDocument], timeproperty: TimeProp) -> Vec<Cow<'a, TemporalDocument>> {
+/// together, its instances ordered by `timeproperty`. An instance a version of
+/// `held` stands in place of is in none.
+pub(crate) fn standing_parts<'a>(answered: &[&'a TemporalDocument], timeproperty: TimeProp, held: &HeldVersions) -> Vec<Cow<'a, TemporalDocument>> {
     let mut entities: IndexMap<Option<&Identifier>, Vec<&'a TemporalDocument>> = IndexMap::new();
     for part in answered {
         entities.entry(part.id()).or_default().push(part);
@@ -30,6 +33,12 @@ pub(crate) fn standing_parts<'a>(answered: &[&'a TemporalDocument], timeproperty
             } else {
                 parts.into_iter().map(Cow::Borrowed).collect::<Vec<_>>()
             }
+        })
+        .map(|mut part| {
+            if held.stand_in(&part) {
+                held.settle(part.to_mut());
+            }
+            part
         })
         .collect()
 }

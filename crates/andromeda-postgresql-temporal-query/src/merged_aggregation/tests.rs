@@ -83,7 +83,8 @@ fn names() -> QueryNames {
 }
 
 /// The rows the filters leave out of a part narrowed on its own are read over
-/// the copies alone.
+/// the copies alone. One of a dataset the request does not name stays whatever it
+/// holds, since a version answered of a named dataset is settled by it.
 #[test]
 fn the_rows_a_filter_leaves_out_are_set_apart() {
     let apart = |q| set_filtered_apart(&staging(), &vehicle(), &counted(q), &names(), joined(), Expr::val(7)).expect("renders");
@@ -93,6 +94,18 @@ fn the_rows_a_filter_leaves_out_are_set_apart() {
     );
     assert!(apart(None).is_none());
     assert!(apart(Some("neverRecorded==1")).is_none());
+}
+
+/// A request that names no dataset has none apart from the filters.
+#[test]
+fn the_filters_alone_set_rows_of_every_dataset_apart() {
+    let mut of_every_dataset = counted(Some("speed==1"));
+    of_every_dataset.instances.dataset_id_filter.clear();
+    let apart = set_filtered_apart(&staging(), &vehicle(), &of_every_dataset, &names(), joined(), Expr::val(7)).expect("renders");
+    assert_statement_snapshot!(
+        "merged-aggregation-the-filters-alone-set-rows-of-every-dataset-apart",
+        apart.expect("a statement")
+    );
 }
 
 /// The copies hold none of the Entities a Relationship names, so a filter

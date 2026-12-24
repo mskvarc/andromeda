@@ -4,6 +4,7 @@ use crate::{
     error::TemporalError,
     port::{
         captured_history::CapturedHistory,
+        held_version_reader::HeldVersionReader,
         history_reader::TemporalHistoryReader,
         mutation_barrier::TemporalMutationBarrier,
         mutator::TemporalMutator,
@@ -49,6 +50,8 @@ pub(crate) fn iri_short_name(iri: &str) -> Option<String> {
 pub struct TemporalService {
     /// Temporal history reader selected by composition.
     pub(crate) reader: Arc<dyn TemporalHistoryReader>,
+    /// The versions held of the instances other holders answered.
+    pub(crate) version_reader: Arc<dyn HeldVersionReader>,
     /// Delivery barrier required before direct update and delete operations.
     pub(crate) mutation_barrier: Arc<dyn TemporalMutationBarrier>,
     /// Immediate temporal mutation capability selected by composition.
@@ -203,6 +206,7 @@ impl TemporalService {
         let TemporalServicePorts {
             entity_snapshots,
             reader,
+            version_reader,
             mutation_barrier,
             mutator,
             captured_history,
@@ -211,6 +215,7 @@ impl TemporalService {
         } = ports;
         TemporalService {
             reader,
+            version_reader,
             mutation_barrier,
             mutator,
             captured_history,

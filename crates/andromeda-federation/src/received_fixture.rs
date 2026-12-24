@@ -61,10 +61,11 @@ pub(crate) fn instance_count(version: &ReceivedState, term: &str) -> usize {
 
 /// The narrowing of the parts of a history read over `window`, `emptied` saying
 /// what an entity without data stands for.
-pub(crate) const fn narrowed(window: TemporalWindow, emptied: EmptiedEntity) -> SourceNarrowing {
+pub(crate) const fn narrowed(window: TemporalWindow, emptied: EmptiedEntity) -> SourceNarrowing<'static> {
     SourceNarrowing {
         window,
         duration: None,
         emptied,
+        held: None,
     }
 }

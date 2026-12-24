@@ -6,6 +6,7 @@ SELECT
   "ah"."write_id",
   "ah"."write_ordinal",
   "an"."name" AS "attribute_name",
+  "ah"."dataset_key",
   "ah"."observed_at",
   "ah"."modified_at",
   "ah"."generated_instance_id",

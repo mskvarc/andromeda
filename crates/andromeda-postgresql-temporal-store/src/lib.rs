@@ -43,6 +43,7 @@ pub mod error;
 pub(crate) mod evolution_vacancy;
 /// Reading which disqualifying shapes the instances a request aggregates carry.
 pub(crate) mod held_shape_read;
+mod held_version_read;
 /// Deciding which relations of a branch a temporal read takes history from.
 mod history_branch;
 /// When a tenant's history next owes the conversion or the retention sweep work.
@@ -188,6 +189,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-tenancy",
     ],
     allow_workspace_dev_dependencies: [
+        "andromeda-ngsi-ld-query",
         "andromeda-ngsi-ld-representation",
         "andromeda-postgresql-pool",
         "andromeda-postgresql-seaquery",

@@ -9,7 +9,9 @@
 //! gathered entity when it holds over any part: each part is judged on its own
 //! and the truths are joined, the local part by the store, an answered part as
 //! the Temporal Evolution it is. Parts that answer one instance in several
-//! versions are judged together, for one version of it stands in the entity.
+//! versions are judged together, for one version of it stands in the entity. Of an
+//! instance held here that a source answered too, the store judges the one it holds
+//! unless the answered one is the later.
 //!
 //! A scope requirement also reads the Scope in force when the window opens
 //! (clause 4.18, Annex C clause C.5.16). That is the latest Scope event across
@@ -30,7 +32,8 @@ use crate::{
     hop_targets::{HopReading, HopTargets},
     in_effect_scope::InEffectScope,
     local_in_effect::{LocalInEffect, part_document},
-    port::read_scope::ScopeReach,
+    local_versions::sought_versions,
+    port::{held_version_reader::SettlingVersions, read_scope::ScopeReach},
     query_reading::QueryReading,
     service::TemporalService,
     split_narrowing::SplitNarrowing,
@@ -38,7 +41,7 @@ use crate::{
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
+use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, held_versions::HeldVersions};
 use andromeda_ngsi_ld_query::{
     projection::attrs_selection::AttrsAdmission,
     split_filter::{LeafTruths, SplitFilter},
@@ -65,6 +68,10 @@ pub struct SplitSettlement {
     /// entities once their parts are merged, and which Scope each of them had when
     /// the window opened; `None` when the query carries none of the filters.
     pub narrowing: Option<SplitNarrowing>,
+    /// The versions held here of the instances the sources answered, which the
+    /// merge settles the answers with: the part read here lacks those of a
+    /// dataset the query does not name.
+    pub versions: HeldVersions,
 }
 
 impl SplitSettlement {
@@ -124,21 +131,35 @@ impl TemporalService {
                 retained: entity_ids.into_iter().collect(),
                 incomplete: Vec::new(),
                 narrowing: None,
+                versions: HeldVersions::default(),
             });
         }
 
         let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
-        let mut truths = self.reader.filter_leaf_truths(&scope, &compiled, &entity_ids).await?;
+        let versions = self
+            .local_versions(
+                &scope,
+                SettlingVersions::InWindow(compiled.window),
+                sought_versions(answered.in_window.iter().copied()),
+            )
+            .await?;
+        let standing = standing_parts(&answered.in_window, compiled.window.timeproperty, versions.versions());
+        let replaced = versions.replaced_by(standing.iter().map(AsRef::as_ref));
+        let mut truths = self.reader.filter_leaf_truths(&scope, &compiled, &entity_ids, &replaced.observations()).await?;
         let hops = filter.hop_relationships();
         let local_links = if hops.is_empty() {
             Vec::new()
         } else {
             let rows = self.reader.window_relationship_instances(&scope, &compiled, &entity_ids).await?;
-            rows.into_iter()
+            let mut links = rows
+                .into_iter()
                 .map(|(entity_id, rows)| part_document(&entity_id, rows))
-                .collect::<Result<Vec<_>, _>>()?
+                .collect::<Result<Vec<_>, _>>()?;
+            for part in &mut links {
+                replaced.leave_out_of(part);
+            }
+            links
         };
-        let standing = standing_parts(&answered.in_window, compiled.window.timeproperty);
         let windowed: Vec<&TemporalDocument> = standing.iter().map(AsRef::as_ref).chain(&local_links).collect();
         let mut hop_reading = if hops.is_empty() {
             HopReading::default()
@@ -176,6 +197,7 @@ impl TemporalService {
         Ok(SplitSettlement {
             retained,
             incomplete,
+            versions: versions.into_versions(),
             narrowing: Some(SplitNarrowing::new(compiled, hop_reading, (truths, scopes))),
         })
     }

@@ -9,7 +9,8 @@
 //! rule of the merge settles them, and the store leaves out the ones displaced
 //! and takes in the answered ones that stand. Where the filters of the request
 //! are applied after the merge, the answered ones that stand and do not meet
-//! them are none of the instances either.
+//! them are none of the instances either. The `datasetId`s always are: an answered
+//! instance the store holds a later version of in another dataset is none.
 //!
 //! A grouped aggregate also reads instances that key its groups and are none it
 //! aggregates: those before the window, those of an Attribute the response
@@ -153,15 +154,19 @@ impl AnsweredInstances {
     /// meets `restriction`, and is stamped `recorded_at`.
     #[must_use]
     pub fn settle(self, held: Vec<HeldInstance>, restriction: Option<EntityRestriction<'_>>, recorded_at: DateTime<Utc>) -> MergedInstances {
-        let AnsweredInstances { aggregated, mut keys } = self;
+        let AnsweredInstances { mut aggregated, mut keys } = self;
         let mut parts = HeldParts::default();
         for (position, instance) in held.into_iter().enumerate() {
             parts.take(position, instance);
         }
         let HeldParts {
             aggregated: held,
+            of_another_dataset,
             keys: mut held_keys,
         } = parts;
+        for part in &mut aggregated {
+            of_another_dataset.settle(part);
+        }
         let keyed = !keys.is_empty() || !held_keys.is_empty();
         let mut shown = if keyed { ShownInstances::of(&held) } else { ShownInstances::default() };
         let mut merged = settled(held, aggregated);

@@ -72,6 +72,14 @@ impl InstanceRecency {
             (None, Some(_) | None) | (Some(_), None) => Ordering::Equal,
         }
     }
+
+    /// Whether the instance these are the instants of gives way to another of the
+    /// same `instanceId`, whose instants are `other`: only to a more current one,
+    /// so of two the instants don't tell apart the one held already stays.
+    #[must_use]
+    pub fn gives_way_to(&self, other: &InstanceRecency) -> bool {
+        self.order(other) == Ordering::Less
+    }
 }
 
 #[cfg(test)]

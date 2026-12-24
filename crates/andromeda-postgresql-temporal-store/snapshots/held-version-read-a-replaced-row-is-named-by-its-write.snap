@@ -1,0 +1,9 @@
+---
+source: crates/andromeda-postgresql-temporal-store/src/held_version_read.rs
+---
+SELECT
+  *
+FROM
+  UNNEST($1::uuid[], $2::integer[]) AS "replaced"
+1: Array ARRAY ['00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000002']
+2: Array ARRAY [0,5]

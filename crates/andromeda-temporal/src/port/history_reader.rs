@@ -207,14 +207,16 @@ pub trait TemporalHistoryReader: Send + Sync {
     /// the window opens is read apart, by [`Self::in_effect_scope`], because it
     /// is the latest across every part, and a Query Term crossing a
     /// Relationship hop is judged again in memory over the targets of every
-    /// part ([`Self::window_relationship_instances`]). An entity this view
-    /// holds no Temporal Evolution of is absent from the result.
+    /// part ([`Self::window_relationship_instances`]). None of the observations
+    /// `replaced` names is judged: another part has a later version of each. An
+    /// entity this view holds no Temporal Evolution of is absent from the result.
     #[must_use = "filter leaf reads must be awaited"]
     async fn filter_leaf_truths(
         &self,
         scope: &TemporalReadScope<'_>,
         compiled: &CompiledTemporalQuery,
         entity_ids: &[Identifier],
+        replaced: &[TemporalObservationIdentity],
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError>;
 
     /// The Scope event in force when the query's window opens, in the part of

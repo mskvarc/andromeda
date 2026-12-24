@@ -43,11 +43,14 @@ use crate::{
     },
 };
 use andromeda_context_space::snapshot_target::SnapshotTarget;
-use andromeda_federation::temporal_result::{emptied_at_a_source, listed_without_data};
+use andromeda_federation::{
+    outcome::ForwardedTemporalEntities,
+    temporal_result::{emptied_at_a_source, listed_without_data},
+};
 use andromeda_ngsi_ld_lexicon::{capture_mark::CaptureMark, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     snapshot::{ExecutionResultDetails, ExecutionResultStatus},
-    temporal::temporal_history::TemporalHistory,
+    temporal::{temporal_document::held_versions::HeldVersions, temporal_history::TemporalHistory},
 };
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
@@ -137,10 +140,19 @@ impl SnapshotExecutor {
             };
             // clone: the local histories move into the merge `attrs` is applied after
             selected.extend(here.histories.iter().filter_map(TemporalHistory::id).cloned());
+            let answered = progress.parts.take(&entity_ids, here.settled);
+            let beside = match pass.verdict.versions() {
+                Some(_) => HeldVersions::default(),
+                None => match self.versions_beside(capture, &answered, progress).await {
+                    Ok(versions) => versions,
+                    Err(error) => return temporal_failure(error, TemporalStep::Query).map(Some),
+                },
+            };
             let parts = PageParts {
                 held_here: here.histories,
-                answered: progress.parts.take(&entity_ids, here.settled),
+                answered,
                 emptied: emptied_at_a_source(pass.params, capture.split),
+                versions: Some(pass.verdict.versions().unwrap_or(&beside)),
             };
             let selection = PageSelection {
                 selected: &selected,
@@ -168,6 +180,34 @@ impl SnapshotExecutor {
             progress.read_on.push(CapturePage { entity_ids, held_here });
         }
         Ok(None)
+    }
+
+    /// The versions held here of the instances `answered`, what the sources answered
+    /// of the entities of a page, where the part read here may lack one. They are
+    /// looked for over the whole window of the query, whatever of it a pass stores.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TemporalError`] when they cannot be read.
+    async fn versions_beside(
+        &self,
+        capture: &TemporalCapture<'_>,
+        answered: &[ForwardedTemporalEntities],
+        progress: &CaptureProgress,
+    ) -> Result<HeldVersions, TemporalError> {
+        let of_a_part_here = answered
+            .iter()
+            .flat_map(|answer| &answer.entities)
+            .filter_map(TemporalHistory::instances)
+            .filter(|part| part.id().is_some_and(|entity_id| progress.is_held_here(entity_id)));
+        let temporal = &self.sources.temporal;
+        let reading = QueryReading {
+            context: capture.context,
+            language_targeting: temporal.language_targeting(),
+        };
+        temporal
+            .versions_beside_the_part(&self.sources.live_target, capture.params, reading, of_a_part_here)
+            .await
     }
 
     /// The next page of the instances held here of `entity_ids` that `walk` is at,

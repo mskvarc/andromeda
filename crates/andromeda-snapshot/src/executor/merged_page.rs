@@ -2,8 +2,9 @@
 //! every holder has of them is together (clauses 5.7.4.4, 5.7.4.5 and 5.16.1.4).
 //!
 //! The steps run in the order Query Temporal Evolution of Entities takes them.
-//! The parts are merged, and the instances the filters of a split query leave out
-//! of the merged entities go first. A source is not asked to reduce its part,
+//! The parts are merged, without the instances this broker holds a later version of
+//! in what the query leaves out of its own part, and the instances the filters of a
+//! split query leave out of the merged entities go first. A source is not asked to reduce its part,
 //! nor, of a split query, to select by `attrs`, and one with a filter answers the
 //! instances of every dataset. The entities are therefore selected by the first
 //! and narrowed to the `datasetId`s next, then reduced to the members the query's
@@ -47,7 +48,10 @@ use andromeda_federation::{
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     snapshot::ExecutionResultDetails,
-    temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
+    temporal::{
+        temporal_document::{TemporalDocument, held_versions::HeldVersions},
+        temporal_history::TemporalHistory,
+    },
 };
 use andromeda_ngsi_ld_query::{
     projection::expanded_projection::ExpandedProjection,
@@ -58,13 +62,16 @@ use std::collections::HashSet;
 use tracing::warn;
 
 /// What the holders have of the entities of one page.
-pub(super) struct PageParts {
+pub(super) struct PageParts<'v> {
     /// What this broker holds of them.
     pub(super) held_here: Vec<TemporalHistory>,
     /// What the sources answered of them.
     pub(super) answered: Vec<ForwardedTemporalEntities>,
     /// What an entity stands for that a source answered without data.
     pub(super) emptied: EmptiedEntity,
+    /// The versions this broker holds of the instances the sources answered, where
+    /// what it holds of the page may lack one.
+    pub(super) versions: Option<&'v HeldVersions>,
 }
 
 /// What of a page's entities the query keeps beside its filters.
@@ -108,7 +115,7 @@ pub(super) async fn reduced_page(
     temporal: &TemporalService,
     capture: &TemporalCapture<'_>,
     pass: CapturePass<'_>,
-    mut parts: PageParts,
+    mut parts: PageParts<'_>,
     selection: PageSelection<'_>,
     mut others: OtherPages<'_>,
 ) -> Result<ReducedPage, SnapshotError> {
@@ -129,6 +136,7 @@ pub(super) async fn reduced_page(
             // A capture gathers instances alone.
             duration: None,
             emptied: parts.emptied,
+            held: parts.versions,
         },
     );
     pass.verdict.narrow(&mut merged);

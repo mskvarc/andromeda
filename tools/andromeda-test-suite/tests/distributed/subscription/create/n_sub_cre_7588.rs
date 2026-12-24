@@ -19,7 +19,7 @@ use ngsi_ld::{
 };
 
 /// Pins: Create Subscription by type with q payload[city]=="Berlin" and `jsonKeys` payload, over an inclusive
-/// registration that offers `createSubscription`, sends the source a copy with the q and `jsonKeys` payload when
+/// registration that offers `createSubscription`, sends the source a copy with the q and `jsonKeys` the IRI of payload when
 /// `splitEntities` is false, and one with neither when it is true
 /// Clause: 5.8.1.4, 4.9, 5.2.12
 /// Recorded: clause 5.8.1.4 removes `q`, `geoQ` and `scopeQ` from the copy under split entities alone and names no other
@@ -60,7 +60,7 @@ async fn n_sub_cre_7588_the_json_keys_reach_the_source_with_the_q_they_qualify()
         let copy = copies[0].body.as_slice();
         if splitting == EntitySplitting::Whole {
             expect_that!(copy, not(json_absent("$.q")));
-            expect_that!(copy, json_equals("$.jsonKeys", "payload"));
+            expect_that!(copy, json_equals("$.jsonKeys", "https://uri.etsi.org/ngsi-ld/default-context/payload"));
         } else {
             expect_that!(copy, json_absent("$.q"));
             expect_that!(copy, json_absent("$.jsonKeys"));

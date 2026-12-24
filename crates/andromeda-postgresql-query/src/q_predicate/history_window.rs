@@ -73,6 +73,10 @@ pub struct HistoryWindow {
     /// inside it.
     #[builder(default = None, setter(skip))]
     reduced: Option<ReducedAttribute>,
+    /// What names the instances no probe reads, their write and their place in
+    /// it; `None` for a window reading every instance inside it.
+    #[builder(default = None, setter(skip))]
+    without: Option<SelectStatement>,
 }
 
 /// An attribute reduced to one of its instances: the history row an enclosing
@@ -106,7 +110,16 @@ impl HistoryWindow {
             timeproperty: self.timeproperty,
             interval: self.interval,
             reduced: None,
+            without: None,
         }
+    }
+
+    /// The same window without the instances of the Evolution that `named` names,
+    /// each a row of the `write_id` and the `write_ordinal` it was recorded by. The
+    /// entities a hop reaches keep theirs.
+    #[must_use]
+    pub fn without(self, named: Option<SelectStatement>) -> HistoryWindow {
+        HistoryWindow { without: named, ..self }
     }
 
     /// The same window with the instances of `attribute` reduced to the one
@@ -209,9 +222,9 @@ impl HistoryWindow {
     /// [`Self::exists_geo`] probes them.
     ///
     /// A window on another Temporal Property, an unbounded one, a relation
-    /// that admits no box, and a window reduced to one row are probed as
-    /// [`Self::exists_geo`] probes them. The reference is read as `reading`
-    /// says.
+    /// that admits no box, a window reduced to one row and one that leaves
+    /// instances out are probed as [`Self::exists_geo`] probes them. The
+    /// reference is read as `reading` says.
     ///
     /// # Errors
     ///
@@ -223,7 +236,8 @@ impl HistoryWindow {
         geo: &CompiledGeoQuery,
         reading: ReferenceReading,
     ) -> Result<Condition, RenderError> {
-        let (Some(attribute), Some(window), None) = (geoproperty, BucketWindow::of(self.timeproperty, self.interval), &self.reduced) else {
+        let window = BucketWindow::of(self.timeproperty, self.interval).filter(|_| self.without.is_none());
+        let (Some(attribute), Some(window), None) = (geoproperty, window, &self.reduced) else {
             return self.exists_geo(geoproperty, geo, reading);
         };
         let reference = GeoReference::new(geo.geometry(), reading);
@@ -278,6 +292,10 @@ impl HistoryWindow {
         probe.expr(int_literal(1)).from(source).cond_where(test);
         for placed in self.placement(aliases) {
             probe.cond_where(placed);
+        }
+        if let Some(named) = &self.without {
+            let name = [AttributeHistory::WriteId, AttributeHistory::WriteOrdinal].map(|column| aliases.instance_column(column));
+            probe.and_where(SeaExpr::tuple(name).not_in_subquery(named.clone())); // clone: every probe of the window leaves the same instances out
         }
         probe
     }
@@ -504,6 +522,16 @@ mod tests {
             .build();
         let statement = render(window.exists(AttributeNameKey::from(7), above_100(), &HistoryAliases::top_level()));
         assert_statement_snapshot!("history-window-the-probe-reads-an-evolution-by-key-over-recorded-rows", statement);
+    }
+
+    /// An instance another holder has a later version of decides no filter. It is
+    /// named by its write, which a queued entry carries as its recorded row will.
+    #[test]
+    fn an_instance_left_out_is_read_by_no_probe() {
+        let named = Query::select().expr(Expr::val("w")).expr(Expr::val(3)).take();
+        let without = window(after_2019()).without(Some(named));
+        let statement = render(without.exists(AttributeNameKey::from(7), above_100(), &HistoryAliases::top_level()));
+        assert_statement_snapshot!("history-window-an-instance-left-out-is-read-by-no-probe", statement);
     }
 
     /// A Snapshot reads its own branch: every history relation of the probe is

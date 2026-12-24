@@ -14,11 +14,11 @@
 
 use crate::{
     error::TemporalStoreError,
-    history_row_decode::{DecodedHistoryRow, decode_attribute_name, decode_history_row},
+    history_row_decode::{DecodedHistoryRow, decode_attribute_name, decode_dataset_id, decode_history_row},
     history_row_identity::{decode_instance_identity, nullable_instant},
     merged_aggregation::staging_statements::{temporary, temporary_schema},
     repo::TemporalRepository,
-    sought_rows::{identity_conditions, moment_conditions, version_rows},
+    sought_rows::{SoughtMoments, identity_conditions, moment_conditions, version_rows},
     stored_history_error::{HistoryColumn, HistoryTable},
 };
 use andromeda_ngsi_ld_lexicon::{
@@ -28,6 +28,7 @@ use andromeda_ngsi_ld_lexicon::{
     reference::NgsiLdReference,
     time_prop::TimeProp,
 };
+use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
 use andromeda_postgresql_attribute_instance::name_keys::{HeldKeys, KeyNames};
 use andromeda_postgresql_query::history_source::{HistoryBranch, HistoryOf};
 use andromeda_postgresql_schema::temporal::AttributeHistory;
@@ -36,7 +37,9 @@ use andromeda_postgresql_seaquery::{
     statement::Statement,
     unnest::{UnnestAliased, UnnestColumn, unnest_call, unnest_of},
 };
-use andromeda_postgresql_temporal_query::history::history_rows;
+use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
+use andromeda_postgresql_stored_values::resolved_names::ResolvedNames;
+use andromeda_postgresql_temporal_query::{alias::Ah, history::history_rows};
 use andromeda_temporal::{
     error::TemporalError,
     merged_instances::{
@@ -45,7 +48,7 @@ use andromeda_temporal::{
     },
 };
 use chrono::{DateTime, Utc};
-use sea_query::{Condition, DeleteStatement, Expr, ExprTrait, Iden, Query, SelectStatement, SimpleExpr};
+use sea_query::{Condition, DeleteStatement, Expr, ExprTrait, Iden, Query, SelectStatement, SimpleExpr, UpdateStatement};
 use sqlx::{PgConnection, Row, postgres::PgRow};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -53,7 +56,7 @@ use uuid::Uuid;
 /// The table every row read here comes from.
 const TABLE: HistoryTable = HistoryTable::AttributeHistory;
 
-/// The `UNNEST` source of the rows taken out, alias `displaced`.
+/// The `UNNEST` source of the rows a statement names, alias `named`.
 #[derive(Iden, Clone, Copy)]
 #[iden = "named"]
 struct NamedRows;
@@ -87,14 +90,27 @@ impl StagedRow {
             write_ordinal: row.try_get("write_ordinal")?,
         })
     }
+}
 
-    /// What an aggregate reads the row for, where the rows it does not
-    /// aggregate are staged under the write `apart`.
-    fn role(self, apart: Uuid) -> InstanceRole {
-        if self.write_id == apart {
+/// What tells an aggregate's reasons to read a staged row apart.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct StagedRoles<'q> {
+    /// The write the rows that join no other part are staged under.
+    pub(super) apart: Uuid,
+    /// The datasets the request names.
+    pub(super) datasets: &'q DatasetFilter,
+}
+
+impl StagedRoles<'_> {
+    /// What the aggregate reads `row` for, whose instance is of the dataset
+    /// `dataset_id`.
+    fn of(&self, row: StagedRow, dataset_id: Option<&Identifier>) -> InstanceRole {
+        if row.write_id == self.apart {
             InstanceRole::KeyAlone
-        } else {
+        } else if self.datasets.selects(dataset_id) {
             InstanceRole::Aggregated
+        } else {
+            InstanceRole::OfAnotherDataset
         }
     }
 }
@@ -126,15 +142,44 @@ fn is_of_a_moment(instant: SimpleExpr, SoughtMoments { attributes, instants }: S
 }
 
 /// The staged rows of `entity_id` an instance dated as one of `dated` may be,
-/// whole.
-pub(super) fn moments_held(entity_id: &Identifier, dated: &HashSet<(TimeProp, DateTime<Utc>)>) -> SelectStatement {
+/// whole, their Attributes read by `keys`; `None` where it can be none.
+pub(super) fn moments_held(
+    entity_id: &Identifier,
+    dated: &HashMap<AttributeName, HashSet<(TimeProp, DateTime<Utc>)>>,
+    keys: &ResolvedNames<AttributeName>,
+) -> Option<SelectStatement> {
     let (branch, of) = staged_history(entity_id);
-    history_rows(&branch, &of, any_of(moment_conditions(dated, is_among)))
+    let conditions = moment_conditions(dated, keys, is_of_a_moment);
+    (!conditions.is_empty()).then(|| history_rows(&branch, &of, any_of(conditions)))
 }
 
 /// Whether one of `conditions` holds.
 fn any_of(conditions: Vec<Condition>) -> Condition {
     conditions.into_iter().fold(Condition::any(), Condition::add)
+}
+
+/// The rows `named` as a set the columns of [`StagedRow::COLUMNS`] are looked up
+/// in, and the array columns it is unnested from.
+fn rows_named(named: &[StagedRow]) -> (SelectStatement, [UnnestColumn; 3]) {
+    let columns = StagedRow::COLUMNS.map(|(column, array_type)| UnnestColumn::new(column, array_type));
+    let [recorded_at, write_id, write_ordinal] = &columns;
+    let rows = Query::select()
+        .columns(StagedRow::COLUMNS.map(|(column, _)| (NamedRows, column)))
+        .from_function(
+            unnest_call([
+                (recorded_at, Expr::val(named.iter().map(|row| row.recorded_at).collect::<Vec<_>>())),
+                (write_id, Expr::val(named.iter().map(|row| row.write_id).collect::<Vec<_>>())),
+                (write_ordinal, Expr::val(named.iter().map(|row| row.write_ordinal).collect::<Vec<_>>())),
+            ]),
+            NamedRows,
+        )
+        .take();
+    (rows, columns)
+}
+
+/// The columns that name a staged row.
+fn row_name() -> SimpleExpr {
+    Expr::tuple(StagedRow::COLUMNS.map(|(column, _)| SimpleExpr::from(Expr::col(column))))
 }
 
 /// Take the staged rows `displaced` out.
@@ -160,7 +205,7 @@ pub(super) fn set_apart(left_out: &[StagedRow], apart: SimpleExpr) -> UnnestAlia
 
 impl TemporalRepository {
     /// The staged rows of `entity_id` that `sought` looks for, each beside the
-    /// instance it holds, whose role is told by the write `apart`.
+    /// instance it holds, in the role `roles` gives it.
     ///
     /// # Errors
     ///
@@ -171,7 +216,7 @@ impl TemporalRepository {
         tx: &mut PgConnection,
         entity_id: &Identifier,
         sought: SoughtInstances,
-        apart: Uuid,
+        roles: StagedRoles<'_>,
     ) -> Result<(Vec<StagedRow>, Vec<HeldInstance>), TemporalError> {
         let SoughtInstances { identities, dated } = sought;
         let mut rows = Vec::new();
@@ -190,8 +235,10 @@ impl TemporalRepository {
             }
             let decoded = read.iter().map(decode_history_row).collect::<Result<Vec<_>, _>>()?;
             let names = self.names_behind(tx, &decoded).await?;
-            for (row, decoded) in rows.iter().zip(decoded) {
-                held.push(HeldInstance::whole(decoded.assemble(&names)?.row, row.role(apart))?);
+            for (staged, decoded) in rows.iter().zip(decoded) {
+                let row = decoded.assemble(&names)?.row;
+                let role = roles.of(*staged, row.dataset_id.as_ref());
+                held.push(HeldInstance::whole(row, role)?);
             }
         }
         if !identities.is_empty() {
@@ -209,7 +256,7 @@ impl TemporalRepository {
                 rows.push(staged);
                 held.push(HeldInstance::version(
                     decode_attribute_name(row)?,
-                    staged.role(apart),
+                    roles.of(staged, decode_dataset_id(row)?.as_ref()),
                     decode_instance_identity(row, TABLE)?,
                     nullable_instant(row, HistoryColumn::ObservedAt)?,
                     nullable_instant(row, HistoryColumn::ModifiedAt)?,

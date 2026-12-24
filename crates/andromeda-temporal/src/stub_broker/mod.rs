@@ -7,10 +7,13 @@
 //! test that reaches it says so.
 
 use crate::{
+    append_intent::TemporalObservationIdentity,
     instance_limits::TemporalInstanceLimits,
+    local_versions::HeldVersion,
     merged_parts::LocalPart,
     port::{
         captured_history::CapturedHistory,
+        held_version_reader::HeldVersionReader,
         history_reader::{RecordedAttributeShape, TemporalHistoryReader},
         mutation_barrier::TemporalMutationBarrier,
         mutator::TemporalMutator,
@@ -102,6 +105,12 @@ pub(crate) struct StubBroker {
     pages: HashMap<Identifier, Vec<TemporalHistoryRow>>,
     /// What the store reads of a split query's filter leaves over each entity.
     leaf_truths: HashMap<Identifier, LeafTruths>,
+    /// What it reads of them without the observations another part replaces.
+    leaf_truths_without: HashMap<Identifier, LeafTruths>,
+    /// The versions held of the instances other holders answered.
+    held_versions: Vec<HeldVersion>,
+    /// How many times such versions were looked for.
+    version_reads: AtomicUsize,
     /// The Scope each entity holds in effect when a split query's window opens.
     in_effect: HashMap<Identifier, Vec<TemporalHistoryRow>>,
     /// Each entity's hop Relationship instances inside a split query's window.
@@ -144,6 +153,9 @@ impl StubBroker {
             scope_reads: AtomicUsize::new(0),
             pages: HashMap::new(),
             leaf_truths: HashMap::new(),
+            leaf_truths_without: HashMap::new(),
+            held_versions: Vec::new(),
+            version_reads: AtomicUsize::new(0),
             in_effect: HashMap::new(),
             window_relationships: HashMap::new(),
             listed: Vec::new(),
@@ -200,6 +212,25 @@ impl StubBroker {
         self
     }
 
+    /// The same broker reading `truths` as those leaves once any of what it holds is
+    /// left out for a later version of another part.
+    pub(crate) fn judging_without(mut self, entity_id: Identifier, truths: LeafTruths) -> StubBroker {
+        self.leaf_truths_without.insert(entity_id, truths);
+        self
+    }
+
+    /// The same broker holding `versions` of the instances other holders answer, none
+    /// of which a filter keeps.
+    pub(crate) fn holding_versions(mut self, versions: Vec<HeldVersion>) -> StubBroker {
+        self.held_versions = versions;
+        self
+    }
+
+    /// How many times versions of answered instances were looked for.
+    pub(crate) fn version_reads(&self) -> usize {
+        self.version_reads.load(Ordering::Relaxed)
+    }
+
     /// The same broker holding the Scope event `rows` of `entity_id` in effect
     /// when a split query's window opens.
     pub(crate) fn holding_in_effect(mut self, entity_id: Identifier, rows: Vec<TemporalHistoryRow>) -> StubBroker {
@@ -222,9 +253,11 @@ impl StubBroker {
             .collect()
     }
 
-    /// The leaf truths the broker reads over `entity_ids`.
-    pub(crate) fn leaf_truths_of(&self, entity_ids: &[Identifier]) -> HashMap<Identifier, LeafTruths> {
-        StubBroker::of_entities(&self.leaf_truths, entity_ids)
+    /// The leaf truths the broker reads over `entity_ids` without what `replaced`
+    /// names.
+    pub(crate) fn leaf_truths_of(&self, entity_ids: &[Identifier], replaced: &[TemporalObservationIdentity]) -> HashMap<Identifier, LeafTruths> {
+        let truths = if replaced.is_empty() { &self.leaf_truths } else { &self.leaf_truths_without };
+        StubBroker::of_entities(truths, entity_ids)
     }
 
     /// The in-effect Scope rows the broker holds of `entity_ids`.
@@ -377,6 +410,7 @@ pub(crate) fn service_over_entities<E: EntitySnapshotReader + ContextCommitter>(
         TemporalServicePorts {
             entity_snapshots: Arc::clone(&entities) as Arc<dyn EntitySnapshotReader>,
             reader: Arc::clone(&broker) as Arc<dyn TemporalHistoryReader>,
+            version_reader: Arc::clone(&broker) as Arc<dyn HeldVersionReader>,
             mutation_barrier: Arc::clone(&broker) as Arc<dyn TemporalMutationBarrier>,
             mutator: Arc::clone(&broker) as Arc<dyn TemporalMutator>,
             captured_history: Arc::clone(&broker) as Arc<dyn CapturedHistory>,
@@ -406,6 +440,7 @@ fn service_over_reader(
         TemporalServicePorts {
             entity_snapshots: Arc::clone(&broker) as Arc<dyn EntitySnapshotReader>,
             reader,
+            version_reader: Arc::clone(&broker) as Arc<dyn HeldVersionReader>,
             mutation_barrier: Arc::clone(&broker) as Arc<dyn TemporalMutationBarrier>,
             mutator: Arc::clone(&broker) as Arc<dyn TemporalMutator>,
             captured_history: Arc::clone(&broker) as Arc<dyn CapturedHistory>,

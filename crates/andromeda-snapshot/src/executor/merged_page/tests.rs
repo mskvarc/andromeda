@@ -12,7 +12,10 @@ use crate::executor::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::temporal::{
+    temporal_document::{TemporalDocument, held_versions::HeldVersions},
+    temporal_history::TemporalHistory,
+};
 use andromeda_ngsi_ld_query::{
     split_filter::LeafTruths,
     temporal::{
@@ -70,6 +73,7 @@ async fn stored(members: &Value, last_n: Option<u32>, truths: &[bool], (held_her
         held_here: vec![TemporalHistory::Instances(recorded(1, held_here))],
         answered: vec![answer(vec![answered])],
         emptied: EmptiedEntity::LeftOut,
+        versions: None,
     };
     let mut progress = CaptureProgress::after(BranchHistories::none());
     progress.last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
@@ -101,6 +105,38 @@ async fn a_split_filter_narrows_the_merged_instances_and_last_n_counts_what_is_l
             kept,
             "lastN {last_n:?}"
         );
+    }
+}
+
+/// Clauses 4.5.5.3 and 5.7.4.4: of the level 1 a source has in the named dataset and
+/// this broker, in a later version, in another, the merged entity holds the latter, so
+/// the Snapshot holds the entity without a level, as the query answers it.
+#[tokio::test]
+async fn an_instance_held_here_in_a_later_version_of_another_dataset_is_not_stored() {
+    let temporal = judging([]);
+    let params = query(&temporal, &json!({"datasetId": ["urn:ngsi-ld:Dataset:a"]}), None);
+    let in_dataset = |mut level: Value| {
+        level["https://uri.etsi.org/ngsi-ld/datasetId"] = json!([{"@id": "urn:ngsi-ld:Dataset:a"}]);
+        recorded(1, &json!({LEVEL: [level]}))
+    };
+    let later = recorded(1, &json!({LEVEL: [named(property(2, 9), "x")]}));
+    let mut versions = HeldVersions::default();
+    for (name, instance) in later.instances() {
+        versions.add(&identifier(1), name, instance);
+    }
+    let verdict = SplitVerdict::default();
+    let pass = whole_pass(&params, &verdict);
+    for (level, stored) in [(named(property(1, 8), "x"), vec![]), (named(property(1, 8), "y"), vec![8])] {
+        let parts = PageParts {
+            held_here: vec![TemporalHistory::Instances(recorded(1, &json!({})))],
+            answered: vec![answer(vec![in_dataset(level)])],
+            emptied: EmptiedEntity::Answered,
+            versions: Some(&versions),
+        };
+        let mut progress = CaptureProgress::after(BranchHistories::none());
+        let settled = reduced(&temporal, pass, parts, progress.others(pass)).await;
+        let documents: Vec<Vec<u32>> = settled.iter().map(|settled| days(&settled.document, LEVEL)).collect();
+        assert_eq!(documents, [stored]);
     }
 }
 
@@ -204,6 +240,7 @@ async fn branch_after(members: &Value, last_n: Option<u32>, pages: Vec<LevelPage
             held_here: part(held_here).map(TemporalHistory::Instances).into_iter().collect(),
             answered: progress.parts.take(&[identifier(1)], pass.settled),
             emptied: EmptiedEntity::LeftOut,
+            versions: None,
         };
         for settled in reduced(&temporal, pass, parts, progress.others(pass)).await {
             progress.captured.extend(settled.document.id().cloned());
@@ -253,6 +290,7 @@ async fn a_page_left_without_an_instance_of_a_stored_entity_is_not_written() {
             held_here: Vec::new(),
             answered: progress.parts.take(&[identifier(1)], pass.settled),
             emptied: EmptiedEntity::LeftOut,
+            versions: None,
         };
         let settled = reduced(&temporal, pass, parts, progress.others(pass)).await;
         for settled in &settled {

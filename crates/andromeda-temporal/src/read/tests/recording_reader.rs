@@ -2,6 +2,7 @@
 //! identifiers each page history read was asked for.
 
 use crate::{
+    append_intent::TemporalObservationIdentity,
     error::TemporalError,
     group_naming::GroupNaming,
     merged_instances::AnsweredInstances,
@@ -101,8 +102,9 @@ impl TemporalHistoryReader for RecordingReader {
         scope: &TemporalReadScope<'_>,
         compiled: &CompiledTemporalQuery,
         entity_ids: &[Identifier],
+        replaced: &[TemporalObservationIdentity],
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
-        self.broker.filter_leaf_truths(scope, compiled, entity_ids).await
+        self.broker.filter_leaf_truths(scope, compiled, entity_ids, replaced).await
     }
 
     async fn in_effect_scope(

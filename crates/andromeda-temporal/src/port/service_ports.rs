@@ -2,6 +2,7 @@
 
 use crate::port::{
     captured_history::CapturedHistory,
+    held_version_reader::HeldVersionReader,
     history_reader::TemporalHistoryReader,
     mutation_barrier::TemporalMutationBarrier,
     mutator::TemporalMutator,
@@ -21,6 +22,8 @@ pub struct TemporalServicePorts {
     pub entity_snapshots: Arc<dyn EntitySnapshotReader>,
     /// Temporal history reads.
     pub reader: Arc<dyn TemporalHistoryReader>,
+    /// The versions held of the instances other holders answered.
+    pub version_reader: Arc<dyn HeldVersionReader>,
     /// Ordering of an immediate mutation against deferred temporal work.
     pub mutation_barrier: Arc<dyn TemporalMutationBarrier>,
     /// Temporal history mutations.

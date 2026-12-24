@@ -1,16 +1,10 @@
 //! What this broker holds of the entity a distributed retrieval names (clause
 //! 5.7.3.4).
 
-use crate::temporal::{ProblemResponse, ResultInstanceExt, TemporalQueryParameters, retrieve_aggregation::RetrievalRound, whole_range_cut::WholeRangeCut};
+use crate::temporal::{ProblemResponse, ResultInstanceExt, TemporalQueryParameters, retrieve_aggregation::RetrievalRound};
 use andromeda_federation::outcome::ForwardedTemporalEntities;
-use andromeda_ngsi_ld_model::temporal::{
-    temporal_document::{TemporalDocument, held_versions::HeldVersions},
-    temporal_history::TemporalHistory,
-};
-use andromeda_ngsi_ld_query::{
-    projection::expanded_projection::ExpandedProjection,
-    temporal::{owed_instances::OwedInstances, source_answers::SourceAnswers},
-};
+use andromeda_ngsi_ld_model::temporal::{temporal_document::held_versions::HeldVersions, temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_query::{projection::expanded_projection::ExpandedProjection, temporal::source_answers::SourceAnswers};
 use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
 use andromeda_temporal::{error::TemporalError, merged_parts::LocalPart, service::TemporalRange};
 
@@ -71,22 +65,6 @@ fn may_be_judged_with_others(params: &TemporalQueryParameters, source_answers: S
 }
 
 impl RetrievalRound<'_> {
-    /// `local`, read again over the part of the window the page `cut` is of where its
-    /// aggregates reach past it: the next page counts what lies past the end of this
-    /// one alone.
-    ///
-    /// # Errors
-    ///
-    /// The failures of [`RetrievalRound::local_history`].
-    pub(super) async fn over_the_page(self, local: RetrievedLocalPart, cut: Option<&WholeRangeCut>) -> Result<RetrievedLocalPart, ProblemResponse> {
-        match (local, cut) {
-            (RetrievedLocalPart::Held(history), Some(cut)) if cut.is_passed_by(&history) => {
-                Ok(self.local_history(cut.params(), SourceAnswers::Held).await?.part)
-            }
-            (local, _) => Ok(local),
-        }
-    }
-
     /// The versions held here of the instances `answered`, what the sources answered, where the local part is in the entity as `local` says and may lack one.
     ///
     /// # Errors

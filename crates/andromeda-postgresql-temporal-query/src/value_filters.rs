@@ -126,9 +126,9 @@ pub(crate) fn windowed_instances(branch: &HistoryBranch, compiled: &CompiledTemp
         .build()
 }
 
-/// Whether one `GeoProperty` instance of the Evolution `of` names, inside
-/// the temporal window, meets the query's geo restriction (clause 4.10;
-/// clause 5.7.4.4 step S3); `None` when the query carries none.
+/// Whether one `GeoProperty` instance `window` reads meets the query's geo
+/// restriction (clause 4.10; clause 5.7.4.4 step S3); `None` when the query
+/// carries none.
 ///
 /// Every instance of the target `GeoProperty`, the default `location` and any
 /// named one alike, is a history row carrying a `value_geometry`, so the probe
@@ -143,25 +143,22 @@ pub(crate) fn windowed_instances(branch: &HistoryBranch, compiled: &CompiledTemp
 /// Returns [`RenderError::ReferenceGeometryEncoding`] or [`RenderError::Query`]
 /// exactly as the shared relation rendering does.
 pub(crate) fn temporal_geo_existential(
-    branch: &HistoryBranch,
+    window: &HistoryWindow,
     compiled: &CompiledTemporalQuery,
     names: &QueryNames,
-    of: &HistoryOf,
     reading: ReferenceReading,
 ) -> Result<Option<Condition>, RenderError> {
     let Some(geo) = &compiled.entities.geo else {
         return Ok(None);
     };
-    windowed_instances(branch, compiled, of)
-        .exists_geo(names.attributes.get_str(geo.geoproperty.as_str()), geo, reading)
-        .map(Some)
+    window.exists_geo(names.attributes.get_str(geo.geoproperty.as_str()), geo, reading).map(Some)
 }
 
 #[cfg(test)]
 mod tests {
     use crate::{
         split_filter_leaves::build_filter_leaf_truths,
-        value_filters::{stage1_evolution, temporal_geo_existential, value_filter_condition},
+        value_filters::{stage1_evolution, temporal_geo_existential, value_filter_condition, windowed_instances},
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry, positive_distance::PositiveDistance};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, temporal_format::TemporalFormat, time::date_time::NgsiLdDateTime, time_prop::TimeProp};
@@ -295,9 +292,14 @@ mod tests {
 
     /// The geo filter of `compiled` alone.
     fn geo_filter(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, names: &QueryNames) -> SelectStatement {
-        let condition = temporal_geo_existential(branch, compiled, names, &stage1_evolution(), ReferenceReading::Inline)
-            .expect("renders")
-            .expect("a geo query");
+        let condition = temporal_geo_existential(
+            &windowed_instances(branch, compiled, &stage1_evolution()),
+            compiled,
+            names,
+            ReferenceReading::Inline,
+        )
+        .expect("renders")
+        .expect("a geo query");
         Query::select().expr(Expr::val(1)).cond_where(condition).to_owned()
     }
 
@@ -350,7 +352,8 @@ mod tests {
 
     #[test]
     fn a_split_geo_leaf_compares_by_dictionary_key() {
-        let statement = build_filter_leaf_truths(&HistoryBranch::live_recorded(), &near(compiled(before_2030())), &vehicles(), &names()).expect("renders");
+        let statement =
+            build_filter_leaf_truths(&HistoryBranch::live_recorded(), &near(compiled(before_2030())), &vehicles(), &names(), None).expect("renders");
         assert_statement_snapshot!("value-filters-a-split-geo-leaf-compares-by-dictionary-key", statement);
     }
 
@@ -428,6 +431,7 @@ mod tests {
             &moved(near(rare_q(compiled(before_2030())))),
             &vehicles(),
             &names(),
+            None,
         )
         .expect("renders");
         assert_statement_snapshot!("value-filters-a-split-leaf-keeps-the-identifier", statement);

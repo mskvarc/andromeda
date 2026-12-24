@@ -6,8 +6,10 @@
 //! instances of every dataset of a merged entity, so the sources answer some of
 //! the others: every one of them for a filter, the latest of each listed
 //! attribute for the list. What they answered is narrowed here, once the filters
-//! and the list selected the entities. "Remove all Attributes without remaining
-//! Attribute instances" reads no Entity, so one left without any stays.
+//! and the list selected the entities. An answered instance this broker holds a
+//! later version of, in whichever dataset, has left before, as the parts were
+//! merged. "Remove all Attributes without remaining Attribute instances" reads no
+//! Entity, so one left without any stays.
 //!
 //! An aggregate is of the instances of one dataset, so an aggregate a source
 //! answered of another is left out whole.

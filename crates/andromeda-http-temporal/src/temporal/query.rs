@@ -111,6 +111,8 @@ mod undecided_parts;
 mod unread_here;
 /// Refusing a query for aggregates over an Attribute that was recorded nowhere.
 mod unrecorded_query;
+/// Looking up the versions held here of what the context sources answered.
+mod versions_beside;
 /// The query as the client wrote it, compiled once when a cursor or an Entity Map reads it.
 mod written_query;
 

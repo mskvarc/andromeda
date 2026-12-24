@@ -6,7 +6,7 @@ use crate::{
     intent_application::{intent_source::IntentSource, record_history_in_tx},
     merged_aggregation::{
         StagedWrites,
-        held_versions::take_out,
+        held_versions::{StagedRoles, take_out},
         staged_key,
         staging_statements::{stage_stream, staged_streams, temporary_schema},
     },
@@ -22,7 +22,7 @@ use crate::{
 use andromeda_context_commit::write_record::WriteRecord;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::TemporalHistoryRow;
-use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
+use andromeda_ngsi_ld_query::{dataset_selector::DatasetFilter, temporal::compiled::CompiledTemporalQuery};
 use andromeda_postgresql_attribute_instance::{name_keys::MentionedNames, name_resolution::resolve_mentioned};
 use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_postgresql_stored_values::dataset_key::DatasetKey;
@@ -40,8 +40,9 @@ type Grain = (AttributeName, Option<Identifier>);
 impl TemporalRepository {
     /// Settle `answered` with the copied local rows, take out the ones another
     /// version stands in place of, and stage the answered instances that stand
-    /// as `writes` says, the deletions of an attribute among them where it keys the
-    /// groups. Answers why an answered instance was left out, when one was.
+    /// as `writes` says: apart those that do not meet the restriction of `entity`,
+    /// and the deletions of an attribute that keys the groups. Answers why an
+    /// answered instance was left out, when one was.
     ///
     /// # Errors
     ///
@@ -58,10 +59,14 @@ impl TemporalRepository {
         if answered.is_empty() {
             return Ok(None);
         }
-        let apart = writes.apart.write_id().as_uuid();
+        let datasets = DatasetFilter::from_selectors(&compiled.instances.dataset_id_filter);
+        let roles = StagedRoles {
+            apart: writes.apart.write_id().as_uuid(),
+            datasets: &datasets,
+        };
         let (staged, held) = match entity.local {
             LocalPart::Excluded => (Vec::new(), Vec::new()),
-            LocalPart::Included | LocalPart::KeysAlone(_) => self.held_among_staged(tx, entity.entity_id, answered.sought(), apart).await?,
+            LocalPart::Included | LocalPart::KeysAlone(_) => self.held_among_staged(tx, entity.entity_id, answered.sought(), roles).await?,
         };
         let MergedInstances {
             displaced,
@@ -69,7 +74,7 @@ impl TemporalRepository {
             mut keys,
             deletions,
             refusal,
-        } = answered.settle(held, writes.joining.recorded_at());
+        } = answered.settle(held, entity.restriction, writes.joining.recorded_at());
         let keys_groups = |row: &TemporalHistoryRow| value_keys(compiled).any(|key| key.reading.attribute().as_str() == row.attribute_name.as_str());
         keys.extend(deletions.into_iter().filter(keys_groups));
         let keys = keys;

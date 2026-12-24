@@ -123,6 +123,11 @@ impl CaptureProgress {
         entities
     }
 
+    /// Whether this broker has a part of the entity `entity_id`, met so far.
+    pub(super) fn is_held_here(&self, entity_id: &Identifier) -> bool {
+        self.holders.is_here(entity_id)
+    }
+
     /// Take up a capture of `window` whose first pass settles `settled` of it,
     /// `last_n` being the query's where a source contributed to its result.
     ///

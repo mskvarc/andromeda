@@ -6,6 +6,7 @@ SELECT
   "ah"."write_id",
   "ah"."write_ordinal",
   "an"."name" AS "attribute_name",
+  "ah"."dataset_key",
   "ah"."observed_at",
   "ah"."modified_at",
   "ah"."generated_instance_id",
@@ -53,7 +54,8 @@ FROM
   ) AS "ah"
   JOIN "attribute_names" AS "an" ON "an"."attribute_name_key" = "ah"."attribute_name_key"
 WHERE
-  "ah"."observed_at" = ANY($2)
+  "ah"."attribute_name_key" = $2
+  AND "ah"."observed_at" = ANY($3)
 UNION ALL
 (
   SELECT
@@ -61,6 +63,7 @@ UNION ALL
     "ah"."write_id",
     "ah"."write_ordinal",
     "an"."name" AS "attribute_name",
+    "ah"."dataset_key",
     "ah"."observed_at",
     "ah"."modified_at",
     "ah"."generated_instance_id",
@@ -110,8 +113,12 @@ UNION ALL
   WHERE
     "ah"."observed_at" IS NULL
     AND "ah"."deleted_at" IS NULL
-    AND "ah"."created_at" = ANY($3)
+    AND (
+      "ah"."attribute_name_key" = $2
+      AND "ah"."created_at" = ANY($4)
+    )
 )
 1: String 'urn:ngsi-ld:Vehicle:1'
-2: Array ARRAY ['2030-01-01 08:00:00.000000 +00:00']
-3: Array ARRAY ['2030-01-01 09:00:00.000000 +00:00']
+2: Int 7
+3: Array ARRAY ['2030-01-01 08:00:00.000000 +00:00']
+4: Array ARRAY ['2030-01-01 09:00:00.000000 +00:00']

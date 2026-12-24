@@ -17,7 +17,7 @@ use andromeda_federation::{
     temporal_result::{SourceNarrowing, merge_temporal_query_results},
 };
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
+use andromeda_ngsi_ld_model::temporal::{temporal_document::held_versions::HeldVersions, temporal_history::TemporalHistory};
 use andromeda_temporal::error::TemporalError;
 use axum::http::Uri;
 
@@ -50,8 +50,8 @@ pub(crate) struct MergedTemporalHistory {
 /// instead of only filling gaps.
 ///
 /// What each source answered is narrowed to the window of `params` as it
-/// joins, and the instances of each merged entity are ordered by its time
-/// property.
+/// joins, without the instances `versions`, held here, stand in place of, and the
+/// instances of each merged entity are ordered by its time property.
 ///
 /// # Errors
 ///
@@ -65,6 +65,7 @@ pub(crate) fn merge_forwarded_history(
     forwarded: Option<ForwardedHistory>,
     filtering: SplitEntities,
     remote: RemoteParts,
+    versions: &HeldVersions,
     params: &TemporalQueryParameters,
     instance: &Uri,
 ) -> Result<MergedTemporalHistory, ProblemResponse> {
@@ -104,7 +105,10 @@ pub(crate) fn merge_forwarded_history(
     };
     let entities = match remote {
         RemoteParts::Merged => {
-            let narrowing = SourceNarrowing::of(params, filtering).map_err(TemporalError::from).with_instance(instance)?;
+            let narrowing = SourceNarrowing {
+                held: Some(versions),
+                ..SourceNarrowing::of(params, filtering).map_err(TemporalError::from).with_instance(instance)?
+            };
             merge_temporal_query_results(local_entities, sources, narrowing)
         }
         RemoteParts::RenderedApart => local_entities,

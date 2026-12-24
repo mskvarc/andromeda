@@ -41,7 +41,7 @@ pub struct MergedEntity<'e> {
     pub entity_types: &'e [EntityTypeName],
     /// Whether the store's own instances of it join the aggregation.
     pub local: LocalPart,
-    /// The rule its merged instances are kept by, where the filters and the `datasetId`s are applied after the merge; `None` where every holder narrows its own part before it.
+    /// The rule its merged instances are kept by, where the filters are applied after the merge; `None` where every holder narrows its own part by them before it.
     pub restriction: Option<EntityRestriction<'e>>,
 }
 

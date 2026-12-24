@@ -13,7 +13,7 @@ use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_postgresql_query::query_names::QueryNames;
 use andromeda_postgresql_seaquery::assert_statement_snapshot;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use andromeda_postgresql_temporal_query::merged_aggregation::{aggregated_instances, instances_to_merge};
+use andromeda_postgresql_temporal_query::merged_aggregation::instances_to_merge;
 use andromeda_temporal::{merged_parts::LocalPart, value_keys::KeyInstances};
 use chrono::{DateTime, Utc};
 use sea_query::{Alias, Condition, DynIden, InsertStatement, IntoIden};
@@ -71,7 +71,7 @@ type Joining = fn(&CompiledTemporalQuery, &QueryNames) -> Condition;
 /// apart.
 #[test]
 fn a_part_narrowed_on_its_own_joins_with_the_datasets_named() {
-    let copy = copied(None, LocalPart::Included, aggregated_instances, &[]).expect("a part is copied");
+    let copy = copied(None, LocalPart::Included, instances_to_merge, &[]).expect("a part is copied");
     assert_statement_snapshot!("copied-history-a-part-narrowed-on-its-own", copy);
 }
 
@@ -99,9 +99,9 @@ fn the_keys_of_the_groups_are_copied_from_before_the_window() {
 #[test]
 fn a_part_left_out_of_the_entity_keys_the_groups_alone() {
     let snapshot = Alias::new("snap_7").into_iden();
-    let copy = copied(Some(&snapshot), LocalPart::KeysAlone(KeyInstances::BeforeTheWindow), aggregated_instances, &[8]).expect("the keys are copied");
+    let copy = copied(Some(&snapshot), LocalPart::KeysAlone(KeyInstances::BeforeTheWindow), instances_to_merge, &[8]).expect("the keys are copied");
     assert_statement_snapshot!("copied-history-a-part-left-out-of-the-entity", copy);
     for (local, keys) in [(LocalPart::KeysAlone(KeyInstances::Every), &[][..]), (LocalPart::Excluded, &[8])] {
-        assert!(copied(None, local, aggregated_instances, keys).is_none(), "{local:?}");
+        assert!(copied(None, local, instances_to_merge, keys).is_none(), "{local:?}");
     }
 }

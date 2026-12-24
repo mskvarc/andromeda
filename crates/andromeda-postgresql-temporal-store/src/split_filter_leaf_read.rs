@@ -1,7 +1,7 @@
 //! Reading the truth of every leaf of a split temporal query's filters over
 //! the part of each contributed entity this store holds (clause 5.7.4.4).
 
-use crate::{error::TemporalStoreError, repo::TemporalRepository, stored_catalog_error::StoredCatalogError};
+use crate::{error::TemporalStoreError, held_version_read::rows_named, repo::TemporalRepository, stored_catalog_error::StoredCatalogError};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
     split_filter::{LeafTruths, SplitFilter},
@@ -10,14 +10,14 @@ use andromeda_ngsi_ld_query::{
 use andromeda_postgresql_query::history_source::HistoryBranch;
 use andromeda_postgresql_temporal_query::split_filter_leaves::{LEAF_TRUTHS_PLANNING, build_filter_leaf_truths};
 use andromeda_telemetry::statement::ObservedStatement;
-use andromeda_temporal::error::TemporalError;
+use andromeda_temporal::{append_intent::TemporalObservationIdentity, error::TemporalError};
 use sqlx::{Row, postgres::PgRow};
 use std::collections::HashMap;
 
 impl TemporalRepository {
     /// The truth of every leaf of the query's filters over the part of each
-    /// of `entity_ids` this store holds; an entity it holds no Temporal
-    /// Evolution of is absent.
+    /// of `entity_ids` this store holds, without the observations `replaced`
+    /// names; an entity it holds no Temporal Evolution of is absent.
     ///
     /// # Errors
     ///
@@ -28,13 +28,15 @@ impl TemporalRepository {
         branch: &HistoryBranch,
         compiled: &CompiledTemporalQuery,
         entity_ids: &[Identifier],
+        replaced: &[TemporalObservationIdentity],
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError> {
         let filter = SplitFilter::of(&compiled.entities);
         if entity_ids.is_empty() || filter.is_empty() {
             return Ok(HashMap::new());
         }
         let names = self.resolve_query_names(compiled).await?;
-        let statement = build_filter_leaf_truths(branch, compiled, entity_ids, &names).map_err(TemporalStoreError::Render)?;
+        let replaced = rows_named(replaced)?;
+        let statement = build_filter_leaf_truths(branch, compiled, entity_ids, &names, replaced.as_ref()).map_err(TemporalStoreError::Render)?;
         let rows = self
             .execute_temporal_query(ObservedStatement::TemporalSourceFilterEvaluation, &statement, LEAF_TRUTHS_PLANNING)
             .await?;

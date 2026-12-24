@@ -78,6 +78,8 @@ pub mod linked;
 /// The Scope this broker holds in force for each contributed entity when a
 /// split query's window opens.
 pub mod local_in_effect;
+/// The versions this broker holds of the instances its Context Sources answered.
+pub mod local_versions;
 /// Which instances an aggregate is of, where an entity has some here and some at the sources.
 pub mod merged_instances;
 /// The parts an entity held in more than one place is aggregated over.

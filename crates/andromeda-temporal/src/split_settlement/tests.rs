@@ -1,12 +1,15 @@
 use crate::{
     answered_fixture::answered,
+    append_intent::TemporalObservationIdentity,
     error::TemporalError,
     local_in_effect::LocalInEffect,
+    local_versions::HeldVersion,
     query_reading::QueryReading,
     remote_linked::{RemoteTemporalLinkedSource, TemporalLinkedWindow},
     split_settlement::{AnsweredParts, SplitSettlement},
     stub_broker::{StubBroker, admitted, live_target, service, service_over, uri},
 };
+use andromeda_context_commit::{write_id::WriteId, write_ordinal::WriteOrdinal};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{
     held::HeldIdentifiers,
@@ -48,6 +51,7 @@ use std::{
     num::{NonZeroU32, NonZeroUsize},
     sync::{Arc, Mutex},
 };
+use uuid::Uuid;
 
 const VEHICLE: &str = "urn:ngsi-ld:Vehicle:1";
 const PARKING: &str = "urn:ngsi-ld:Parking:1";
@@ -293,6 +297,53 @@ async fn a_version_another_source_replaced_selects_nothing() {
     ] {
         let expected: Vec<Identifier> = selected.then(|| uri(VEHICLE)).into_iter().collect();
         pretty_assertions::assert_eq!(retained(broker(), q, &parts, &[], &nothing).await, expected, "{q}");
+    }
+}
+
+/// The version of the `speed` named `a` of Vehicle 1 that this broker holds, observed
+/// at 12:10 and modified at `modified`.
+fn held_speed(modified: &str) -> HeldVersion {
+    HeldVersion::new(
+        (uri(VEHICLE), "https://example.com/speed".parse().expect("a valid attribute IRI")),
+        InstanceIdentity::Verbatim(uri("urn:ngsi-ld:Instance:a")),
+        (Some(at("2020-08-01T12:10:00Z")), Some(at(modified))),
+        TemporalObservationIdentity {
+            write_id: WriteId::from_uuid(Uuid::from_u128(1)),
+            ordinal: WriteOrdinal::at(0),
+        },
+    )
+    .expect("a version that reads")
+}
+
+/// Clauses 4.5.5.3 and 5.7.4.4: this broker holds an instance a source holds too, and
+/// the filters read the version modified last, whichever of the two has it. The store
+/// reads its own part, without the instance once the source has the later one.
+#[tokio::test]
+async fn a_version_replaced_here_or_at_a_source_selects_nothing() {
+    let nothing = LocalInEffect::default();
+    let answered_as = |value: u32| {
+        let instance = json!({
+            "type": "Property",
+            "value": value,
+            "observedAt": "2020-08-01T12:10:00Z",
+            "modifiedAt": "2020-08-01T12:20:00Z",
+            "instanceId": "urn:ngsi-ld:Instance:a"
+        });
+        vehicle_part(json!({"speed": [instance]}))
+    };
+    let (fast, slow) = (answered_as(60).await, answered_as(40).await);
+    for (case, answer, here, held, selected) in [
+        ("the 40 of the source replaces the 60 here", &slow, true, "2020-08-01T12:15:00Z", false),
+        ("the 60 of the source replaces the 40 here", &fast, false, "2020-08-01T12:15:00Z", true),
+        ("the 40 here replaces the 60 of the source", &fast, false, "2020-08-01T12:25:00Z", false),
+        ("the 60 here replaces the 40 of the source", &slow, true, "2020-08-01T12:25:00Z", true),
+    ] {
+        let broker = StubBroker::new([])
+            .judging(uri(VEHICLE), LeafTruths::from_vec(vec![here]))
+            .judging_without(uri(VEHICLE), LeafTruths::none(1))
+            .holding_versions(vec![held_speed(held)]);
+        let expected: Vec<Identifier> = selected.then(|| uri(VEHICLE)).into_iter().collect();
+        pretty_assertions::assert_eq!(retained(broker, ABOVE_50, &[answer], &[], &nothing).await, expected, "{case}");
     }
 }
 
@@ -701,8 +752,7 @@ fn a_settlement_drops_only_the_contributed_entities_it_did_not_retain() {
     let contributed = ContributedEntities::new([id("urn:ngsi-ld:Vehicle:1"), id("urn:ngsi-ld:Vehicle:2")], ContributedRendering::Local);
     let settlement = SplitSettlement {
         retained: [id("urn:ngsi-ld:Vehicle:2")].into_iter().collect(),
-        incomplete: Vec::new(),
-        narrowing: None,
+        ..SplitSettlement::default()
     };
     assert!(!settlement.keeps(&contributed, &id("urn:ngsi-ld:Vehicle:1")));
     assert!(settlement.keeps(&contributed, &id("urn:ngsi-ld:Vehicle:2")));

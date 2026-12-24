@@ -11,9 +11,12 @@
 //! requirement the Scope events inside the window. The clause 4.11 instance in
 //! effect when the window opens is the latest of its stream across every part,
 //! which no part decides alone, so it is read apart and judged once the parts
-//! are merged. A Query Term crossing a Relationship hop reads the linked
-//! entities this broker holds; the settlement judges it again in memory over
-//! the targets of every part.
+//! are merged. A Query Term crossing a Relationship hop holds of no part here:
+//! what it links to may be held elsewhere, in a later version too, so the
+//! settlement judges it in memory over the targets of every part.
+//!
+//! An instance another part has a later version of is none of the entity (clause
+//! 4.5.5.3), so the probes leave it out.
 //!
 //! The leaves are read for a list of identifiers over the catalogue, so each
 //! probe names the Evolution by its identifier.
@@ -46,7 +49,9 @@ pub const LEAF_TRUTHS_PLANNING: StatementPlanning = StatementPlanning::Cached;
 /// per leaf of the query's filters, in the order [`SplitFilter::leaves`]
 /// yields them.
 ///
-/// An identifier this broker holds no Temporal Evolution of has no row.
+/// An identifier this broker holds no Temporal Evolution of has no row. No leaf
+/// reads the instances `replaced` names, each a row of the `write_id` and the
+/// `write_ordinal` it was recorded by.
 ///
 /// # Errors
 ///
@@ -57,34 +62,26 @@ pub fn build_filter_leaf_truths(
     compiled: &CompiledTemporalQuery,
     entity_ids: &[Identifier],
     names: &QueryNames,
+    replaced: Option<&SelectStatement>,
 ) -> Result<SelectStatement, RenderError> {
-    let reading = ReferenceReading::under(LEAF_TRUTHS_PLANNING);
+    let of = HistoryOf::Entity(SeaExpr::col((E, Entities::Id)));
+    // clone: every probe of the window leaves the same instances out
+    let window = windowed_instances(branch, compiled, &of).without(replaced.cloned());
     let mut select = SelectStatement::new();
     select.column((E, Entities::Id)).from(entity_rows(branch, E));
     for (position, leaf) in SplitFilter::of(&compiled.entities).leaves().enumerate() {
-        select.expr_as(leaf_expression(branch, compiled, leaf, names, reading)?, Alias::new(format!("leaf_{position}")));
+        let holds = match leaf {
+            FilterLeaf::Term(term) if term.hops().is_empty() => q_filter::compile_term(term, &InstanceScan::History(&window), names).into(),
+            FilterLeaf::Term(_) => false_literal(),
+            FilterLeaf::Geo(_) => {
+                temporal_geo_existential(&window, compiled, names, ReferenceReading::under(LEAF_TRUTHS_PLANNING))?.map_or_else(false_literal, Into::into)
+            }
+            FilterLeaf::ScopeRequirement(pattern) => pattern_condition(pattern, &scope_history_target(branch, compiled, &of, WindowReach::Inside)),
+        };
+        select.expr_as(holds, Alias::new(format!("leaf_{position}")));
     }
     select.and_where(is_any_of(SeaExpr::col((E, Entities::Id)), entity_ids.iter().map(Identifier::to_string)));
     Ok(select.take())
-}
-
-/// One leaf rendered over the temporal entity `e` names.
-fn leaf_expression(
-    branch: &HistoryBranch,
-    compiled: &CompiledTemporalQuery,
-    leaf: FilterLeaf<'_>,
-    names: &QueryNames,
-    reading: ReferenceReading,
-) -> Result<SeaExpr, RenderError> {
-    let of = HistoryOf::Entity(SeaExpr::col((E, Entities::Id)));
-    match leaf {
-        FilterLeaf::Term(term) => {
-            let window = windowed_instances(branch, compiled, &of);
-            Ok(q_filter::compile_term(term, &InstanceScan::History(&window), names).into())
-        }
-        FilterLeaf::Geo(_) => Ok(temporal_geo_existential(branch, compiled, names, &of, reading)?.map_or_else(false_literal, Into::into)),
-        FilterLeaf::ScopeRequirement(pattern) => Ok(pattern_condition(pattern, &scope_history_target(branch, compiled, &of, WindowReach::Inside))),
-    }
 }
 
 #[cfg(test)]
@@ -110,6 +107,7 @@ mod tests {
     use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
+    use sea_query::{Expr as SeaExpr, Query};
 
     fn compiled(q: &str, geo: Option<CompiledGeoQuery>, scope: Option<&str>) -> CompiledTemporalQuery {
         CompiledTemporalQuery::builder()
@@ -170,7 +168,7 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
         );
         let compiled = compiled("\"https://example.com/speed\">50", Some(geo), Some("/Madrid"));
-        let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &speed_known()).expect("renders");
+        let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &speed_known(), None).expect("renders");
         assert_statement_snapshot!("split-filter-leaves-one-column-per-leaf-in-leaf-order", statement);
     }
 
@@ -185,16 +183,19 @@ mod tests {
             "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
         );
         let compiled = compiled("\"https://example.com/speed\">100", Some(geo), Some("/Madrid"));
-        let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &speed_known()).expect("renders");
+        let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &speed_known(), None).expect("renders");
         assert_statement_snapshot!("split-filter-leaves-a-split-leaf-reads-inside-the-window-only", statement);
     }
 
-    /// A hop leaf reads the local Relationship inside the window only, and
-    /// under the `temporal_linked_retrieval` extension it lands on the linked
-    /// entity's Temporal Evolution and reads its history over the same window.
+    /// What a Relationship links to can be held at any source, in a later version
+    /// than the one here, so no part held here decides a hop leaf.
     #[test]
-    fn a_hop_leaf_reads_inside_the_window_and_the_linked_history() {
-        let compiled = compiled("\"https://example.com/parkedIn\"{\"https://example.com/name\"}==\"Lot\"", None, None);
+    fn a_hop_leaf_holds_of_no_part_held_here() {
+        let compiled = compiled(
+            "\"https://example.com/parkedIn\"{\"https://example.com/name\"}==\"Lot\";\"https://example.com/name\"==\"Bay\"",
+            None,
+            None,
+        );
         let names = QueryNames {
             attributes: ResolvedNames::from_pairs([
                 (
@@ -206,8 +207,23 @@ mod tests {
             types: ResolvedNames::default(),
             ..QueryNames::default()
         };
-        let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &names).expect("renders");
-        assert_statement_snapshot!("split-filter-leaves-a-hop-leaf-reads-inside-the-window-and-the-linked-history", statement);
+        let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &names, None).expect("renders");
+        assert_statement_snapshot!("split-filter-leaves-a-hop-leaf-holds-of-no-part-held-here", statement);
+    }
+
+    /// Clause 4.5.5.3: an instance another part has a later version of is none of
+    /// the merged entity, so neither `q` nor the geo-query is judged by it.
+    #[test]
+    fn a_leaf_reads_no_instance_another_part_replaces() {
+        let geo = CompiledGeoQuery::new(
+            GeoRel::Within,
+            sonic_rs::from_value::<Geometry>(&sonic_rs::json!({"type": "Point", "coordinates": [1.0, 2.0]})).expect("point"),
+            "https://uri.etsi.org/ngsi-ld/location".parse().expect("valid attribute name"),
+        );
+        let compiled = compiled("\"https://example.com/speed\">50", Some(geo), None);
+        let replaced = Query::select().expr(SeaExpr::val("w")).expr(SeaExpr::val(3)).take();
+        let statement = build_filter_leaf_truths(&HistoryBranch::live_recorded(), &compiled, &ids(), &speed_known(), Some(&replaced)).expect("renders");
+        assert_statement_snapshot!("split-filter-leaves-a-leaf-reads-no-instance-another-part-replaces", statement);
     }
 
     /// Clause 5.7.4.4: the leaves of a split query judge the part held here,
@@ -216,7 +232,7 @@ mod tests {
     #[test]
     fn the_leaf_truths_read_the_union() {
         let compiled = compiled("\"https://example.com/speed\">50", None, Some("/Madrid"));
-        let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &speed_known()).expect("renders");
+        let statement = build_filter_leaf_truths(&HistoryBranch::live(), &compiled, &ids(), &speed_known(), None).expect("renders");
         assert_statement_snapshot!("split-filter-leaves-the-leaf-truths-read-the-union", statement);
     }
 }

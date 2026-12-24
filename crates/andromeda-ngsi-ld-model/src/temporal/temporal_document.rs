@@ -7,6 +7,8 @@
 //! whoever held it, and compacted once, under the client's context, when the
 //! answer is written.
 
+/// Which answered instances a version a store holds stands in place of.
+pub mod held_versions;
 /// The instances another holder answered, joining the ones held.
 mod joined_instances;
 /// Which instances `lastN` keeps, of an evolution held whole or read page after page.

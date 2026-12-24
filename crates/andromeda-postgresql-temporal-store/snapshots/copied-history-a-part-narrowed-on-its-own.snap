@@ -43,7 +43,6 @@ SELECT
           "ah"."observed_at" >= $1
           AND "ah"."observed_at" < $2
         )
-        AND "ah"."dataset_key" = ('')
       ) THEN "ah"."write_id"
       ELSE $3
     END
@@ -123,8 +122,8 @@ FROM
             FROM
               "temporal_append_intents" AS "pn"
             WHERE
-              "pn"."entity_id" = $5
-              AND 4 = ANY("pn"."entry_needs")
+              4 = ANY("pn"."entry_needs")
+              AND "pn"."entity_id" = $5
           )
         )
         OR (
@@ -241,6 +240,39 @@ FROM
           OR (
             "pe"."verbatim_instance_id" IS NULL
             AND (
+              (
+                NOT EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "temporal_append_intents" AS "pn"
+                  WHERE
+                    4 = ANY("pn"."entry_needs")
+                    AND "pn"."entity_id" = $7
+                )
+              )
+              OR (
+                NOT EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "temporal_append_entries" AS "pr"
+                  WHERE
+                    "pr"."entity_id" = $8
+                    AND "pr"."attribute_name_key" = "pe"."attribute_name_key"
+                    AND "pr"."verbatim_instance_id" IS NOT NULL
+                    AND "pr"."entry_kind" IN (1, 2)
+                    AND COALESCE(
+                      "pr"."generated_instance_id"::text,
+                      "pr"."verbatim_instance_id"
+                    ) = COALESCE(
+                      "pe"."generated_instance_id"::text,
+                      "pe"."verbatim_instance_id"
+                    )
+                )
+              )
+            )
+            AND (
               NOT EXISTS (
                 SELECT
                   1
@@ -254,14 +286,14 @@ FROM
             )
           )
         )
-        AND "pe"."entity_id" = $7
+        AND "pe"."entity_id" = $9
     )
   ) AS "ah"
   JOIN "pg_temp"."temporal_attribute_streams" AS "ts" ON "ts"."attribute_name_key" = "ah"."attribute_name_key"
   AND "ts"."dataset_key" = "ah"."dataset_key"
 WHERE
-  "ah"."observed_at" >= $8
-  AND "ah"."observed_at" < $9
+  "ah"."observed_at" >= $10
+  AND "ah"."observed_at" < $11
 1: ChronoDateTimeUtc '2030-01-01 06:00:00.000000 +00:00'
 2: ChronoDateTimeUtc '2030-01-01 12:00:00.000000 +00:00'
 3: Uuid '00000000-0000-0000-0000-000000000001'
@@ -269,5 +301,7 @@ WHERE
 5: String 'urn:ngsi-ld:Vehicle:1'
 6: String 'urn:ngsi-ld:Vehicle:1'
 7: String 'urn:ngsi-ld:Vehicle:1'
-8: ChronoDateTimeUtc '2030-01-01 06:00:00.000000 +00:00'
-9: ChronoDateTimeUtc '2030-01-01 12:00:00.000000 +00:00'
+8: String 'urn:ngsi-ld:Vehicle:1'
+9: String 'urn:ngsi-ld:Vehicle:1'
+10: ChronoDateTimeUtc '2030-01-01 06:00:00.000000 +00:00'
+11: ChronoDateTimeUtc '2030-01-01 12:00:00.000000 +00:00'

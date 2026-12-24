@@ -545,8 +545,7 @@ mod tests {
             ContributedEntities::new([identifier(1), identifier(2), identifier(3)], ContributedRendering::Local),
             SplitSettlement {
                 retained: [identifier(2), identifier(3)].into_iter().collect(),
-                incomplete: Vec::new(),
-                narrowing: None,
+                ..SplitSettlement::default()
             },
         );
 

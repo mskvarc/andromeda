@@ -31,7 +31,10 @@ use crate::{
 };
 use andromeda_federation::split_entities::SplitEntities;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::{snapshot::ExecutionResultDetails, temporal::temporal_history::TemporalHistory};
+use andromeda_ngsi_ld_model::{
+    snapshot::ExecutionResultDetails,
+    temporal::{temporal_document::held_versions::HeldVersions, temporal_history::TemporalHistory},
+};
 use andromeda_ngsi_ld_query::temporal::contributed_entities::{ContributedEntities, ContributedRendering};
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use andromeda_temporal::{
@@ -92,6 +95,13 @@ impl SplitVerdict {
     /// the filters.
     pub(super) const fn contributed(&self) -> &ContributedEntities {
         &self.contributed
+    }
+
+    /// The versions this broker holds of the instances the sources answered of the
+    /// entities the filters were decided over here; `None` where each holder
+    /// decides them.
+    pub(super) fn versions(&self) -> Option<&HeldVersions> {
+        (!self.contributed.is_empty()).then_some(&self.settlement.versions)
     }
 
     /// Whether the entity `entity_id` stays in the answer.
@@ -262,8 +272,7 @@ mod tests {
             ContributedEntities::new([id(1), id(2)], ContributedRendering::Local),
             SplitSettlement {
                 retained: [id(2)].into_iter().collect(),
-                incomplete: Vec::new(),
-                narrowing: None,
+                ..SplitSettlement::default()
             },
         );
         assert!(!verdict.keeps(&id(1)));

@@ -171,6 +171,8 @@ impl SnapshotExecutor {
                 held_here,
                 answered,
                 emptied: EmptiedEntity::Answered,
+                // A Scope event has no `instanceId` (clause 4.5.6).
+                versions: None,
             };
             let selection = PageSelection {
                 selected: &selected,

@@ -15,9 +15,10 @@ use andromeda_ngsi_ld_model::temporal::{
     TemporalHistoryRow,
     TemporalValue,
     evolution_instance::EvolutionInstance,
-    temporal_document::{MergeMode, TemporalDocument},
+    temporal_document::{MergeMode, TemporalDocument, held_versions::HeldVersions},
 };
 use andromeda_ngsi_ld_query::{
+    dataset_selector::DatasetFilter,
     projection::{expanded_projection::ExpandedProjection, returned_attributes::ReturnedAttributes},
     temporal::window::{TemporalWindow, TimeInterval},
 };
@@ -120,10 +121,19 @@ fn found(answered: &AnsweredInstances, rows: &[(TemporalHistoryRow, InstanceRole
 }
 
 /// The value, dataset and instant of each instance that is aggregated of a
-/// local part of `local` and what the sources `answered`.
-fn aggregated(local: &TemporalDocument, answers: &[TemporalDocument], window: TemporalWindow) -> Vec<String> {
+/// local part of `local` and what the sources `answered`, of the datasets `named`
+/// alone.
+fn aggregated(local: &TemporalDocument, answers: &[TemporalDocument], window: TemporalWindow, named: &DatasetFilter) -> Vec<String> {
     let answered = AnsweredInstances::within(answers.to_vec(), Vec::new(), window, &ReturnedAttributes::Every);
-    let rows: Vec<(TemporalHistoryRow, InstanceRole)> = rows_of(local).into_iter().map(|row| (row, InstanceRole::Aggregated)).collect();
+    let in_its_role = |row: TemporalHistoryRow| {
+        let role = if named.selects(row.dataset_id.as_ref()) {
+            InstanceRole::Aggregated
+        } else {
+            InstanceRole::OfAnotherDataset
+        };
+        (row, role)
+    };
+    let rows: Vec<(TemporalHistoryRow, InstanceRole)> = rows_of(local).into_iter().map(in_its_role).collect();
     let (positions, held) = found(&answered, &rows);
     let MergedInstances {
         displaced,
@@ -137,7 +147,7 @@ fn aggregated(local: &TemporalDocument, answers: &[TemporalDocument], window: Te
     let kept = rows
         .into_iter()
         .enumerate()
-        .filter(|(position, _)| !displaced.contains(position))
+        .filter(|(position, (_, role))| *role == InstanceRole::Aggregated && !displaced.contains(position))
         .map(|(_, (row, _))| row);
     summaries(kept.chain(aggregated))
 }
@@ -157,20 +167,28 @@ fn summary(row: &TemporalHistoryRow) -> String {
     format!("{number} in {:?} at {:?}, modified {:?}", row.dataset_id, row.observed_at, row.modified_at)
 }
 
-/// The instances a listing of the same parts has.
-fn listed(local: &TemporalDocument, answers: &[TemporalDocument], window: TemporalWindow) -> Vec<String> {
+/// The instances a listing of the same parts has: the part here lacks those of
+/// another dataset, whose versions the answers are settled with.
+fn listed(local: &TemporalDocument, answers: &[TemporalDocument], window: TemporalWindow, named: &DatasetFilter) -> Vec<String> {
     let mut merged = local.clone();
     merged.retain_within(window);
+    let entity_id = merged.id().expect("an identified entity").clone();
+    let mut versions = HeldVersions::default();
+    for (attribute_name, instance) in merged.instances() {
+        versions.add(&entity_id, attribute_name, instance);
+    }
+    merged.narrow_instances(|_, instance| named.selects(instance.dataset_id()));
     for answer in answers {
         let mut answer = answer.clone();
         answer.retain_within(window);
+        versions.settle(&mut answer);
         merged.merge(answer, MergeMode::Inclusive, window.timeproperty);
     }
     summaries(rows_of(&merged).into_iter())
 }
 
-/// Whatever this broker and two sources hold of one instance and its likes, the
-/// aggregate is of what the listing has.
+/// Whatever this broker and two sources hold of one instance and its likes, and
+/// whichever datasets a request names, the aggregate is of what the listing has.
 #[tokio::test]
 async fn an_aggregate_is_of_the_instances_a_listing_has() {
     let versions = [
@@ -198,6 +216,8 @@ async fn an_aggregate_is_of_the_instances_a_listing_has() {
                 .all(|(_, instance)| instance.instance_id().is_some() && instance.deleted_at().is_none())
         })
         .collect();
+    let of_a = DatasetFilter::NamedOnly(vec!["urn:ngsi-ld:Dataset:a".parse().expect("an identifier")]);
+    let datasets = [DatasetFilter::Unfiltered, DatasetFilter::DefaultOnly, of_a];
     let answers = || parts.iter().flat_map(|first| parts.iter().map(move |second| [first.clone(), second.clone()]));
     for window in [
         day(),
@@ -207,11 +227,14 @@ async fn an_aggregate_is_of_the_instances_a_listing_has() {
         for local in &here {
             let mut local = (*local).clone();
             local.retain_within(window);
-            for answers in answers() {
+            for (named, mut answers) in datasets.iter().flat_map(|named| answers().map(move |answers| (named, answers))) {
+                for answer in &mut answers {
+                    answer.narrow_instances(|_, instance| named.selects(instance.dataset_id()));
+                }
                 assert_eq!(
-                    aggregated(&local, &answers, window),
-                    listed(&local, &answers, window),
-                    "{local:?} beside {answers:?} on {window:?}"
+                    aggregated(&local, &answers, window, named),
+                    listed(&local, &answers, window, named),
+                    "{local:?} beside {answers:?} on {window:?} of {named:?}"
                 );
             }
         }
@@ -254,6 +277,20 @@ async fn a_version_before_the_window_of_a_shown_instance_keys_nothing() {
     let answer = part(&[], &[before]).await;
     let (displaced, aggregated, keys) = keyed_by(&[(inside, InstanceRole::Aggregated)], &[], &[answer]).await;
     assert_eq!((displaced, aggregated.len(), keys.len()), (Vec::new(), 0, 0));
+}
+
+/// The version of another dataset that stands keys the groups, and one a source
+/// answered of the named dataset that it stands in place of is not aggregated. A
+/// later one takes its place.
+#[tokio::test]
+async fn a_version_of_another_dataset_settles_the_answers_and_keys_the_groups() {
+    let (older, later) = (instance(Some("x"), 1, Some(13), 1), instance(Some("x"), 2, Some(14), 1));
+    for (held, answered, aggregated_there) in [(&later, &older, 0), (&older, &later, 1)] {
+        let answer = part(&[], slice::from_ref(answered)).await;
+        let held = in_dataset(held.clone(), "b");
+        let (displaced, aggregated, keys) = keyed_by(&[(held, InstanceRole::OfAnotherDataset)], &[answer], &[]).await;
+        assert_eq!((displaced.len(), aggregated.len(), keys.len()), (aggregated_there, aggregated_there, 0));
+    }
 }
 
 /// Among the instances that key the groups alone the later version stands, and

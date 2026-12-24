@@ -169,6 +169,7 @@ mod tests {
             &scope_query("/city/moved1"),
             &ids(&["urn:ngsi-ld:Sensor:000001"]),
             &sensor_names(),
+            None,
         )
         .expect("renders");
         assert_statement_snapshot!("scope-candidates-the-per-entity-scope-probe-never-states-the-partial-predicate-2", leaf);
