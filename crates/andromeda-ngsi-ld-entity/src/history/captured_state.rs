@@ -71,16 +71,21 @@ impl EndedInstances {
 /// What the current state of an entity a capture records the evolution of is made
 /// of.
 #[derive(Clone, Debug)]
-pub enum CapturedState {
+pub enum StateSource {
     /// What a query of the Snapshot retrieved of the entity itself.
     Retrieved,
-    /// The evolution.
-    FromHistory {
-        /// The deletions captured so far.
-        ended: EndedInstances,
-        /// When the capture began.
-        began_at: DateTime<Utc>,
-    },
+    /// The evolution, the deletions captured so far among it.
+    FromHistory(EndedInstances),
+}
+
+/// The current state of an entity a capture records the evolution of.
+#[derive(Clone, Debug)]
+pub struct CapturedState {
+    /// What it is made of.
+    pub source: StateSource,
+    /// When the capture began. An instant the Snapshot holds from then on is one the
+    /// capture gave for a time no holder answered.
+    pub began_at: DateTime<Utc>,
 }
 
 /// The current state of the entity `evolution` is captured of, `current` being the
@@ -104,13 +109,13 @@ pub fn fold_captured(
         Some(current) => current.clone(),
         None => new_entity(evolution)?,
     };
-    match state {
-        CapturedState::Retrieved => {}
-        CapturedState::FromHistory { ended, began_at } => {
+    match &state.source {
+        StateSource::Retrieved => {}
+        StateSource::FromHistory(ended) => {
             folded.types_mut().extend(evolution.types().iter().cloned());
             for (name, member) in evolution.attributes() {
                 for candidate in member.instances().iter().filter(|candidate| !expired(candidate, at)) {
-                    stand(&mut folded, name, candidate, ended, *began_at)?;
+                    stand(&mut folded, name, candidate, ended, state.began_at)?;
                 }
             }
         }
@@ -182,7 +187,7 @@ mod tests {
             written_value::{ValueSlot, WrittenValue},
         },
         entity_state::EntityState,
-        history::captured_state::{CapturedState, EndedInstances, fold_captured},
+        history::captured_state::{CapturedState, EndedInstances, StateSource, fold_captured},
         operation::speed_entity::{date_time, entity, instances, integer_of, name, number, property},
     };
     use andromeda_ngsi_ld_lexicon::{
@@ -242,8 +247,16 @@ mod tests {
     /// A state made of a history whose deletions are `ended`, of a capture that began
     /// at [`captured_at`].
     fn from_history(ended: EndedInstances) -> CapturedState {
-        CapturedState::FromHistory {
-            ended,
+        CapturedState {
+            source: StateSource::FromHistory(ended),
+            began_at: captured_at(),
+        }
+    }
+
+    /// A state a query of the same capture retrieved.
+    fn retrieved() -> CapturedState {
+        CapturedState {
+            source: StateSource::Retrieved,
             began_at: captured_at(),
         }
     }
@@ -314,7 +327,7 @@ mod tests {
         let mut held = property(number(5));
         held.set_modified_at(Some(recorded(3)));
         for state in [entity(vec![(V, instances(vec![(None, held)]))]), entity(Vec::new())] {
-            let folded = fold_captured(Some(&state), &history, &CapturedState::Retrieved, captured_at()).expect("foldable");
+            let folded = fold_captured(Some(&state), &history, &retrieved(), captured_at()).expect("foldable");
             assert_eq!(folded.map(|folded| values(&folded)), None);
         }
     }
@@ -330,7 +343,7 @@ mod tests {
             let folded = fold_captured(Some(&state), &history, captured, captured_at()).expect("foldable");
             folded.map(|folded| folded.types().iter().map(ToString::to_string).collect::<Vec<_>>())
         };
-        assert_eq!(types(&CapturedState::Retrieved), None);
+        assert_eq!(types(&retrieved()), None);
         let from_history = types(&from_history(EndedInstances::default())).expect("a type is added");
         assert!(from_history.iter().any(|name| name == "https://example.org/Former"), "{from_history:?}");
     }

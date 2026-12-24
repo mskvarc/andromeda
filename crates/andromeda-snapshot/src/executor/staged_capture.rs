@@ -26,6 +26,7 @@ use andromeda_context_commit::lease_holder::LeaseHolder;
 use andromeda_context_space::snapshot_target::SnapshotTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_model::snapshot::{ExecutionResultDetails, Snapshot};
+use chrono::Utc;
 use tracing::warn;
 
 /// A query of a Snapshot, by the list it is in and its index there.
@@ -115,6 +116,7 @@ impl SnapshotExecutor {
         held: &HeldFailures,
     ) -> Result<CaptureRound, SnapshotError> {
         let mut aggregate = ExecutionAggregate::default();
+        let began_at = Utc::now();
         let mut materialized_entities = MaterializedEntities::default();
         for (index, query) in snapshot.snapshot_queries.iter().flatten().enumerate() {
             let position = QueryPosition::Entity(index);
@@ -131,7 +133,7 @@ impl SnapshotExecutor {
             };
             aggregate.push_entity(detail);
         }
-        let mut histories = BranchHistories::beside(materialized_entities);
+        let mut histories = BranchHistories::beside(materialized_entities, began_at);
         for (index, query) in snapshot.snapshot_temporal_queries.iter().flatten().enumerate() {
             let position = QueryPosition::Temporal(index);
             let detail = match held.failure_of(position) {

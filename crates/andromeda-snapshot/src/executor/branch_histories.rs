@@ -23,13 +23,19 @@
 //! whose record of the instance came on a later page, nor does the identifier a holder
 //! gave carry any. What such a holder has alike beside is taken for the same instance.
 
-use crate::executor::{entity_holders::EntityHolders, materialized_entities::MaterializedEntities, merged_last_n::MergedLastN};
+use crate::executor::{entity_holders::EntityHolders, materialized_entities::MaterializedEntities, merged_last_n::MergedLastN, page_holders::PageHolders};
 use andromeda_context_space::snapshot_target::SnapshotTarget;
 use andromeda_ngsi_ld_entity::{
     document::instance_document::InstanceDocument,
-    history::captured_state::{CapturedState, EndedInstances},
+    history::captured_state::{CapturedState, EndedInstances, StateSource},
 };
-use andromeda_ngsi_ld_lexicon::{capture_mark::CaptureMark, identifier::Identifier, instance_identity::InstanceIdentity, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{
+    attribute_name::AttributeName,
+    capture_mark::{CaptureMark, HolderSet},
+    identifier::Identifier,
+    instance_identity::InstanceIdentity,
+    time_prop::TimeProp,
+};
 use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
 use andromeda_temporal::{
     error::TemporalError,
@@ -62,11 +68,11 @@ pub(super) struct BranchHistories {
 
 impl BranchHistories {
     /// The histories of a branch that holds none yet, beside the entities
-    /// `retrieved`.
-    pub(super) fn beside(retrieved: MaterializedEntities) -> BranchHistories {
+    /// `retrieved`, of a capture that began at `began_at`.
+    pub(super) fn beside(retrieved: MaterializedEntities, began_at: DateTime<Utc>) -> BranchHistories {
         BranchHistories {
             retrieved,
-            began_at: Utc::now(),
+            began_at,
             ended: HashMap::new(),
             mark: CaptureMark::draw(),
             stored: HashSet::new(),
@@ -88,22 +94,23 @@ impl BranchHistories {
     /// made of.
     pub(super) fn state_beside(&mut self, document: &TemporalDocument) -> CapturedState {
         let Some(entity_id) = document.id() else {
-            return self.state_from(EndedInstances::default());
+            return self.state_from(StateSource::FromHistory(EndedInstances::default()));
         };
         if self.retrieved.holds(entity_id) {
-            return CapturedState::Retrieved;
+            return self.state_from(StateSource::Retrieved);
         }
         for (name, instance) in document.axis_instances().filter(|(_, instance)| instance.deleted_at().is_some()) {
             // clone: the deletions are known by their entity past the page
             self.ended.entry(entity_id.clone()).or_default().note(name, instance);
         }
-        self.state_from(self.ended.get(entity_id).cloned().unwrap_or_default()) // clone: the write of the page owns what it reads
+        let ended = self.ended.get(entity_id).cloned().unwrap_or_default(); // clone: the write of the page owns what it reads
+        self.state_from(StateSource::FromHistory(ended))
     }
 
-    /// A current state made of a history whose deletions are `ended`.
-    const fn state_from(&self, ended: EndedInstances) -> CapturedState {
-        CapturedState::FromHistory {
-            ended,
+    /// A current state made of `source`.
+    const fn state_from(&self, source: StateSource) -> CapturedState {
+        CapturedState {
+            source,
             began_at: self.began_at,
         }
     }

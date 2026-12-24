@@ -22,6 +22,7 @@ use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     attempt_instant::AttemptInstant,
     change_event::ChangeEvent,
+    entity_dating::EntityDating,
     entity_mutation::EntityMutation,
     entity_record::EntityRecord,
     precondition::{AfterAttempt, Precondition, after_attempt},
@@ -38,6 +39,7 @@ use andromeda_entity::{
 };
 use andromeda_ngsi_ld_entity::history::current_state_fold::EvolutionOrigin;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
+use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use derive_more::{From, IsVariant};
 use std::{ops::ControlFlow, sync::Arc};
@@ -165,14 +167,15 @@ fn evolution_write(
 ) -> Result<EvolutionWrite, TemporalError> {
     let previous = current.map(|snapshot| &snapshot.state);
     let fold = evolution.current_state(previous.map(|state| &**state), now.get())?;
+    let dating = evolution.entity_dating(current.map(|snapshot| &snapshot.sys_attrs));
     let builder = AtomicWrite::builder()
         .entity_id(Arc::new(entity_id.clone()))
         .history(evolution.history())
-        .dating(evolution.entity_dating(current.map(|snapshot| &snapshot.sys_attrs)));
+        .dating(dating);
     match (current, fold) {
         (Some(snapshot), None) => Ok(EvolutionWrite {
             write: builder
-                .entity(EntityMutation::None)
+                .entity(redated(snapshot, dating)?)
                 .precondition(Precondition::UnchangedSince(snapshot.version))
                 .build(),
             events: Vec::new(),
@@ -215,6 +218,19 @@ fn evolution_write(
     }
 }
 
+/// What is written of the Entity of `snapshot`, whose state an evolution leaves as it
+/// is: nothing, unless `dating` gives it other times than it holds.
+fn redated(snapshot: &EntitySnapshot, dating: EntityDating) -> Result<EntityMutation, TemporalError> {
+    let holds = |times: EntitySystemTimes| {
+        times.created_at.is_none_or(|created_at| created_at == snapshot.sys_attrs.created_at)
+            && times.modified_at.is_none_or(|modified_at| modified_at == snapshot.sys_attrs.modified_at)
+    };
+    if dating.captured().is_none_or(holds) {
+        return Ok(EntityMutation::None);
+    }
+    Ok(EntityMutation::Update(EntityRecord::replacing(&snapshot.state, Arc::clone(&snapshot.state))?))
+}
+
 /// One attempt at committing a Temporal Evolution, and the in-process change
 /// events to publish once the store accepted it.
 struct EvolutionWrite {
@@ -254,7 +270,7 @@ mod tests {
         entity_state::EntityState,
         expanded_value::ExpandedValue,
         family_value::FamilyValue,
-        history::captured_state::{CapturedState, EndedInstances},
+        history::captured_state::{CapturedState, EndedInstances, StateSource},
         literal::LiteralValue,
         reads::attribute_change::AttributeChangeKind,
     };
@@ -267,7 +283,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_number::{JsonNumber, json_value::value_census::JsonValueLimit};
     use andromeda_ngsi_ld_representation::payload_budget::PayloadBudgetExceeded;
-    use chrono::{TimeZone, Utc};
+    use chrono::{DateTime, TimeZone, Utc};
     use indexmap::IndexMap;
     use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
     use std::{num::NonZeroUsize, sync::Arc};
@@ -416,8 +432,13 @@ mod tests {
 
     /// The state of a history without a deletion, of a capture that began in 2026.
     fn from_history() -> CapturedState {
-        CapturedState::FromHistory {
-            ended: EndedInstances::default(),
+        captured_from(StateSource::FromHistory(EndedInstances::default()))
+    }
+
+    /// The state made of `source` by a capture that began in 2026.
+    fn captured_from(source: StateSource) -> CapturedState {
+        CapturedState {
+            source,
             began_at: "2026-01-01T00:00:00Z".parse::<SystemInstant>().expect("a valid instant").get(),
         }
     }
@@ -430,7 +451,7 @@ mod tests {
         let captured = vehicle(&json!({SPEED: [instance(5, "2024-06-01T00:00:00Z")]}));
         let document = EntityDocument::from_slice(&sonic_rs::to_vec(&captured).expect("JSON")).expect("an evolution decodes");
         let current = standing();
-        for (state, changes) in [(CapturedState::Retrieved, false), (from_history(), true)] {
+        for (state, changes) in [(captured_from(StateSource::Retrieved), false), (from_history(), true)] {
             let history = TemporalDocument::new(document.clone(), EntitySystemTimes::default(), IndexMap::new());
             let evolution = WrittenEvolution::captured(history, state, CaptureMark::draw()).expect("an evolution the model admits");
             let notifier = ChangeNotifier::new(None, SubscriptionMatching::Absent);
@@ -448,6 +469,52 @@ mod tests {
             .write;
             pretty_assertions::assert_eq!(write.entity.record().is_some(), changes);
             pretty_assertions::assert_eq!(write.history.len(), 1);
+        }
+    }
+
+    /// Clause 4.8: a time the capture gave the Entity gives way to one a holder answers
+    /// with its evolution, though the evolution leaves the state as it is. An answered
+    /// one stays beside a state that was retrieved, and spans the answers otherwise.
+    #[test]
+    fn a_time_a_capture_gave_an_entity_gives_way_to_an_answered_one() {
+        let instant = |day: u32| Utc.with_ymd_and_hms(2024, 5, day, 0, 0, 0).single().expect("a valid instant");
+        let given = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 1).single().expect("a valid instant");
+        let times = |created_at: Option<DateTime<Utc>>, modified_at: Option<DateTime<Utc>>| EntitySystemTimes {
+            created_at,
+            modified_at,
+            deleted_at: None,
+        };
+        let from_history = || StateSource::FromHistory(EndedInstances::default());
+        for (source, held, answered, expected) in [
+            (from_history(), (given, given), (Some(2), Some(4)), (instant(2), instant(4))),
+            (StateSource::Retrieved, (given, given), (Some(2), Some(4)), (instant(2), instant(4))),
+            (from_history(), (instant(2), instant(4)), (None, None), (instant(2), instant(4))),
+            (from_history(), (instant(3), instant(4)), (Some(2), Some(5)), (instant(2), instant(5))),
+            (StateSource::Retrieved, (instant(3), instant(4)), (Some(2), Some(5)), (instant(3), instant(4))),
+            (from_history(), (given, given), (None, None), (given, given)),
+        ] {
+            let mut current = standing();
+            (current.sys_attrs.created_at, current.sys_attrs.modified_at) = held;
+            let answered = times(answered.0.map(instant), answered.1.map(instant));
+            let document = EntityDocument::from_slice(&sonic_rs::to_vec(&vehicle(&json!({}))).expect("JSON")).expect("an evolution decodes");
+            let history = TemporalDocument::new(document, answered, IndexMap::new());
+            let label = format!("{source:?}, {held:?}");
+            let evolution = WrittenEvolution::captured(history, captured_from(source), CaptureMark::draw()).expect("an evolution the model admits");
+            let notifier = ChangeNotifier::new(None, SubscriptionMatching::Absent);
+            let now = SystemInstant::new(Utc::now());
+            let write = evolution_write(
+                &notifier,
+                &ContextTarget::Live,
+                &entity_id(),
+                &evolution,
+                Some(&current),
+                now,
+                limit(usize::MAX),
+            )
+            .expect("the evolution folds")
+            .write;
+            pretty_assertions::assert_eq!(write.dating, EntityDating::Captured(times(Some(expected.0), Some(expected.1))), "{label}");
+            pretty_assertions::assert_eq!(write.entity.record().is_some(), held != expected, "{label}");
         }
     }
 

@@ -8,7 +8,9 @@
 //! entity and what the later query retrieved are then two versions of it. They
 //! merge as the versions of several holders do, so the branch holds what one
 //! query for all of it would have answered: every Attribute instance either has,
-//! the more current of two with one `datasetId`, every type and every Scope.
+//! the more current of two with one `datasetId`, every type and every Scope. An
+//! instance a source answered without its times says nothing of how current it is, so
+//! it gives way to one with them, whichever query came first.
 
 use crate::{
     error::{Recurrence, SnapshotError, entity_recurrence},
@@ -16,7 +18,7 @@ use crate::{
         SnapshotExecutor,
         captured_page::CapturedEntity,
         execution_failure::ExecutionFailure,
-        materialized_entities::MaterializedEntities,
+        materialized_entities::{AnsweredTimes, MaterializedEntities},
         page_outcome::PageOutcome,
         status::failure_detail,
     },
@@ -26,9 +28,13 @@ use andromeda_ngsi_ld_entity::{
     entity_state::EntityState,
     operation::{transient_versions::differentiate_transient_versions, version_merge::MergePolicy},
 };
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
+
+/// What an instance answered without a time is dated for the comparison with another
+/// version: before every instant.
+const BEFORE_ALL: DateTime<Utc> = DateTime::<Utc>::MIN_UTC;
 
 impl SnapshotExecutor {
     /// What is written of `retrieved`, entities of one page that `materialized`
@@ -87,22 +93,38 @@ impl SnapshotExecutor {
 /// discarded before it can stand over a valid one (clause 4.5.5.3).
 fn settled(held: Arc<EntityState>, retrieved: CapturedEntity, materialized: &MaterializedEntities, at: DateTime<Utc>) -> Option<CapturedEntity> {
     let answered = materialized.times_of(held.id());
-    let system_times = answered.spanning(retrieved.system_times);
+    let times = AnsweredTimes {
+        entity: answered.entity.spanning(retrieved.times.entity),
+        undated: answered.undated.or(retrieved.times.undated),
+    };
+    let before_all = SystemInstant::new(BEFORE_ALL);
     let mut merged = EntityState::clone(&held);
     let mut later = Arc::unwrap_or_clone(retrieved.state);
+    for (version, undated) in [(&mut merged, answered.undated), (&mut later, retrieved.times.undated)] {
+        if let Some(undated) = undated {
+            version.redate_attribute_instants(undated, before_all);
+        }
+    }
     differentiate_transient_versions([&mut merged, &mut later]);
     merged.remove_expired_instances(at);
     merged.merge_version(later, MergePolicy::Instances);
-    (system_times != answered || merged != *held).then(|| CapturedEntity {
+    if let Some(undated) = times.undated {
+        merged.redate_attribute_instants(before_all, undated);
+    }
+    (times.entity != answered.entity || merged != *held).then(|| CapturedEntity {
         state: Arc::new(merged),
-        system_times,
+        times,
         replaces: Some(held),
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::executor::{captured_page::CapturedEntity, materialized_entities::MaterializedEntities, retrieved_again::settled};
+    use crate::executor::{
+        captured_page::CapturedEntity,
+        materialized_entities::{AnsweredTimes, MaterializedEntities},
+        retrieved_again::settled,
+    };
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_lexicon::{
         attribute_name::AttributeName,
@@ -176,10 +198,10 @@ mod tests {
         }
     }
 
-    fn retrieved(state: Arc<EntityState>, system_times: EntitySystemTimes) -> CapturedEntity {
+    fn retrieved(state: Arc<EntityState>, entity: EntitySystemTimes) -> CapturedEntity {
         CapturedEntity {
             state,
-            system_times,
+            times: AnsweredTimes { entity, undated: None },
             replaces: None,
         }
     }
@@ -266,6 +288,46 @@ mod tests {
         assert_eq!(stored.expires_at().map(NgsiLdDateTime::get), Some(at(20)));
     }
 
+    /// Clause 4.5.5.3 orders two versions by the times their holders answered. One
+    /// without them, dated at its capture, gives way to one with them, whichever query
+    /// came first, and one alike is not stored again.
+    #[test]
+    fn an_instance_answered_without_times_gives_way_to_a_dated_one() {
+        let captured_at = |hour: u32| Some(SystemInstant::new(at(hour)));
+        let dated = |hour: u32| (vehicle(&[(SPEED, vec![property(3, hour, None)])]), None);
+        let undated = |value: i64, hour: u32| {
+            let mut state = EntityState::clone(&vehicle(&[(SPEED, vec![property(value, 0, None)])]));
+            for instant in [0, 1] {
+                state.redate_attribute_instants(SystemInstant::new(at(instant)), SystemInstant::new(at(hour)));
+            }
+            (Arc::new(state), captured_at(hour))
+        };
+        for ([first, second], kept) in [
+            ([dated(5), undated(9, 11)], None),
+            ([undated(9, 10), dated(5)], Some((3, 5))),
+            ([undated(9, 10), undated(9, 11)], None),
+            ([undated(9, 10), undated(4, 11)], None),
+        ] {
+            let mut materialized = MaterializedEntities::default();
+            let answered = AnsweredTimes {
+                undated: first.1,
+                ..AnsweredTimes::default()
+            };
+            materialized.store(vec![(first.0.id().clone(), answered)]);
+            let later = CapturedEntity {
+                state: second.0,
+                times: AnsweredTimes {
+                    undated: second.1,
+                    ..AnsweredTimes::default()
+                },
+                replaces: None,
+            };
+            let stored = settled(first.0, later, &materialized, at(12)).map(|stored| stored.state);
+            let expected = kept.map(|(value, hour)| vehicle(&[(SPEED, vec![property(value, hour, None)])]));
+            assert_eq!(stored, expected);
+        }
+    }
+
     /// Clause 4.8: the entity was entered at the earlier `createdAt` and modified
     /// last at the later `modifiedAt`, and a holder that knows neither says
     /// nothing, whichever query met it first.
@@ -278,9 +340,15 @@ mod tests {
         ] {
             for (earlier, later) in [(first, second), (second, first)] {
                 let mut materialized = MaterializedEntities::default();
-                materialized.store(vec![(entity.id().clone(), earlier)]);
+                materialized.store(vec![(
+                    entity.id().clone(),
+                    AnsweredTimes {
+                        entity: earlier,
+                        undated: None,
+                    },
+                )]);
                 let stored = settled(Arc::clone(&entity), retrieved(Arc::clone(&entity), later), &materialized, at(12));
-                assert_eq!(stored.map(|stored| stored.system_times), (earlier != spanning).then_some(spanning));
+                assert_eq!(stored.map(|stored| stored.times.entity), (earlier != spanning).then_some(spanning));
             }
         }
     }

@@ -54,6 +54,16 @@ impl EntityState {
     pub fn complete_attribute_instants(&mut self, at: SystemInstant) {
         complete_attributes(self.attributes_mut(), at);
     }
+
+    /// Have every attribute instance, at every depth, whose `createdAt` or
+    /// `modifiedAt` is `from` carry `to` instead, and leave the other times.
+    ///
+    /// Two versions of an entity are compared by the times their holders answered
+    /// (clause 4.5.5.3). An instant [`EntityState::complete_attribute_instants`] gave
+    /// is none, so it stands aside for the comparison.
+    pub fn redate_attribute_instants(&mut self, from: SystemInstant, to: SystemInstant) {
+        redate_attributes(self.attributes_mut(), from, to);
+    }
 }
 
 /// [`EntityState::complete_attribute_instants`] for `attributes`, copying only
@@ -69,6 +79,30 @@ fn complete_attributes(attributes: &mut Attributes, at: SystemInstant) {
             complete_attributes(instance.sub_attributes_mut(), at);
         }
     }
+}
+
+/// [`EntityState::redate_attribute_instants`] for `attributes`, copying only those
+/// that carry `from`.
+fn redate_attributes(attributes: &mut Attributes, from: SystemInstant, to: SystemInstant) {
+    let redated = |instant: Option<SystemInstant>| if instant == Some(from) { Some(to) } else { instant };
+    for (_, instances) in attributes.iter_shared_mut() {
+        if !carries(instances, from) {
+            continue;
+        }
+        for (_, instance) in Arc::make_mut(instances).iter_mut() {
+            instance.set_created_at(redated(instance.created_at()));
+            instance.set_modified_at(redated(instance.modified_at()));
+            redate_attributes(instance.sub_attributes_mut(), from, to);
+        }
+    }
+}
+
+/// Whether an instance of `instances`, at any depth, was created or modified at
+/// `instant`.
+fn carries(instances: &AttributeInstances, instant: SystemInstant) -> bool {
+    instances.iter().any(|(_, instance)| {
+        [instance.created_at(), instance.modified_at()].contains(&Some(instant)) || instance.sub_attributes().iter().any(|(_, held)| carries(held, instant))
+    })
 }
 
 /// Stamp every instance of `attributes`, the attributes `previous` held before
@@ -216,6 +250,36 @@ mod tests {
         let shared = Arc::clone(answered.attributes().get_shared(SPEED).expect("speed"));
         answered.complete_attribute_instants(at("2027-01-01T00:00:00Z"));
         assert!(Arc::ptr_eq(&shared, answered.attributes().get_shared(SPEED).expect("speed")));
+    }
+
+    /// The instant given for a time an instance lacked is told from the times it
+    /// came with at every depth, and nothing else is copied.
+    #[test]
+    fn an_instant_given_for_a_missing_time_is_taken_back_at_every_depth() {
+        let (retrieved, other) = (at("2026-01-01T00:00:00Z"), at("1970-01-01T00:00:00Z"));
+        let accuracy = stamped(2, "2020-01-01T00:00:00Z", "2020-02-01T00:00:00Z");
+        let speed = holding(property(number(1)), ACCURACY, holding(accuracy, METHOD, property(number(3))));
+        let mut answered = entity(vec![(SPEED, instances(vec![(None, speed)]))]);
+        answered.complete_attribute_instants(retrieved);
+        let completed = answered.clone();
+
+        answered.redate_attribute_instants(retrieved, other);
+
+        let stamps = [&[][..], &[ACCURACY], &[ACCURACY, METHOD]].map(|path| nested_stamps_of(&answered, path));
+        let text = |created_at: &str, modified_at: &str| (Some(created_at.to_owned()), Some(modified_at.to_owned()));
+        pretty_assertions::assert_eq!(
+            stamps,
+            [
+                text("1970-01-01T00:00:00Z", "1970-01-01T00:00:00Z"),
+                text("2020-01-01T00:00:00Z", "2020-02-01T00:00:00Z"),
+                text("1970-01-01T00:00:00Z", "1970-01-01T00:00:00Z"),
+            ]
+        );
+        let shared = Arc::clone(answered.attributes().get_shared(SPEED).expect("speed"));
+        answered.redate_attribute_instants(retrieved, other);
+        assert!(Arc::ptr_eq(&shared, answered.attributes().get_shared(SPEED).expect("speed")));
+        answered.redate_attribute_instants(other, retrieved);
+        pretty_assertions::assert_eq!(answered, completed);
     }
 
     /// `instance` stamped with the given times.

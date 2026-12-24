@@ -365,7 +365,7 @@ impl SnapshotExecutor {
             ledger.staging = Staging::Written;
         }
         // clone: the ledger keeps the identifiers once the entities move into the branch write
-        let stored = settled.iter().map(|entity| (entity.state.id().clone(), entity.system_times)).collect();
+        let stored = settled.iter().map(|entity| (entity.state.id().clone(), entity.times)).collect();
         let detail = self
             .persist_current_results(capture.branch, capture.snapshot_id, capture.index, settled)
             .await?;

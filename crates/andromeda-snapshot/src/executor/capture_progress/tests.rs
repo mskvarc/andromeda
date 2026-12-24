@@ -49,7 +49,7 @@ fn answered(numbers: &[u32]) -> ForwardedTemporalEntities {
 /// A capture that stored vehicle 1, holds an answer of vehicle 2 and of 3
 /// asked for beside the query, and was admitted with vehicle 4.
 fn progress() -> CaptureProgress {
-    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default()));
+    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default(), Utc::now()));
     progress.captured.insert(identifier(1));
     progress.parts.gather([answered(&[2])]);
     progress.selecting.gather([answered(&[3])]);
@@ -339,7 +339,7 @@ async fn captured_by(asked: &[Asked<'_>], here: &Holder, sources: &[Holder]) -> 
     let branch = Arc::new(Mutex::new(BranchInstances::default()));
     let temporal = holding(Arc::clone(&branch));
     let mut captured = Captured::default();
-    let mut histories = BranchHistories::beside(MaterializedEntities::default());
+    let mut histories = BranchHistories::beside(MaterializedEntities::default(), Utc::now());
     for asked in asked {
         let params = query(&temporal, asked.members, asked.last_n);
         let rig = Rig {
@@ -720,7 +720,7 @@ async fn the_current_of_two_versions_two_queries_retrieve_stays() {
         let branch = Arc::new(Mutex::new(BranchInstances::default()));
         let temporal = holding(Arc::clone(&branch));
         let params = query(&temporal, asked(1).members, None);
-        let mut histories = BranchHistories::beside(MaterializedEntities::default());
+        let mut histories = BranchHistories::beside(MaterializedEntities::default(), Utc::now());
         let mut taken = Captured::default();
         for holder in [first, second] {
             let here = Holder::of(vec![holder.clone()]);
@@ -737,6 +737,47 @@ async fn the_current_of_two_versions_two_queries_retrieve_stays() {
         let branch = branch.lock().expect("no test panics holding the branch");
         let stored: Vec<(u32, i64)> = branch.of(&identifier(1)).map(|(_, instance)| level(instance)).collect();
         assert_eq!(stored, [(14, 2)]);
+    }
+}
+
+/// An instance one holder answers without its times and another with them is stored
+/// with the answered ones, whichever query retrieves it first. Neither its
+/// `createdAt` nor its `modifiedAt` is of the capture then.
+#[tokio::test]
+async fn an_instance_retrieved_with_and_without_its_times_is_stored_with_them() {
+    // Two versions are one instance by the identifier alone.
+    let alike = property(3, 7);
+    let (older, x) = (named(property(1, 7), "x"), named(property(3, 7), "x"));
+    for (label, without, with) in [("unnamed", &alike, &alike), ("named", &x, &x), ("two versions", &older, &x)] {
+        let with = &modified(created(with.clone(), 8), 9);
+        for (first, second) in [(without, with), (with, without)] {
+            let branch = Arc::new(Mutex::new(BranchInstances::default()));
+            let temporal = holding(Arc::clone(&branch));
+            let members = json!({});
+            let params = query(&temporal, &members, None);
+            let mut histories = BranchHistories::beside(MaterializedEntities::default(), Utc::now());
+            let mut taken = Captured::default();
+            for source in [first, second] {
+                let rig = Rig {
+                    params: &params,
+                    window: TimeInterval::After(at(1)),
+                    temporal: &temporal,
+                    branch: &branch,
+                    here: &Holder::of(vec![]),
+                    captured: &mut taken,
+                };
+                histories = rig.capture(&[Holder::of(vec![source.clone()])], histories).await;
+            }
+            let branch = branch.lock().expect("no test panics holding the branch");
+            let stored: Vec<_> = branch
+                .of(&identifier(1))
+                .map(|(_, instance)| {
+                    let times = [instance.created_at(), instance.modified_at()].map(|instant| instant.map(|instant| instant.get().day()));
+                    (level(instance).1, times)
+                })
+                .collect();
+            assert_eq!(stored, [(3, [Some(8), Some(9)])], "{label}");
+        }
     }
 }
 

@@ -25,7 +25,7 @@ use andromeda_ngsi_ld_query::{
     },
 };
 use andromeda_temporal::{local_in_effect::LocalInEffect, query_reading::QueryReading, split_settlement::AnsweredParts};
-use chrono::Datelike;
+use chrono::{Datelike, Utc};
 use pretty_assertions::assert_eq;
 use sonic_rs::{JsonValueMutTrait, Value, json};
 use std::sync::{Arc, Mutex};
@@ -76,7 +76,7 @@ async fn stored(members: &Value, last_n: Option<u32>, truths: &[bool], (held_her
         emptied: EmptiedEntity::LeftOut,
         versions: None,
     };
-    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default()));
+    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default(), Utc::now()));
     progress.last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
     let pass = whole_pass(&params, &verdict);
     let settled = reduced(&temporal, pass, parts, progress.others(pass)).await;
@@ -134,7 +134,7 @@ async fn an_instance_held_here_in_a_later_version_of_another_dataset_is_not_stor
             emptied: EmptiedEntity::Answered,
             versions: Some(&versions),
         };
-        let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default()));
+        let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default(), Utc::now()));
         let settled = reduced(&temporal, pass, parts, progress.others(pass)).await;
         let documents: Vec<Vec<u32>> = settled.iter().map(|settled| days(&settled.document, LEVEL)).collect();
         assert_eq!(documents, [stored]);
@@ -229,7 +229,7 @@ async fn branch_after(members: &Value, last_n: Option<u32>, pages: Vec<LevelPage
     let branch = Arc::new(Mutex::new(BranchInstances::default()));
     let temporal = holding(Arc::clone(&branch));
     let params = query(&temporal, members, last_n);
-    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default()));
+    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default(), Utc::now()));
     progress.last_n = params.last_n.map(|last_n| MergedLastN::new(last_n, params.timeproperty_or_default()));
     let verdict = SplitVerdict::default();
     let pass = whole_pass(&params, &verdict);
@@ -282,7 +282,7 @@ async fn a_page_left_without_an_instance_of_a_stored_entity_is_not_written() {
     let params = query(&temporal, &json!({"timeproperty": "modifiedAt"}), None);
     let verdict = SplitVerdict::default();
     let pass = whole_pass(&params, &verdict);
-    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default()));
+    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default(), Utc::now()));
     let mut stored = Vec::new();
     for (value, day) in [(2, 20), (1, 11)] {
         let level = recorded(1, &json!({LEVEL: [named(modified(property(value, day), day), "x")]}));

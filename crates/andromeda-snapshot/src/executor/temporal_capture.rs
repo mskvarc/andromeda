@@ -92,6 +92,7 @@ use andromeda_ngsi_ld_query::{
     },
 };
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
+use chrono::Utc;
 use std::mem;
 use tracing::warn;
 
@@ -148,7 +149,7 @@ impl SnapshotExecutor {
         context: &ContextSpec,
         histories: &mut BranchHistories,
     ) -> Result<QueryCapture, SnapshotError> {
-        let mut progress = CaptureProgress::after(mem::replace(histories, BranchHistories::beside(MaterializedEntities::default())));
+        let mut progress = CaptureProgress::after(mem::replace(histories, BranchHistories::beside(MaterializedEntities::default(), Utc::now())));
         // Boxed: the round that captures every query would carry it inline.
         let detail = Box::pin(self.capture_temporal_result(branch, snapshot_id, query, index, context, &mut progress)).await?;
         // Every captured entity was handed to the staging branch with the page

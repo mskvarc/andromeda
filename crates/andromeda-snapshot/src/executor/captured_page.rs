@@ -23,6 +23,7 @@ use crate::{
         execution::entity_query_failure,
         execution_failure::ExecutionFailure,
         forwarded_capture::ForwardedCapture,
+        materialized_entities::AnsweredTimes,
         page_outcome::PageOutcome,
         status::failure_detail,
     },
@@ -31,6 +32,7 @@ use andromeda_entity::query::answer_list::AnswerList;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
+use andromeda_ngsi_ld_lexicon::time::system_instant::SystemInstant;
 use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
 use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelector, entity::compiled::CompiledEntityQuery};
 use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingExceeded;
@@ -69,9 +71,8 @@ pub(crate) struct CandidateEntity {
 pub(crate) struct CapturedEntity {
     /// Its state.
     pub(crate) state: Arc<EntityState>,
-    /// Its own clause 4.8 times, the instant of the capture for one its holders
-    /// left out.
-    pub(crate) system_times: EntitySystemTimes,
+    /// The clause 4.8 times its holders answered.
+    pub(crate) times: AnsweredTimes,
     /// The state the branch holds of it already, which this one takes the place
     /// of; `None` for an entity the branch doesn't hold.
     pub(crate) replaces: Option<Arc<EntityState>>,
@@ -220,13 +221,16 @@ fn branch_states(
         .map(|candidate| {
             let mut state = candidate.state;
             narrow_captured(&mut state, dataset_ids);
-            let state = match candidate.origin {
-                StateOrigin::Stored => state,
-                StateOrigin::Received => capture.written(state, captured_at)?,
+            let (state, undated) = match candidate.origin {
+                StateOrigin::Stored => (state, None),
+                StateOrigin::Received => (capture.written(state, captured_at)?, Some(SystemInstant::new(captured_at))),
             };
             Ok(CapturedEntity {
                 state: Arc::new(state),
-                system_times: candidate.system_times,
+                times: AnsweredTimes {
+                    entity: candidate.system_times,
+                    undated,
+                },
                 replaces: None,
             })
         })

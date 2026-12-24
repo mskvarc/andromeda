@@ -149,8 +149,8 @@ use sqlx::{Postgres, Transaction};
 /// Every other relation is written only for the entities whose anchor landed.
 /// The attribute instances are written as each entity's edit says
 /// ([`RowEdit`](crate::current_attribute::row_edit::RowEdit)): a staged row
-/// updates its stored grain (clause 4.5.5) in place, keeping its `createdAt`,
-/// or is inserted when the grain is new; a moved grain moves its row to the
+/// updates its stored grain (clause 4.5.5) in place, keeping its `createdAt` in
+/// the live context and taking the staged one in a Snapshot, or is inserted when the grain is new; a moved grain moves its row to the
 /// ordinal it carries, and each (Entity, attribute) removal group deletes the
 /// rows of its dataset keys; and an entity
 /// whose staged rows are every row it keeps, named in the overwritten list,

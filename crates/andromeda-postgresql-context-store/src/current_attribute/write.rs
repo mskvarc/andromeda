@@ -103,15 +103,23 @@ struct Restated;
 #[iden = "stored"]
 struct Stored;
 
-/// The columns a stored row takes from the row an update writes in its place:
-/// every written column but the grain it is matched by and `created_at`, which
-/// the stored row keeps (clause 4.8).
-fn rewritten_columns() -> impl Iterator<Item = CurrentAttributes> {
-    written_columns().filter(|column| {
-        !matches!(
-            column,
-            CurrentAttributes::AttributeNameKey | CurrentAttributes::DatasetKey | CurrentAttributes::CreatedAt
-        )
+/// The columns a stored row of `target` takes from the row an update writes in its
+/// place: every written column but the grain it is matched by and, in the live
+/// context, `created_at`, which the stored row keeps (clause 4.8).
+///
+/// In a Snapshot the row written has the `createdAt` to store. A capture enters
+/// nothing, so the instance that takes the place of another keeps the one its holder
+/// answered (clause 5.16.1.4), and a client's write states the one of the instance it
+/// modifies.
+fn rewritten_columns(target: &ContextTarget) -> impl Iterator<Item = CurrentAttributes> {
+    let created_at_stays = match target {
+        ContextTarget::Live => true,
+        ContextTarget::Snapshot(_) => false,
+    };
+    written_columns().filter(move |column| {
+        let is_grain = matches!(column, CurrentAttributes::AttributeNameKey | CurrentAttributes::DatasetKey);
+        let stays = created_at_stays && matches!(column, CurrentAttributes::CreatedAt);
+        !is_grain && !stays
     })
 }
 
@@ -171,8 +179,8 @@ fn insert_of(target: &ContextTarget, rows: SelectStatement) -> Result<InsertStat
 
 /// The stored grains (clause 4.5.5) an update rewrites, for every Entity
 /// `anchor` holds: each staged row's stored row updated in place with every
-/// staged column but its grain and `created_at`, its ordinal absolute or its
-/// stored one shifted and its `hoisted_geometry` kept where staged so, unless
+/// staged column but its grain and, in the live context, `created_at`
+/// ([`rewritten_columns`]), its ordinal absolute or its stored one shifted and its `hoisted_geometry` kept where staged so, unless
 /// it already holds them:
 /// `UPDATE current_attributes SET ordinal = COALESCE(restated.ordinal, current_attributes.ordinal + restated.shift), …
 /// FROM (SELECT anchor.entity_key, instances.…, instances.shift, instances.hoisted_kept FROM anchor JOIN instances ON instances.id = anchor.id OFFSET 0) AS restated
@@ -190,7 +198,7 @@ pub(crate) fn rewritten_rows(target: &ContextTarget, anchor: impl IntoIden) -> U
     staged.expr(Expr::col((Instances, PlacementColumn::Shift)));
     staged.expr(Expr::col((Instances, HoistedKept)));
     let restated = FencedRelation::new(staged, Restated);
-    let rewritten = rewritten_columns()
+    let rewritten = rewritten_columns(target)
         .map(|column| {
             let value = if matches!(column, CurrentAttributes::Ordinal) {
                 kept_ordinal(&restated)
@@ -389,7 +397,7 @@ mod tests {
         staged_removals::{RemovalArrays, StagedRemovals, with_removals_alias},
         write::{DroppedRows, added_rows, dropped_rows, inserted_rows, moved_rows, rewritten_rows, vanished_rows, with_dropped_using},
     };
-    use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
     use andromeda_postgresql_seaquery::{
         assert_statement_snapshot,
         externally_bound::ExternallyBound,
@@ -434,6 +442,18 @@ mod tests {
         assert_statement_snapshot!(
             "current-attribute-write-a-surviving-grain-is-rewritten-at-its-absolute-or-shifted-ordinal-through-a-probe-of-its-key",
             rewritten_rows(&ContextTarget::Live, anchor())
+        );
+    }
+
+    /// Clauses 4.8 and 5.16.1.4: retrieving an instance doesn't enter it, so one that
+    /// takes the place of another in a Snapshot brings its own `createdAt`.
+    #[test]
+    fn a_surviving_grain_of_a_snapshot_takes_the_created_at_of_the_instance_written() {
+        let key = SnapshotKey::try_from(5).expect("a positive key");
+        let id = "urn:ngsi-ld:Snapshot:s".parse().expect("a valid identifier");
+        assert_statement_snapshot!(
+            "current-attribute-write-a-surviving-grain-of-a-snapshot-takes-the-created-at-of-the-instance-written",
+            rewritten_rows(&ContextTarget::Snapshot(SnapshotTarget::staging(key, id)), anchor())
         );
     }
 

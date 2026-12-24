@@ -74,11 +74,16 @@ impl InstanceRecency {
     }
 
     /// Whether the instance these are the instants of gives way to another of the
-    /// same `instanceId`, whose instants are `other`: only to a more current one,
-    /// so of two the instants don't tell apart the one held already stays.
+    /// same `instanceId`, whose instants are `other`: to a more current one, and where
+    /// the instants leave that open, to one that says when it was modified if this one
+    /// doesn't. Of two they don't tell apart the one held already stays.
     #[must_use]
     pub fn gives_way_to(&self, other: &InstanceRecency) -> bool {
-        self.order(other) == Ordering::Less
+        match self.order(other) {
+            Ordering::Less => true,
+            Ordering::Equal => self.modified_at.is_none() && other.modified_at.is_some(),
+            Ordering::Greater => false,
+        }
     }
 }
 
@@ -151,6 +156,25 @@ mod tests {
         assert_eq!(observed.order(&unobserved), Ordering::Greater);
         assert_eq!(unobserved.order(&observed), Ordering::Less);
         assert_eq!(recency(None, None).order(&recency(Some(at("2020-01-01T00:00:00Z")), None)), Ordering::Less);
+    }
+
+    /// The instance that says when it was modified stands over one that doesn't,
+    /// whichever is held, and of two that say it alike the held one stays.
+    #[test]
+    fn a_held_instance_gives_way_to_a_dated_one_where_it_is_undated() {
+        let day = |day: u32| Some(at(&format!("2020-01-{day:02}T00:00:00Z")));
+        for (held, other, gives_way) in [
+            ((day(1), None), (day(1), day(2)), true),
+            ((day(1), day(2)), (day(1), None), false),
+            ((None, None), (None, day(2)), true),
+            ((day(3), None), (day(1), day(2)), false),
+            ((day(1), None), (day(1), None), false),
+            ((day(1), day(2)), (day(1), day(2)), false),
+            ((day(1), day(2)), (day(1), day(3)), true),
+        ] {
+            let of = |(observed_at, modified_at)| recency(observed_at, modified_at);
+            assert_eq!(of(held).gives_way_to(&of(other)), gives_way, "{held:?} beside {other:?}");
+        }
     }
 
     /// Two instances neither pair of instants tells apart is indeterminate.

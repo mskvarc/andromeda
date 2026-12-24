@@ -24,7 +24,7 @@ use andromeda_ngsi_ld_entity::{
     document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember},
     entity_state::EntityState,
     history::{
-        captured_state::{CapturedState, fold_captured},
+        captured_state::{CapturedState, StateSource, fold_captured},
         current_state_fold::{CurrentStateFoldError, EvolutionOrigin, fold_into_current_state},
     },
     refusal::EntityRefusal,
@@ -180,17 +180,38 @@ impl WrittenEvolution {
     }
 
     /// Who dates the current state of the Entity the evolution is recorded for,
-    /// `held` being the times it holds already. A capture leaves them: it
-    /// retrieves the Entity and modifies nothing.
+    /// `held` being the times it holds already. A capture moves none of those a
+    /// holder answered: it retrieves the Entity and modifies nothing. One it gave
+    /// itself, because no holder had answered it, gives way to the one the evolution
+    /// was answered with.
     pub(crate) fn entity_dating(&self, held: Option<&SysAttrsSnapshot>) -> EntityDating {
-        let Some(Capture { system_times, .. }) = &self.captured else {
+        let Some(Capture { system_times, state, .. }) = &self.captured else {
             return EntityDating::Commit;
         };
-        EntityDating::Captured(held.map_or(*system_times, |held| EntitySystemTimes {
+        let Some(held) = held else {
+            return EntityDating::Captured(*system_times);
+        };
+        let held = EntitySystemTimes {
             created_at: Some(held.created_at),
             modified_at: Some(held.modified_at),
             deleted_at: None,
-        }))
+        };
+        let is_answered = |instant: &DateTime<Utc>| *instant < state.began_at;
+        let answered = EntitySystemTimes {
+            created_at: held.created_at.filter(is_answered),
+            modified_at: held.modified_at.filter(is_answered),
+            deleted_at: None,
+        };
+        let evolution = EntitySystemTimes {
+            deleted_at: None,
+            ..*system_times
+        };
+        let times = match state.source {
+            // The times of an evolution are its own, and not those of the Entity.
+            StateSource::Retrieved => answered.or(evolution),
+            StateSource::FromHistory(_) => answered.spanning(evolution),
+        };
+        EntityDating::Captured(times.or(held))
     }
 
     /// The instances the evolution adds.
