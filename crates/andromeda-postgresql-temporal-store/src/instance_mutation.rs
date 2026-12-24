@@ -3,11 +3,11 @@
 use crate::{
     attribute_history_value::AttributeHistoryValue,
     error::TemporalStoreError,
+    history_lock::LockedHistory,
     history_members::{HistoryMembers, mention},
     history_value_columns::HistoryValueColumns,
     instance_statements::{
         InstanceReplacement,
-        attribute_stream_keys_statement,
         delete_instance_statement,
         grow_stream_buckets_statement,
         grow_stream_extent_statement,
@@ -18,7 +18,7 @@ use crate::{
         update_instance_statement,
     },
     repo::TemporalRepository,
-    stream_shape_pruning::{lock_stream_evolutions, prune_stream_shapes},
+    stream_shape_pruning::prune_stream_shapes,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{
@@ -41,13 +41,11 @@ use andromeda_postgresql_seaquery::{
 };
 use andromeda_postgresql_stored_values::{
     attribute_kind_code::stored_attribute_kind,
-    attribute_name_key::AttributeNameKey,
     entity_type_name_key::EntityTypeNameKey,
     stored_unit_code::stored_unit_code,
 };
 use andromeda_temporal::{observed_instance::ObservedInstance, temporal_not_found_reason::TemporalNotFoundReason};
 use chrono::{DateTime, Utc};
-use sqlx::PgConnection;
 
 impl TemporalRepository {
     /// Replace one attribute instance with the observation `replacement`
@@ -79,23 +77,25 @@ impl TemporalRepository {
     ) -> Result<(), TemporalStoreError> {
         // An attribute no write ever recorded holds no instance.
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
-            return Err(TemporalStoreError::NotFound(instance_not_found(instance)));
+            return Err(instance_not_found(instance));
         };
         let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
         let schema = schema_iden(target);
-        let stream_keys = attribute_stream_keys(&mut tx, target, entity_id, attribute).await?;
-        lock_stream_evolutions(&mut tx, schema.as_ref(), &stream_keys).await?;
+        let history = LockedHistory::of(&mut tx, schema.as_ref(), entity_id)
+            .await?
+            .ok_or_else(|| instance_not_found(instance))?;
+        let stream_keys = history.attribute_streams(&mut tx, schema.as_ref(), attribute).await?;
         let deleted = delete_instance_statement(instance, target, &stream_keys)
             .to_query()
             .execute(&mut *tx)
             .await?
             .rows_affected();
         if deleted == 0 {
-            return Err(TemporalStoreError::NotFound(instance_not_found(instance)));
+            return Err(instance_not_found(instance));
         }
         // The row does not tell whether a write supplied its `instanceId`, so
         // the claim that write staked is released by the identifier itself.
-        release_instance_claim_statement(target, instance, entity_id, attribute)
+        release_instance_claim_statement(target, instance, history.key(), attribute)
             .to_query()
             .execute(&mut *tx)
             .await?;
@@ -115,7 +115,7 @@ impl TemporalRepository {
         state: UpdateInstanceState<'_>,
     ) -> Result<(), TemporalStoreError> {
         let Some(attribute) = self.attribute_key(attribute_name).await? else {
-            return Err(TemporalStoreError::NotFound(instance_not_found(instance)));
+            return Err(instance_not_found(instance));
         };
         let mut tx = begin_idle(&self.pool, &TransactionStart::default()).await?;
         let mut mentioned = MentionedNames::default();
@@ -142,8 +142,10 @@ impl TemporalRepository {
             .collect::<Result<Vec<_>, EwkbError>>()?;
         let object_type_keys: Vec<i32> = object_type_keys.into_iter().map(EntityTypeNameKey::get).collect();
         let schema = schema_iden(target);
-        let stream_keys = attribute_stream_keys(&mut tx, target, entity_id, attribute).await?;
-        lock_stream_evolutions(&mut tx, schema.as_ref(), &stream_keys).await?;
+        let history = LockedHistory::of(&mut tx, schema.as_ref(), entity_id)
+            .await?
+            .ok_or_else(|| instance_not_found(instance))?;
+        let stream_keys = history.attribute_streams(&mut tx, schema.as_ref(), attribute).await?;
         let mut external = StatementArguments::default();
         let sub_attributes = external.external((!elements.is_empty()).then_some(elements)).expr();
         let number = external.external(columns.value_number.as_ref()).expr();
@@ -160,7 +162,7 @@ impl TemporalRepository {
         let update = update_instance_statement(instance, target, &stream_keys, replacement, sub_attributes);
         let modified: Vec<i64> = ExternallyBound::new(update, external).into_query_scalar().fetch_all(&mut *tx).await?;
         if modified.is_empty() {
-            return Err(TemporalStoreError::NotFound(instance_not_found(instance)));
+            return Err(instance_not_found(instance));
         }
         if let Some(extent) = columns.value_geometry_reach.as_ref().or(columns.value_geometry.as_ref()) {
             grow_stream_extent_statement(target, &modified, extent.as_bytes())
@@ -202,25 +204,11 @@ impl TemporalRepository {
     }
 }
 
-/// The stream keys of `entity_id`'s attribute keyed `attribute`, which the
-/// instance statements bind as values.
-async fn attribute_stream_keys(
-    connection: &mut PgConnection,
-    target: &ContextTarget,
-    entity_id: &Identifier,
-    attribute: AttributeNameKey,
-) -> Result<Vec<i64>, TemporalStoreError> {
-    Ok(attribute_stream_keys_statement(target, entity_id, attribute)
-        .to_query_scalar()
-        .fetch_all(connection)
-        .await?)
-}
-
 /// Report an instance the addressed attribute does not hold.
-fn instance_not_found(instance: &InstanceIdentity) -> TemporalNotFoundReason {
-    TemporalNotFoundReason::AttributeInstance {
+fn instance_not_found(instance: &InstanceIdentity) -> TemporalStoreError {
+    TemporalStoreError::NotFound(TemporalNotFoundReason::AttributeInstance {
         instance: instance.clone(), // clone: the error outlives the borrowed instance identity it names.
-    }
+    })
 }
 
 /// What one replacement writes, borrowed from the observation it records.

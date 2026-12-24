@@ -61,24 +61,6 @@ struct Kept;
 /// waits for a short transaction.
 const RETENTION_PRUNE_BATCH: u64 = 500;
 
-/// Lock the Temporal Evolution of every stream `stream_keys` names, in key
-/// order, until the transaction ends.
-///
-/// A path that also releases an instance claim takes it before anything else:
-/// a write replacing that instance holds its evolution lock while it waits on
-/// the claim, so taking the lock after the claim would deadlock against it.
-///
-/// # Errors
-///
-/// Returns [`TemporalStoreError::Database`] when the statement fails.
-pub(crate) async fn lock_stream_evolutions(connection: &mut PgConnection, schema: Option<&DynIden>, stream_keys: &[i64]) -> Result<(), TemporalStoreError> {
-    if stream_keys.is_empty() {
-        return Ok(());
-    }
-    evolution_lock_statement(schema, stream_keys).to_query().execute(connection).await?;
-    Ok(())
-}
-
 /// Lock the Temporal Evolutions of `stream_keys`, then clear from their masks
 /// every combination of family and shape no instance of the stream carries
 /// any longer, returning how many masks lost one.
@@ -90,7 +72,7 @@ pub(crate) async fn prune_stream_shapes(connection: &mut PgConnection, schema: O
     if stream_keys.is_empty() {
         return Ok(0);
     }
-    lock_stream_evolutions(&mut *connection, schema, stream_keys).await?;
+    evolution_lock_statement(schema, stream_keys).to_query().execute(&mut *connection).await?;
     Ok(prune_statement(schema, stream_keys).to_query().execute(connection).await?.rows_affected())
 }
 

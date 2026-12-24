@@ -38,7 +38,7 @@ use andromeda_postgresql_seaquery::{
     postgis::{repaired_when_invalid, st_envelope, st_geom_from_ewkb},
 };
 use andromeda_postgresql_stored_form::evolution_horizon::horizon_of;
-use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_key::EntityKey};
 use andromeda_postgresql_temporal_query::alias::{Ah, S, Te};
 use chrono::{DateTime, Utc};
 use sea_query::{
@@ -92,11 +92,6 @@ fn attribute_streams_query(target: &ContextTarget, entity_id: &Identifier, attri
         .to_owned()
 }
 
-/// The stream keys of one entity's attribute.
-pub(crate) fn attribute_stream_keys_statement(target: &ContextTarget, entity_id: &Identifier, attribute: AttributeNameKey) -> SelectStatement {
-    attribute_streams_query(target, entity_id, attribute)
-}
-
 /// Whether the history row is in one of the resolved streams the instance is
 /// sought in.
 fn within_resolved_streams(stream_keys: &[i64]) -> SimpleExpr {
@@ -120,25 +115,18 @@ pub(crate) fn delete_instance_statement(instance: &InstanceIdentity, target: &Co
 /// whether its write supplied it, so the statement removes nothing for an
 /// instance the broker named.
 ///
-/// The claim names its attribute by dictionary key; the entity is resolved
-/// through a correlated `EXISTS`, since sea-query has no `DELETE … USING`.
+/// The claim is found by the whole of its primary key.
 pub(crate) fn release_instance_claim_statement(
     target: &ContextTarget,
     instance: &InstanceIdentity,
-    entity_id: &Identifier,
+    entity_key: EntityKey,
     attribute: AttributeNameKey,
 ) -> DeleteStatement {
-    let entity_scope = Query::select()
-        .expr(int_literal(1))
-        .from(table_of(target, Entities::Table).alias(Te))
-        .and_where(Expr::col((Te, Entities::EntityKey)).equals((AttributeHistoryInstanceClaims::Table, AttributeHistoryInstanceClaims::EntityKey)))
-        .and_where(Expr::col((Te, Entities::Id)).eq(entity_id.as_str()))
-        .to_owned();
     Query::delete()
         .from_table(table_of(target, AttributeHistoryInstanceClaims::Table))
-        .and_where(Expr::col(AttributeHistoryInstanceClaims::VerbatimInstanceId).eq(instance.rendered().to_string()))
-        .and_where(Expr::exists(entity_scope))
+        .and_where(Expr::col(AttributeHistoryInstanceClaims::EntityKey).eq(entity_key.get()))
         .and_where(Expr::col(AttributeHistoryInstanceClaims::AttributeNameKey).eq(attribute.get()))
+        .and_where(Expr::col(AttributeHistoryInstanceClaims::VerbatimInstanceId).eq(instance.rendered().to_string()))
         .to_owned()
 }
 
@@ -335,7 +323,6 @@ mod tests {
         history_value_columns::HistoryValueColumns,
         instance_statements::{
             InstanceReplacement,
-            attribute_stream_keys_statement,
             delete_instance_statement,
             grow_stream_buckets_statement,
             grow_stream_extent_statement,
@@ -351,7 +338,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, instance_identity::InstanceIdentity};
     use andromeda_postgresql_attribute_instance::stored_value::StoredValue;
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
-    use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
+    use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_key::EntityKey};
     use pretty_assertions::assert_eq;
     use sea_query::{Expr, PostgresQueryBuilder};
     use uuid::Uuid;
@@ -494,18 +481,6 @@ mod tests {
     }
 
     #[test]
-    fn the_stream_keys_are_resolved_from_the_named_entity_and_attribute() {
-        let (statement, values) = attribute_stream_keys_statement(&ContextTarget::Live, &entity(), AttributeNameKey::from(7)).build(PostgresQueryBuilder);
-        assert!(
-            statement.starts_with(r#"SELECT "s"."stream_key" FROM "temporal_attribute_streams" AS "s""#),
-            "{statement}"
-        );
-        assert!(statement.contains(r#""te"."id" = $1"#), "{statement}");
-        assert!(statement.contains(r#""s"."attribute_name_key" = $2"#), "{statement}");
-        assert_eq!(values.0.len(), 2);
-    }
-
-    #[test]
     fn a_modification_or_deletion_is_confined_to_the_resolved_streams_as_bound_values() {
         for instance in identities() {
             for statement in [
@@ -582,7 +557,12 @@ mod tests {
                     "instance-statements-a-deletion-releases-the-claim-of-an-instance-by-its-identifier-as-text-{}",
                     index + 1
                 ),
-                release_instance_claim_statement(&ContextTarget::Live, instance, &entity(), AttributeNameKey::from(7))
+                release_instance_claim_statement(
+                    &ContextTarget::Live,
+                    instance,
+                    EntityKey::try_from(5).expect("a positive key"),
+                    AttributeNameKey::from(7)
+                )
             );
         }
     }

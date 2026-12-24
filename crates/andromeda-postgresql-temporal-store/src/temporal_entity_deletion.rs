@@ -31,9 +31,9 @@
 use crate::{
     error::TemporalStoreError,
     evolution_vacancy::evolution_vacancy_statement,
+    history_lock::LockedHistory,
     history_removal::{remove_scope_history, remove_stream_history},
     repo::TemporalRepository,
-    stored_catalog_error::StoredCatalogError,
     stream_census::counted_stream_removal,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -51,7 +51,7 @@ use andromeda_postgresql_stored_form::entity_sides::holds_evolution;
 use andromeda_postgresql_stored_values::entity_key::EntityKey;
 use andromeda_postgresql_temporal_query::alias::{Ah, S, Te};
 use andromeda_temporal::temporal_not_found_reason::TemporalNotFoundReason;
-use sea_query::{DeleteStatement, DynIden, Expr, ExprTrait, Iden, JoinType, LockType, Query, QueryStatementBuilder, SelectStatement, SimpleExpr};
+use sea_query::{DeleteStatement, DynIden, Expr, ExprTrait, Iden, JoinType, Query, QueryStatementBuilder, SelectStatement, SimpleExpr};
 use sqlx::{Postgres, Row, Transaction, postgres::PgRow};
 
 /// The `scope_history` alias in the orphan audit.
@@ -187,41 +187,23 @@ fn deleted_branch(target: &ContextTarget) -> HistoryBranch {
 /// history for the Entity before the lock was granted has committed.
 async fn locate_temporal_entity(tx: &mut Transaction<'_, Postgres>, branch: &HistoryBranch, entity_id: &Identifier) -> Result<EntityKey, TemporalStoreError> {
     let not_found = || TemporalStoreError::NotFound(TemporalNotFoundReason::Entity { id: entity_id.clone() }); // clone: the error outlives the borrowed entity identifier it names.
-    let located = lock_identity_row_statement(branch.schema(), entity_id.as_str())
-        .to_query()
-        .fetch_optional(&mut **tx)
-        .await?;
-    let Some(row) = located else {
-        return Err(not_found());
-    };
-    let stored: i64 = row.try_get(Iden::to_string(&Entities::EntityKey).as_str())?;
-    let holds: bool = visible_evolution_statement(branch, stored).to_query_scalar().fetch_one(&mut **tx).await?;
+    let entity_key = LockedHistory::of(&mut *tx, branch.schema(), entity_id).await?.ok_or_else(not_found)?.key();
+    let holds: bool = visible_evolution_statement(branch, entity_key).to_query_scalar().fetch_one(&mut **tx).await?;
     if !holds {
         return Err(not_found());
     }
-    Ok(EntityKey::try_from(stored).map_err(StoredCatalogError::EntityKey)?)
-}
-
-/// Lock the identity row of the addressed Entity before anything is judged or
-/// removed.
-fn lock_identity_row_statement(schema: Option<&DynIden>, id: &str) -> SelectStatement {
-    Query::select()
-        .column(Entities::EntityKey)
-        .from(qualified(schema, Entities::Table))
-        .and_where(Expr::col(Entities::Id).eq(id))
-        .lock(LockType::Update)
-        .to_owned()
+    Ok(entity_key)
 }
 
 /// Whether the locked identity row holds a Temporal Evolution a read of
 /// `branch` sees. Clause 5.6.16 addresses an Entity's Temporal Evolution: a
 /// row holding a current state alone, or queued history stating no type, is
 /// not one.
-fn visible_evolution_statement(branch: &HistoryBranch, entity_key: i64) -> SelectStatement {
+fn visible_evolution_statement(branch: &HistoryBranch, entity_key: EntityKey) -> SelectStatement {
     Query::select()
         .expr(holds_visible_evolution(branch, Entities::Table))
         .from(qualified(branch.schema(), Entities::Table))
-        .and_where(Expr::col(Entities::EntityKey).eq(entity_key))
+        .and_where(Expr::col(Entities::EntityKey).eq(entity_key.get()))
         .to_owned()
 }
 
@@ -324,7 +306,6 @@ mod tests {
         audit_orphaned_statement,
         delete_attribute_streams_statement,
         deleted_branch,
-        lock_identity_row_statement,
         owned_streams_statement,
         queued_history_removal_statement,
         visible_evolution_statement,
@@ -339,26 +320,16 @@ mod tests {
         EntityKey::try_from(1).expect("a positive key")
     }
 
-    /// The row is locked whatever it holds, so the judgement of its Evolution
-    /// reads every intent a writer committed before the lock was granted.
-    #[test]
-    fn the_addressed_identity_row_is_locked_before_its_evolution_is_judged() {
-        assert_eq!(
-            lock_identity_row_statement(None, "urn:ngsi-ld:Vehicle:1").to_string(PostgresQueryBuilder),
-            r#"SELECT "entity_key" FROM "entities" WHERE "id" = 'urn:ngsi-ld:Vehicle:1' FOR UPDATE"#
-        );
-    }
-
     /// Reads count a Temporal Evolution queued history brings into being as
     /// recorded, so clause 5.6.16 deletes it as one.
     #[test]
     fn a_live_deletion_addresses_an_evolution_recorded_or_brought_into_being_by_queued_history() {
         assert_eq!(
-            visible_evolution_statement(&HistoryBranch::live(), 7).to_string(PostgresQueryBuilder),
+            visible_evolution_statement(&HistoryBranch::live(), key()).to_string(PostgresQueryBuilder),
             concat!(
                 r#"SELECT "entities"."evolution_created_at" IS NOT NULL OR EXISTS(SELECT 1 FROM "temporal_append_intents" AS "pt" "#,
                 r#"WHERE "pt"."entity_id" = "entities"."id" AND cardinality("pt"."entity_type_name_keys") > 0) "#,
-                r#"FROM "entities" WHERE "entity_key" = 7"#
+                r#"FROM "entities" WHERE "entity_key" = 1"#
             )
         );
     }
@@ -367,8 +338,8 @@ mod tests {
     fn a_snapshot_deletion_addresses_a_recorded_evolution_alone() {
         let branch = HistoryBranch::recorded_in(Alias::new("snap_1").into_iden());
         assert_eq!(
-            visible_evolution_statement(&branch, 7).to_string(PostgresQueryBuilder),
-            r#"SELECT "entities"."evolution_created_at" IS NOT NULL FROM "snap_1"."entities" WHERE "entity_key" = 7"#
+            visible_evolution_statement(&branch, key()).to_string(PostgresQueryBuilder),
+            r#"SELECT "entities"."evolution_created_at" IS NOT NULL FROM "snap_1"."entities" WHERE "entity_key" = 1"#
         );
     }
 

@@ -4,17 +4,9 @@ source: crates/andromeda-postgresql-temporal-store/src/instance_statements.rs
 DELETE FROM
   "attribute_history_instance_claims"
 WHERE
-  "verbatim_instance_id" = $1
-  AND EXISTS (
-    SELECT
-      1
-    FROM
-      "entities" AS "te"
-    WHERE
-      "te"."entity_key" = "attribute_history_instance_claims"."entity_key"
-      AND "te"."id" = $2
-  )
-  AND "attribute_name_key" = $3
-1: String 'urn:ngsi-ld:attribute:instance:01900000-0000-7000-8000-000000001343'
-2: String 'urn:ngsi-ld:Vehicle:1'
-3: Int 7
+  "entity_key" = $1
+  AND "attribute_name_key" = $2
+  AND "verbatim_instance_id" = $3
+1: BigInt 5
+2: Int 7
+3: String 'urn:ngsi-ld:attribute:instance:01900000-0000-7000-8000-000000001343'

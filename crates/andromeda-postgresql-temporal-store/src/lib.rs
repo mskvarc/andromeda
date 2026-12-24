@@ -48,6 +48,8 @@ mod held_version_read;
 mod history_branch;
 /// When a tenant's history next owes the conversion or the retention sweep work.
 pub mod history_due;
+/// Locking the Entity whose history a mutation changes.
+mod history_lock;
 /// What a history row stores beside its value, keyed as current state keys it.
 pub mod history_members;
 /// Removing the history of whole streams or of one entity's Scope.
