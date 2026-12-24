@@ -7,6 +7,7 @@ use crate::executor::{
     instance_walk::InstanceWalk,
     left_out_versions::LeftOutVersions,
     materialized_entities::MaterializedEntities,
+    merged_last_n::MergedLastN,
     merged_page::{OtherPages, PageParts},
     page_fixture::{LEVEL, created, level, modified, named, property, query, reduced, whole_pass},
     source_instance_walk::SourceInstanceWalk,
@@ -413,6 +414,7 @@ impl Rig<'_> {
             self.captured.most_waiting = self.captured.most_waiting.max(waiting);
             next = walk.next_pass();
         }
+        assert!(progress.last_n.as_ref().is_none_or(MergedLastN::is_empty), "nothing of a stored entity is held");
         if let Some(scopes) = progress.scopes.take_of_capture() {
             self.capture_scopes(scopes, &mut progress).await;
         }

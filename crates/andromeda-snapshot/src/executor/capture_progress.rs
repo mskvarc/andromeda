@@ -250,6 +250,9 @@ impl CaptureProgress {
     pub(super) fn forget_pages(&mut self, pass: CapturePass<'_>, entity_ids: &[Identifier]) {
         if self.last_n.is_none() || pass.settled.is_whole() {
             self.entities.forget(entity_ids);
+            if let Some(last_n) = &mut self.last_n {
+                last_n.forget(entity_ids);
+            }
         }
     }
 }
