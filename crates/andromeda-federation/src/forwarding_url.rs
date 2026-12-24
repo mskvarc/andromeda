@@ -86,6 +86,13 @@ pub(crate) fn with_offset(url: &Url, offset: u64) -> Url {
     paged
 }
 
+/// The `offset` a forwarded URL asks for, `None` where it names none.
+pub(crate) fn offset_of(url: &Url) -> Option<u64> {
+    let mut parameters = url.query_pairs();
+    let (_, offset) = parameters.find(|(name, _)| name == OFFSET_PARAMETER)?;
+    offset.parse().ok()
+}
+
 /// Build a forwarding URL for entity queries.
 pub(crate) fn build_query_url(endpoint: &Url, query_string: &str) -> Result<Url, FederationError> {
     forwarding_url(endpoint, &["entities"], Some(query_string))

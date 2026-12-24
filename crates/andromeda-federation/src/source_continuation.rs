@@ -27,8 +27,14 @@ pub(crate) enum SourceContinuation {
     /// because every forwarded answer carries a continuation and most carry
     /// none.
     Next(Box<Url>),
-    /// A `next` pointer the broker does not follow.
-    Unfollowable(UnfollowableNext),
+    /// A `next` pointer the broker does not follow. It says all the same that the
+    /// answer goes on.
+    Unfollowable {
+        /// Why it is not followed.
+        reason: UnfollowableNext,
+        /// The URL that answered the page it came with; boxed as the next page is.
+        answered: Box<Url>,
+    },
 }
 
 /// Why a source's `next` pointer is not followed.
@@ -55,10 +61,14 @@ impl SourceContinuation {
         let Some(next) = next else {
             return SourceContinuation::Complete;
         };
-        match answered.join(next.as_str()) {
-            Ok(resolved) if resolved.origin() == endpoint.origin() => SourceContinuation::Next(Box::new(resolved)),
-            Ok(_) => SourceContinuation::Unfollowable(UnfollowableNext::ForeignOrigin),
-            Err(source) => SourceContinuation::Unfollowable(UnfollowableNext::Unresolvable { source }),
+        let reason = match answered.join(next.as_str()) {
+            Ok(resolved) if resolved.origin() == endpoint.origin() => return SourceContinuation::Next(Box::new(resolved)),
+            Ok(_) => UnfollowableNext::ForeignOrigin,
+            Err(source) => UnfollowableNext::Unresolvable { source },
+        };
+        SourceContinuation::Unfollowable {
+            reason,
+            answered: Box::new(answered.clone()), // clone: the page after this one is asked for beside it
         }
     }
 }
@@ -120,7 +130,13 @@ mod tests {
         ] {
             let continuation = SourceContinuation::of(Some(&reference(foreign)), &answered, &url("http://peer:1026"));
             assert!(
-                matches!(continuation, SourceContinuation::Unfollowable(UnfollowableNext::ForeignOrigin)),
+                matches!(
+                    continuation,
+                    SourceContinuation::Unfollowable {
+                        reason: UnfollowableNext::ForeignOrigin,
+                        ..
+                    }
+                ),
                 "{foreign}: {continuation:?}"
             );
         }

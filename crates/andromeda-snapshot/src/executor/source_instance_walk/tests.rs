@@ -401,6 +401,23 @@ fn a_source_that_leads_no_further_is_asked_a_bounded_number_of_times_and_named()
     );
 }
 
+/// Clause 6.3.10: a source has more of the window while its last answer was cut short.
+#[test]
+fn a_source_has_said_that_it_holds_more_while_its_answer_is_cut_short() {
+    let mut walk = walk();
+    let promising = |walk: &SourceInstanceWalk| walk.cut_short().map(ToString::to_string).collect::<Vec<_>>();
+    assert_eq!(promising(&walk), Vec::<String>::new());
+    let mut first = vec![
+        answer(SOURCE_A, vec![entity(VEHICLE_1, &[(speed(), &[2])])], Some(2)),
+        answer(SOURCE_B, vec![entity(VEHICLE_2, &[(speed(), &[1])])], None),
+    ];
+    trim(&mut walk, &mut first);
+    assert_eq!(promising(&walk), [SOURCE_A]);
+    assert_eq!(walk.next_pass(), Some(TimeInterval::After(at(2))));
+    trim(&mut walk, &mut [answer(SOURCE_A, vec![entity(VEHICLE_1, &[(speed(), &[2, 3])])], None)]);
+    assert_eq!(promising(&walk), Vec::<String>::new());
+}
+
 /// A source that answers a stretch of time after another goes on past a gap in what
 /// it holds, and one that ends is no failure.
 #[test]

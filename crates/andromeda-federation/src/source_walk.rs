@@ -374,7 +374,7 @@ fn pointer_continuation(registration: &ContextSourceRegistration, outcome: &Forw
             SourceContinuation::Complete => PageEnd::Stop(None),
             // clone: the walk owns the URL of the page it fetches next
             SourceContinuation::Next(url) => PageEnd::Continue(NextPage::Pointer(Url::clone(url))),
-            SourceContinuation::Unfollowable(reason) => PageEnd::Stop(Some(incomplete_answer(&registration.id, IncompleteReason::Unfollowable(reason)))),
+            SourceContinuation::Unfollowable { reason, .. } => PageEnd::Stop(Some(incomplete_answer(&registration.id, IncompleteReason::Unfollowable(reason)))),
         },
         ForwardGetOutcome::NotFound(_) | ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected => {
             PageEnd::Stop(None)
@@ -388,6 +388,8 @@ mod tests {
         FederationService,
         fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
         forwarded_query::client_query::ClientQuery,
+        forwarding_url::offset_of,
+        incomplete_answer::{IncompleteReason, incomplete_answer},
         instance_budget::{InstanceBudget, InstanceBudgetExceeded},
         linked_pages::LinkedPages,
         local_source::LocalSource,
@@ -1428,10 +1430,9 @@ mod tests {
     }
 
     /// Clause 6.3.10: a page is asked for as the source named it, whatever the
-    /// offset, and the outcome says what page each source names next. A pointer to
-    /// another origin still says that one follows, and is asked for by offset. A
-    /// source that answers 404 for a page it named is reported, and one past the end
-    /// is not.
+    /// offset, and the outcome says what page each source names next. Past one that
+    /// says nothing of its place a pointer to another origin can't be read on, which is
+    /// reported. So is a 404 for a page the source named, and one past the end is not.
     #[tokio::test]
     async fn an_explicit_page_a_source_named_is_asked_for_as_it_named_it() {
         let source = source().await;
@@ -1442,7 +1443,7 @@ mod tests {
             TEMPORAL_PATH,
             [
                 temporal_page(0, 1, StatusCode::OK, Some("/ngsi-ld/v1/temporal/entities?cursor=a"), None),
-                temporal_page(0, 0, StatusCode::OK, Some(elsewhere), None),
+                temporal_page(0, 1, StatusCode::OK, Some(elsewhere), None),
                 temporal_page(1, 1, StatusCode::OK, Some("/ngsi-ld/v1/temporal/entities?cursor=c"), None),
                 failure(StatusCode::NOT_FOUND),
                 failure(StatusCode::NOT_FOUND),
@@ -1465,11 +1466,70 @@ mod tests {
             ));
         }
 
-        pretty_assertions::assert_eq!(read, vec![(true, 0), (true, 0), (true, 0), (false, 1), (false, 0)]);
+        pretty_assertions::assert_eq!(read, vec![(true, 0), (false, 1), (true, 0), (false, 1), (false, 0)]);
         let requests = received(&source).await;
         let asked: Vec<Option<&str>> = requests.iter().map(|request| request.url.query()).collect();
         pretty_assertions::assert_eq!(asked[1], Some("cursor=a"));
         assert!(asked[2].is_some_and(|query| query.contains("offset=6")), "{asked:?}");
+    }
+
+    /// Clause 5.5.9.1: a pointer to another origin says that the answer goes on, and a
+    /// page can hold fewer elements than were asked for. The next one is asked for past
+    /// as many as were sent, and nothing is reported of an answer read to its end.
+    #[tokio::test]
+    async fn an_answer_whose_pointers_lead_elsewhere_is_read_on_by_what_was_sent() {
+        let source = source().await;
+        let elsewhere = Some("http://elsewhere:1026/ngsi-ld/v1/temporal/entities?offset=3");
+        answer_in_turn(
+            &source,
+            "GET",
+            TEMPORAL_PATH,
+            [
+                temporal_page(0, 1, StatusCode::OK, elsewhere, None),
+                temporal_page(1, 2, StatusCode::OK, elsewhere, None),
+                temporal_page(3, 1, StatusCode::OK, None, None),
+            ],
+        )
+        .await;
+        let service = service(registration(&source, &["queryTemporal"]));
+        let budget = ResultBudget::new(limits(5, u32::MAX));
+
+        let mut linked = LinkedPages::default();
+        let mut entities = Vec::new();
+        for offset in [0, 3, 6] {
+            let outcome = temporal_page_at(&service, offset, &linked, &budget).await.expect("the pages fit");
+            pretty_assertions::assert_eq!(outcome.results.iter().map(|answer| answer.warnings.len()).sum::<usize>(), 0);
+            entities.extend(temporal_gathered(&outcome));
+            linked = outcome.sources.linked;
+        }
+
+        pretty_assertions::assert_eq!(entities, numbered(0..4));
+        let requests = received(&source).await;
+        let offsets: Vec<Option<u64>> = requests.iter().map(|request| offset_of(&request.url)).collect();
+        pretty_assertions::assert_eq!(offsets, vec![None, Some(1), Some(3)]);
+    }
+
+    /// Clause 6.3.10: a source that cut its answer short holds the rest of the window,
+    /// so a 404 to the first page of it is reported, though no pointer named that page.
+    #[tokio::test]
+    async fn a_404_to_the_rest_of_a_window_a_source_cut_short_is_reported() {
+        let source = source().await;
+        answer_in_turn(&source, "GET", TEMPORAL_PATH, [failure(StatusCode::NOT_FOUND)]).await;
+        let registration = registration(&source, &["queryTemporal"]);
+        let registration_id = registration.id.clone();
+        let service = service(registration);
+        let budget = ResultBudget::new(limits(5, u32::MAX));
+        for (promised, expected) in [
+            (LinkedPages::default(), vec![]),
+            (
+                LinkedPages::after_a_cut([registration_id.clone()]),
+                vec![incomplete_answer(&registration_id, IncompleteReason::NextPageGone)],
+            ),
+        ] {
+            let outcome = temporal_page_at(&service, 0, &promised, &budget).await.expect("the page fits");
+            let warnings: Vec<_> = outcome.results.into_iter().flat_map(|answer| answer.warnings).collect();
+            pretty_assertions::assert_eq!(warnings, expected);
+        }
     }
 
     /// Clause 6.23 carries the query in the body, so the POST binding walks by

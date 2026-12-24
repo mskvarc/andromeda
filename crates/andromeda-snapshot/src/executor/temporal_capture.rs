@@ -75,7 +75,12 @@ use andromeda_failure_classification::{
     query_failure::classify_query_error,
     result_limit_failure::classify_result_budget_refusal,
 };
-use andromeda_federation::{expanded_registration_filters::ExpandedRegistrationFilters, source_reach::SourceReach, split_entities::SplitEntities};
+use andromeda_federation::{
+    expanded_registration_filters::ExpandedRegistrationFilters,
+    linked_pages::LinkedPages,
+    source_reach::SourceReach,
+    split_entities::SplitEntities,
+};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::{query::body::Query, snapshot::ExecutionResultDetails};
@@ -261,7 +266,7 @@ impl SnapshotExecutor {
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         let mut pass = match self
-            .gather_source_pass(capture, capture.params, SourceReach::Excluding(sources.stopped()))
+            .gather_source_pass(capture, capture.params, SourceReach::Excluding(sources.stopped()), LinkedPages::default())
             .await
         {
             Ok(pass) => pass,
@@ -342,7 +347,12 @@ impl SnapshotExecutor {
             let params = resumed.get_or_insert_with(|| capture.params.clone());
             params.read_on_over(interval);
             let params: &AdmittedTemporalRequest = params;
-            let mut pass = match self.gather_source_pass(capture, params, SourceReach::Excluding(sources.stopped())).await {
+            // clone: the pass owns the names of the sources it holds to their word
+            let promised = LinkedPages::after_a_cut(sources.cut_short().cloned());
+            let mut pass = match self
+                .gather_source_pass(capture, params, SourceReach::Excluding(sources.stopped()), promised)
+                .await
+            {
                 Ok(pass) => pass,
                 Err(failure) => return Ok(Some(failure)),
             };

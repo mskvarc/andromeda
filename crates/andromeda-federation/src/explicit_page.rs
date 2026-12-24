@@ -3,6 +3,7 @@
 
 use crate::{
     FederationService,
+    forwarding_url::{offset_of, with_offset},
     incomplete_answer::{IncompleteReason, incomplete_answer},
     linked_pages::LinkedPages,
     outcome::ForwardGetOutcome,
@@ -13,6 +14,7 @@ use crate::{
     source_walk::{ReadPage, WalkedAnswer},
 };
 use andromeda_ngsi_ld_model::{received::ContextualEntity, registration::ContextSourceRegistration};
+use url::Url;
 
 /// One page a source answered, read.
 pub(crate) struct ExplicitPage {
@@ -20,39 +22,56 @@ pub(crate) struct ExplicitPage {
     answer: ReceivedTemporalAnswer<ContextualEntity>,
     /// How many elements the page carried, as [`ReadPage::sent`] counts them.
     sent: usize,
-    /// Where the answer continues after the page.
-    continuation: SourceContinuation,
+    /// The page after it, `None` where the answer ends here or can't be read on.
+    next: Option<Url>,
 }
 
 impl ExplicitPage {
     /// Read the page `outcome` fetched from the source of `registration`; `None`
-    /// for a 404, which contributes nothing (clause 6.3.17). One for a page the
-    /// source had named, as `linked` says, leaves its answer incomplete, and is
-    /// reported.
-    pub(crate) fn read(registration: &ContextSourceRegistration, outcome: ForwardGetOutcome, linked: &LinkedPages) -> Option<ExplicitPage> {
-        let (outcome, continuation) = match outcome {
-            ForwardGetOutcome::Success(response) => {
-                // clone: the page keeps where it continues past the response it is read from
-                let continuation = response.continuation.clone();
-                (ForwardGetOutcome::Success(response), continuation)
-            }
-            ForwardGetOutcome::NotFound(mut warnings) => {
-                if linked.follow(&registration.id) {
+    /// for one that contributes nothing. A 404 is one of these (clause 6.3.17), but for
+    /// a page the source had said it has, as `linked` says, it leaves the answer
+    /// incomplete, and is reported. So is a pointer to a next page that can't be asked
+    /// for.
+    pub(crate) fn read(registration: &ContextSourceRegistration, mut outcome: ForwardGetOutcome, linked: &LinkedPages) -> Option<ExplicitPage> {
+        let continuation = match &mut outcome {
+            // clone: the page keeps where it continues past the response it is read from
+            ForwardGetOutcome::Success(response) => response.continuation.clone(),
+            ForwardGetOutcome::NotFound(warnings) => {
+                if linked.promise(&registration.id) {
                     warnings.push(incomplete_answer(&registration.id, IncompleteReason::NextPageGone));
                 }
-                (ForwardGetOutcome::NotFound(warnings), SourceContinuation::Complete)
+                SourceContinuation::Complete
             }
-            failure @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
-                (failure, SourceContinuation::Complete)
-            }
+            ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected => SourceContinuation::Complete,
         };
         let ReadPage { answer, sent } = FederationService::received_temporal_answer(registration, outcome);
-        Some(ExplicitPage {
-            answer: answer?,
-            sent,
-            continuation,
-        })
+        let mut answer = answer?;
+        let next = match continuation {
+            SourceContinuation::Complete => None,
+            SourceContinuation::Next(url) => Some(*url),
+            SourceContinuation::Unfollowable { reason, answered } => {
+                let next = page_after(&answered, sent, linked.follow(&registration.id));
+                if next.is_none() {
+                    let warning = incomplete_answer(&registration.id, IncompleteReason::Unfollowable(&reason));
+                    answer.warnings.push(warning);
+                }
+                next
+            }
+        };
+        Some(ExplicitPage { answer, sent, next })
     }
+}
+
+/// The page after the one `answered` returned, by its offset: past as many elements as
+/// the source `sent`, which can be fewer than it was asked for.
+///
+/// `None` where the page held nothing, and where `answered` says nothing of its place:
+/// `is_named` says that the source had named it, and it carries no offset (clause
+/// 5.5.9.2).
+fn page_after(answered: &Url, sent: usize, is_named: bool) -> Option<Url> {
+    let sent = u64::try_from(sent).ok().filter(|sent| *sent > 0)?;
+    let from = offset_of(answered).or_else(|| (!is_named).then_some(0))?;
+    Some(with_offset(answered, from.checked_add(sent)?))
 }
 
 /// The pages every source answered, each charged to `budget` as a walk charges
@@ -78,9 +97,11 @@ pub(crate) fn charged_pages(
                  entry,
              }| {
                 let entry = match entry {
-                    Some(ExplicitPage { answer, sent, continuation }) => {
+                    Some(ExplicitPage { answer, sent, next }) => {
                         budget.charge_page(sent, answer.entities.iter().map(ReceivedTemporalAnswer::identifier))?;
-                        linked.note(&registration, continuation);
+                        if let Some(next) = next {
+                            linked.note(&registration, next);
+                        }
                         Some(answer)
                     }
                     None => None,

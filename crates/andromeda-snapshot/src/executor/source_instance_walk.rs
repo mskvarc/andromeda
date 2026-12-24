@@ -163,6 +163,13 @@ impl SourceInstanceWalk {
         &self.stopped
     }
 
+    /// The registrations whose source cut its answer to the last pass short, and so has
+    /// more of the window.
+    pub(super) fn cut_short(&self) -> impl Iterator<Item = &Identifier> {
+        let cut_short = self.answered.iter().filter(|(_, answered)| answered.progress.is_cut_short());
+        cut_short.map(|(registration, _)| registration)
+    }
+
     /// The direction a partial answer runs in.
     pub(super) const fn direction(&self) -> PageDirection {
         self.direction

@@ -16,7 +16,7 @@ use crate::executor::{
     source_shortfall::SourceShortfall,
     temporal_capture::TemporalCapture,
 };
-use andromeda_federation::{dataset_keeping::DatasetKeeping, source_reach::SourceReach, split_entities::SplitEntities};
+use andromeda_federation::{dataset_keeping::DatasetKeeping, linked_pages::LinkedPages, source_reach::SourceReach, split_entities::SplitEntities};
 use andromeda_ngsi_ld_model::snapshot::ExecutionResultDetails;
 
 impl SnapshotExecutor {
@@ -43,8 +43,9 @@ impl SnapshotExecutor {
         let mut walk = SourceInstanceWalk::new(capture.interval, latest.timeproperty_or_default(), latest.last_n);
         walk.stop_asking(answered.unanswering().cloned().collect()); // clone: the walk remembers whom it asks no further
         loop {
+            let promised = LinkedPages::after_a_cut(walk.cut_short().cloned()); // clone: the pass owns the names of the sources it holds to their word
             let mut pass = self
-                .every_source_page(capture, &latest, SplitEntities::Complete, SourceReach::Excluding(walk.stopped()))
+                .every_source_page(capture, &latest, SplitEntities::Complete, SourceReach::Excluding(walk.stopped()), promised)
                 .await?;
             pass.settle(&mut walk);
             shortfall.record(pass.warnings());

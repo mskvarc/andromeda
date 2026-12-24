@@ -202,8 +202,9 @@ impl SourcePass {
 }
 
 impl SnapshotExecutor {
-    /// Ask the sources of `reach` for `params`. A source keeps the datasets
-    /// `params` names itself where [`DatasetKeeping`] says so.
+    /// Ask the sources of `reach` for `params`, `promised` saying which of them said
+    /// that they have it. A source keeps the datasets `params` names itself where
+    /// [`DatasetKeeping`] says so.
     ///
     /// # Errors
     ///
@@ -213,15 +214,17 @@ impl SnapshotExecutor {
         capture: &TemporalCapture<'_>,
         params: &TemporalQueryParameters,
         reach: SourceReach<'_>,
+        promised: LinkedPages,
     ) -> Result<SourcePass, ExecutionResultDetails> {
         let asked = DatasetKeeping::of(params, capture.split).asked(Cow::Borrowed(params));
-        self.every_source_page(capture, &asked, capture.split, reach).await
+        self.every_source_page(capture, &asked, capture.split, reach, promised).await
     }
 
     /// Ask the sources of `reach` for every page of `params` under `split` and one
     /// budget. After the first page each is asked
     /// for the one it named, or for the next offset where it named none, and those
-    /// that hold no more are not asked.
+    /// that hold no more are not asked. The first is one `promised` says which sources
+    /// said they have.
     ///
     /// # Errors
     ///
@@ -235,13 +238,14 @@ impl SnapshotExecutor {
         params: &TemporalQueryParameters,
         split: SplitEntities,
         reach: SourceReach<'_>,
+        promised: LinkedPages,
     ) -> Result<SourcePass, ExecutionResultDetails> {
         let budget = ResultBudget::new(self.sources.forwarding.result_limits());
         let mut answers = Vec::new();
         let mut failing = Vec::new();
         let mut answered = AnsweredPages::of_size(self.capture_page_size, budget.limits());
         let mut repeating = Vec::new();
-        let mut linked = LinkedPages::default();
+        let mut linked = promised;
         let mut asked_on: Option<Vec<Identifier>> = None;
         let mut offset = 0_u32;
         loop {

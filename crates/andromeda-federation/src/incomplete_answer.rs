@@ -18,7 +18,8 @@ pub(crate) enum IncompleteReason<'a> {
     /// one.
     #[error("answered a page it already answered instead of the next one")]
     PageRepeated,
-    /// The source no longer found the page it had pointed at.
+    /// The source no longer found a page it had said it has, by a pointer to it or by an
+    /// answer cut short of the window.
     #[error("no longer found the next page of its answer")]
     NextPageGone,
     /// The source answered nothing but empty pages for as many entities as the
