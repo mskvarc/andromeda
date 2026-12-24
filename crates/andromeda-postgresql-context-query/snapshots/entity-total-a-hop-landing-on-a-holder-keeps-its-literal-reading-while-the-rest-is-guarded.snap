@@ -64,7 +64,7 @@ SELECT
                     )
                   )
                 ) AS "lo1" ON TRUE
-                JOIN "entities" AS "le1" ON "le1"."id" = "lo1"
+                JOIN "entities" AS "le1" ON "le1"."id" = "lo1"."value"
               WHERE
                 "ca_ln1"."entity_key" = "entities"."entity_key"
                 AND "ca_ln1"."attribute_name_key" = $3

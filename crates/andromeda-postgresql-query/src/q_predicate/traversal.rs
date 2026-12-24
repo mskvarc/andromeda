@@ -24,21 +24,24 @@
 //! ([`LinkedHop::linking_branches`]), so its cost follows the linked matches
 //! rather than the Entities being filtered.
 //!
+//! A hop over a window is asked of many instances in turn where a representation
+//! tests them one by one. What it reads of the linked entities is then read
+//! ahead, each entity once (see [`windowed_hop`]).
+//!
 //! This lives apart from the comparison rendering next door because it changes
 //! *which row* is being asked about rather than *what is asked* of it; the two
 //! change for unrelated reasons.
 
+/// The probe of a hop over a temporal window.
+mod windowed_hop;
+
 use crate::{
     entity_row_refs::EntityRowRefs,
-    history_source::HistoryOf,
-    q_predicate::{history_aliases::HistoryAliases, history_window::HistoryWindow, instance_scan::InstanceScan, resolved_filter::HopGuard},
+    q_predicate::{instance_scan::InstanceScan, resolved_filter::HopGuard},
     standing_instant::instant_of,
 };
 use andromeda_ngsi_ld_query::filter::reading::family_reading::hop_families;
-use andromeda_postgresql_schema::{
-    current::{CurrentAttributes, Entities, EntitySearch},
-    temporal::AttributeHistory,
-};
+use andromeda_postgresql_schema::current::{CurrentAttributes, Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
     jsonb::{jsonb_array_elements_text, jsonb_build_array},
     literal::int_literal,
@@ -51,7 +54,7 @@ use andromeda_postgresql_stored_values::{
     attribute_name_key::AttributeNameKey,
     entity_type_name_key::EntityTypeNameKey,
 };
-use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, Func, JoinType, Query, SelectStatement, SimpleExpr, TableRef};
+use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, Func, Iden, JoinType, Query, SelectStatement, SimpleExpr, TableRef};
 
 /// One hop of a traversal: the relations its probe introduces, and the probe
 /// itself.
@@ -80,7 +83,7 @@ impl LinkedHop {
         LinkedHop {
             depth,
             attributes: format!("ca_ln{depth}"),
-            objects: format!("lo{depth}"),
+            objects: object_alias(depth),
             linked_entity: format!("le{depth}"),
             linked_search: format!("ls{depth}"),
         }
@@ -120,11 +123,18 @@ impl LinkedHop {
                 let probe = self.current_objects(relationship_id, rows);
                 Condition::all().add(SeaExpr::exists(self.completed(probe, guard, GuardedRow::Search(rows), inner)))
             }
-            InstanceScan::History(window) => {
-                let probe = self.windowed_objects(relationship_id, window);
-                Condition::all().add(SeaExpr::exists(self.completed(probe, guard, GuardedRow::Catalogue, inner)))
-            }
+            InstanceScan::History(window) => Condition::all().add(SeaExpr::exists(self.windowed_probe(relationship_id, guard, window, inner))),
         }
+    }
+
+    /// The alias of the entity the hop lands on.
+    fn linked(&self) -> Alias {
+        Alias::new(self.linked_entity.as_str())
+    }
+
+    /// An object one of the instances holds.
+    fn object(&self) -> SimpleExpr {
+        SeaExpr::col((Alias::new(self.objects.as_str()), ObjectColumn))
     }
 
     /// The hop read inward, in the branch `outer` names: two selects of the
@@ -242,12 +252,8 @@ impl LinkedHop {
         .into();
         let mut probe = Query::select();
         probe.expr(int_literal(1)).from(outer.table(CurrentAttributes::Table).alias(hop()));
-        self.join_linked_entities(
-            &mut probe,
-            SeaExpr::col((hop(), CurrentAttributes::ValueObject)),
-            single,
-            outer.table(Entities::Table),
-        );
+        self.join_objects(&mut probe, SeaExpr::col((hop(), CurrentAttributes::ValueObject)), single);
+        self.join_linked_entities(&mut probe, outer.table(Entities::Table));
         probe
             // The correlation is added first: it binds nothing, so the
             // Relationship's dictionary key is still the probe's first bound
@@ -260,34 +266,7 @@ impl LinkedHop {
         probe
     }
 
-    /// The Temporal Evolution this hop lands on over a window, which the inner
-    /// predicate reads the history of.
-    pub(crate) fn linked_evolution(&self) -> HistoryOf {
-        HistoryOf::Entity(SeaExpr::col((Alias::new(self.linked_entity.as_str()), Entities::Id)))
-    }
-
-    /// The Relationship's instances inside the window joined to the
-    /// Temporal Evolutions they name in the window's branch, correlated
-    /// against the window's temporal entity.
-    ///
-    /// History keeps a Relationship's objects as current state does, a single
-    /// one in `value_uri` and several in `value_object`, so each instance
-    /// expands the same way.
-    fn windowed_objects(&self, relationship_id: AttributeNameKey, window: &HistoryWindow) -> SelectStatement {
-        let aliases = HistoryAliases::at_depth(self.depth);
-        let mut probe = window.probe_of(relationship_id, &aliases);
-        self.join_linked_entities(
-            &mut probe,
-            aliases.instance_column(AttributeHistory::ValueObject),
-            aliases.instance_column(AttributeHistory::ValueUri),
-            window.evolutions(Alias::new(self.linked_entity.as_str())),
-        );
-        probe.and_where(SeaExpr::expr(aliases.instance_column(AttributeHistory::AttributeKind)).is_in(relationship_kinds()));
-        probe
-    }
-
-    /// Join to `probe` one row per object its instance holds and the entity
-    /// each object names in `entities`, a relation keyed by the Entity's `id`.
+    /// Join to `probe` one row per object its instance holds.
     ///
     /// Clause 4.9 follows every object: a Relationship holding one object
     /// keeps it in `single_object`, and one holding several, like a
@@ -297,24 +276,40 @@ impl LinkedHop {
     /// array. The caller restricts the instance to [`relationship_kinds`]: the
     /// same attribute name may hold another family's `value_object`, which is
     /// no array of objects.
-    fn join_linked_entities(&self, probe: &mut SelectStatement, value_object: SimpleExpr, single_object: SimpleExpr, entities: TableRef) {
-        let linked = || Alias::new(self.linked_entity.as_str());
-        let objects = || Alias::new(self.objects.as_str());
+    fn join_objects(&self, probe: &mut SelectStatement, value_object: SimpleExpr, single_object: SimpleExpr) {
         let every_object: SimpleExpr = Func::coalesce([value_object, jsonb_build_array(single_object)]).into();
-        probe
-            .join(
-                JoinType::Join,
-                TableRef::FunctionCall(jsonb_array_elements_text(every_object), objects().into()),
-                Condition::all(),
-            )
-            // The object is the linked Entity's URI (clause 4.5.3).
-            .join_as(
-                JoinType::Join,
-                entities,
-                linked(),
-                SeaExpr::col((linked(), Entities::Id)).eq(SeaExpr::col(objects())),
-            );
+        probe.join(
+            JoinType::Join,
+            TableRef::FunctionCall(jsonb_array_elements_text(every_object), Alias::new(self.objects.as_str()).into()),
+            Condition::all(),
+        );
     }
+
+    /// Join to `probe` the entity each object names in `entities`, a relation
+    /// keyed by the Entity's `id`, which is what an object holds (clause 4.5.3).
+    fn join_linked_entities(&self, probe: &mut SelectStatement, entities: TableRef) {
+        probe.join_as(JoinType::Join, entities, self.linked(), self.is_named());
+    }
+
+    /// Whether the entity the hop lands on is the one an object names.
+    fn is_named(&self) -> SimpleExpr {
+        SeaExpr::col((self.linked(), Entities::Id)).eq(self.object())
+    }
+}
+
+/// Column `value`: one object, as `jsonb_array_elements_text` names what it
+/// expands and as a select of objects passes it on.
+///
+/// It is always named with the alias of its objects. The alias alone would be
+/// read as a column of any enclosing query before it is read as the row of this
+/// one.
+#[derive(Iden, Clone, Copy)]
+#[iden = "value"]
+struct ObjectColumn;
+
+/// The alias of the objects the instances `depth` hops into a traversal hold.
+fn object_alias(depth: usize) -> String {
+    format!("lo{depth}")
 }
 
 /// Where a hop's type guard reads the linked entity's types.

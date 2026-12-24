@@ -321,7 +321,7 @@ WHERE
                 AND cardinality("pt"."entity_type_name_keys") > 0
             )
           )
-      ) AS "le1" ON "le1"."id" = "lo1"
+      ) AS "le1" ON "le1"."id" = "lo1"."value"
     WHERE
       "qh_ln1"."attribute_name_key" = $1
       AND "qh_ln1"."value_kind" <> (0)

@@ -77,6 +77,11 @@ pub struct HistoryWindow {
     /// it; `None` for a window reading every instance inside it.
     #[builder(default = None, setter(skip))]
     without: Option<SelectStatement>,
+    /// The Entities the window is read for one after another, as a select of
+    /// their identifiers, where a hop lands on all of them; `None` for a window
+    /// read for one Entity alone.
+    #[builder(default = None, setter(skip))]
+    entities: Option<SelectStatement>,
 }
 
 /// An attribute reduced to one of its instances: the history row an enclosing
@@ -111,6 +116,7 @@ impl HistoryWindow {
             interval: self.interval,
             reduced: None,
             without: None,
+            entities: None,
         }
     }
 
@@ -120,6 +126,17 @@ impl HistoryWindow {
     #[must_use]
     pub fn without(self, named: Option<SelectStatement>) -> HistoryWindow {
         HistoryWindow { without: named, ..self }
+    }
+
+    /// The window, whose Evolution is in turn that of each of the `entities`, a
+    /// select of their identifiers.
+    pub(crate) fn of_each(self, entities: Option<SelectStatement>) -> HistoryWindow {
+        HistoryWindow { entities, ..self }
+    }
+
+    /// The Entities the window is read for in turn, where it is for several.
+    pub(crate) const fn entities(&self) -> Option<&SelectStatement> {
+        self.entities.as_ref()
     }
 
     /// The same window with the instances of `attribute` reduced to the one
@@ -136,6 +153,15 @@ impl HistoryWindow {
             }),
             ..self.clone() // clone: the reduced window reads the branch and the Evolution this one reads
         }
+    }
+
+    /// The window with every instance of the attribute keyed `id`, where this
+    /// one reduces it to one of them; `None` where it reads them all already.
+    pub(crate) fn unreduced(&self, id: AttributeNameKey) -> Option<HistoryWindow> {
+        self.reduced_attribute(id).map(|_| HistoryWindow {
+            reduced: None,
+            ..self.clone() // clone: the whole window reads the branch and the Evolution this one reads
+        })
     }
 
     /// The Temporal Evolutions a hop from the window lands on, under `alias`,

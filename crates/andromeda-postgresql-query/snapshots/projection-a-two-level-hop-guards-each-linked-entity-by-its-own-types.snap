@@ -19,7 +19,7 @@ WHERE
           )
         )
       ) AS "lo1" ON TRUE
-      JOIN "entities" AS "le1" ON "le1"."id" = "lo1"
+      JOIN "entities" AS "le1" ON "le1"."id" = "lo1"."value"
       JOIN "entity_search" AS "ls1" ON "ls1"."entity_key" = "le1"."entity_key"
     WHERE
       "ca_ln1"."entity_key" = "entities"."entity_key"
@@ -50,7 +50,7 @@ WHERE
               )
             )
           ) AS "lo2" ON TRUE
-          JOIN "entities" AS "le2" ON "le2"."id" = "lo2"
+          JOIN "entities" AS "le2" ON "le2"."id" = "lo2"."value"
           JOIN "entity_search" AS "ls2" ON "ls2"."entity_key" = "le2"."entity_key"
         WHERE
           "ca_ln2"."entity_key" = "le1"."entity_key"

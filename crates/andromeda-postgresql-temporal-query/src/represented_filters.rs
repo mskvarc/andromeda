@@ -291,6 +291,19 @@ mod tests {
         assert_statement_snapshot!("represented-filters-a-hop-reduces-the-relationship-it-crosses", statement);
     }
 
+    /// The Entities the instances of the Relationship name, and those they name
+    /// in turn, are read ahead of the row: what is read of them names nothing of
+    /// it, so it is read once for every row.
+    #[test]
+    fn a_hop_reads_the_linked_entities_apart_from_the_represented_row() {
+        let statement = rendered(&with_q(&format!("\"{PARKED}\"{{\"{PARKED}\"{{\"{SPEED}\"}}}}>50"))).expect("a narrowing");
+        let sql = statement.to_string(PostgresQueryBuilder);
+        let (row, linked) = sql.split_once(r#"IN (SELECT "le1"."id""#).expect("a set of linked entities");
+        assert!(!row.contains("attribute_history"), "{row}");
+        assert!(!linked.contains(r#""ah""#), "{linked}");
+        assert_statement_snapshot!("represented-filters-a-hop-reads-the-linked-entities-apart-from-the-represented-row", statement);
+    }
+
     /// Clause 5.7.4.4 keeps the `GeoProperty` instances that meet the
     /// geo-query, read as step S3 reads them.
     #[test]

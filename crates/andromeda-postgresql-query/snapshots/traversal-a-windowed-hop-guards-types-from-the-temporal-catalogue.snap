@@ -61,7 +61,7 @@ WHERE
           "entities"
         WHERE
           "entities"."evolution_created_at" IS NOT NULL
-      ) AS "le1" ON "le1"."id" = "lo1"
+      ) AS "le1" ON "le1"."id" = "lo1"."value"
     WHERE
       "qh_ln1"."attribute_name_key" = $2
       AND "qh_ln1"."value_kind" <> (0)

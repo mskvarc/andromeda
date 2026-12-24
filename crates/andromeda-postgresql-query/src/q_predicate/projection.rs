@@ -176,7 +176,10 @@ fn compile_from_hop(term: &ResolvedTerm<'_>, scan: &InstanceScan<'_>, depth: usi
         // hashes them, from an estimate off by orders of magnitude, so a
         // common value costs the walk all its holders.
         InstanceScan::Walked(rows) => linked_condition(term, &InstanceScan::Walked(&linked.inner_rows(rows)), depth + 1, guard),
-        InstanceScan::History(window) => linked_condition(term, &InstanceScan::History(&window.over(linked.linked_evolution())), depth + 1, guard),
+        InstanceScan::History(window) => {
+            let landed_on = linked.landed_on(hop.relationship(), window);
+            linked_condition(term, &InstanceScan::History(&landed_on), depth + 1, guard)
+        }
     };
     CompiledTerm::Standalone(linked.probe(hop.relationship(), hop.guard(), scan, inner_condition))
 }

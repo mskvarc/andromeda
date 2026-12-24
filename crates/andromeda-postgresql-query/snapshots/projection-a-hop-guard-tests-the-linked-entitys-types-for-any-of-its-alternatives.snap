@@ -19,7 +19,7 @@ WHERE
           )
         )
       ) AS "lo1" ON TRUE
-      JOIN "entities" AS "le1" ON "le1"."id" = "lo1"
+      JOIN "entities" AS "le1" ON "le1"."id" = "lo1"."value"
       JOIN "entity_search" AS "ls1" ON "ls1"."entity_key" = "le1"."entity_key"
     WHERE
       "ca_ln1"."entity_key" = "entities"."entity_key"
