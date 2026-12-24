@@ -12,6 +12,7 @@ use crate::{
 use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
 use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_ngsi_ld_entity::history::captured_state::CapturedState;
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, prefixed_names::path_attribute};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, capture_mark::CaptureMark, identifier::Identifier};
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, written_temporal_entity::WrittenTemporalEntity};
@@ -51,7 +52,8 @@ impl TemporalService {
     /// The Entity and its instances keep the `createdAt`, `modifiedAt` and
     /// `deletedAt` they were answered with (clauses 4.8 and 5.16.1.4), which no
     /// write a client asks for can state. An instance answered without an
-    /// `instanceId` is recorded under one of `mark`, the capture's.
+    /// `instanceId` is recorded under one of `mark`, the capture's. The current
+    /// state of the Entity in the branch is made of what `state` says.
     ///
     /// # Errors
     ///
@@ -66,11 +68,12 @@ impl TemporalService {
         &self,
         branch: &SnapshotTarget,
         history: TemporalDocument,
+        state: CapturedState,
         mark: CaptureMark,
     ) -> Result<CreateOrUpdateResult, TemporalError> {
         let timer = temporal::start(TemporalOperation::CreateOrUpdate);
-        let admitted =
-            WrittenEvolution::captured(history, mark).and_then(|evolution| AdmittedEvolution::admitted(evolution, self.write_admission.payload_budget()));
+        let admitted = WrittenEvolution::captured(history, state, mark)
+            .and_then(|evolution| AdmittedEvolution::admitted(evolution, self.write_admission.payload_budget()));
         let result = match admitted {
             // clone: a write is addressed to any branch by the same target
             Ok(admitted) => {

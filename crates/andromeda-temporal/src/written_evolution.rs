@@ -22,7 +22,11 @@ use andromeda_entity::{compact_geometry_admission::admit_compact_geometries, doc
 use andromeda_ngsi_ld_entity::{
     admission::{attribute_nesting_admission::admit_document_nesting, null_sentinel_admission::NullSentinelAdmission},
     document::{EntityDocument, EntityDocumentParts, attribute_member::AttributeMember},
-    history::current_state_fold::EvolutionOrigin,
+    entity_state::EntityState,
+    history::{
+        captured_state::{CapturedState, fold_captured},
+        current_state_fold::{CurrentStateFoldError, EvolutionOrigin, fold_into_current_state},
+    },
     refusal::EntityRefusal,
 };
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, normalization::Normalization};
@@ -37,16 +41,19 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_representation::payload_budget::EntityPayloadBudget;
 use andromeda_ngsi_ld_vocabulary::{compact::properties as compact_properties, expanded::properties as expanded_properties};
+use chrono::{DateTime, Utc};
 use indexmap::IndexMap;
 use std::{iter, sync::Arc};
 
 /// What a Snapshot captured an evolution with, beside its instances.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Capture {
     /// The Entity's own clause 4.8 times.
     system_times: EntitySystemTimes,
     /// The mark of the identifiers it gives the instances no holder named.
     mark: CaptureMark,
+    /// What the Entity's current state is made of.
+    state: CapturedState,
 }
 
 /// A written Temporal Evolution, expanded.
@@ -117,6 +124,7 @@ impl WrittenEvolution {
     /// IRI, is the reified Scope it dates, and the rest is the instances it
     /// adds. The Entity and its instances keep the clause 4.8 times they were
     /// answered with, and an instance without an `instanceId` gets one of `mark`.
+    /// The current state of the Entity is made of what `state` says.
     ///
     /// # Errors
     ///
@@ -124,7 +132,7 @@ impl WrittenEvolution {
     /// `unitCode` on a family defined without one, writes a geospatial member
     /// as another family than `GeoProperty`, or holds the NGSI-LD Null under a
     /// key of a Property value.
-    pub(crate) fn captured(history: TemporalDocument, mark: CaptureMark) -> Result<WrittenEvolution, TemporalError> {
+    pub(crate) fn captured(history: TemporalDocument, state: CapturedState, mark: CaptureMark) -> Result<WrittenEvolution, TemporalError> {
         let (entity, system_times, _emptied) = history.into_parts();
         let EntityDocumentParts {
             id,
@@ -144,8 +152,23 @@ impl WrittenEvolution {
         Ok(WrittenEvolution {
             document: Arc::new(document),
             reified_scope: reified_scope.map(Arc::new),
-            captured: Some(Capture { system_times, mark }),
+            captured: Some(Capture { system_times, mark, state }),
         })
+    }
+
+    /// The current state of the Entity once the evolution is recorded at `at`,
+    /// `current` being the one it has; `None` where the evolution leaves it as it
+    /// is.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CurrentStateFoldError`] when the evolution would create an Entity
+    /// it does not identify, or a standing instance cannot be current state.
+    pub(crate) fn current_state(&self, current: Option<&EntityState>, at: DateTime<Utc>) -> Result<Option<EntityState>, CurrentStateFoldError> {
+        match &self.captured {
+            Some(Capture { state, .. }) => fold_captured(current, &self.document, state, at),
+            None => fold_into_current_state(current, &self.document, at),
+        }
     }
 
     /// Whether a client wrote the instances or a Snapshot captured them.
@@ -160,10 +183,10 @@ impl WrittenEvolution {
     /// `held` being the times it holds already. A capture leaves them: it
     /// retrieves the Entity and modifies nothing.
     pub(crate) fn entity_dating(&self, held: Option<&SysAttrsSnapshot>) -> EntityDating {
-        let Some(Capture { system_times, .. }) = self.captured else {
+        let Some(Capture { system_times, .. }) = &self.captured else {
             return EntityDating::Commit;
         };
-        EntityDating::Captured(held.map_or(system_times, |held| EntitySystemTimes {
+        EntityDating::Captured(held.map_or(*system_times, |held| EntitySystemTimes {
             created_at: Some(held.created_at),
             modified_at: Some(held.modified_at),
             deleted_at: None,
@@ -235,9 +258,9 @@ impl WrittenEvolution {
     /// The history the write records: every instance the evolution adds, and
     /// the Scope instances it dates.
     pub(crate) fn history(&self) -> Vec<HistoryRecord> {
-        let record = |added: &Arc<EntityDocument>| match self.captured {
+        let record = |added: &Arc<EntityDocument>| match &self.captured {
             None => HistoryRecord::EvolutionInstances(Arc::clone(added)),
-            Some(Capture { mark, .. }) => HistoryRecord::CapturedInstances(Arc::clone(added), mark),
+            Some(Capture { mark, .. }) => HistoryRecord::CapturedInstances(Arc::clone(added), *mark),
         };
         iter::once(&self.document).chain(&self.reified_scope).map(record).collect()
     }
@@ -302,7 +325,7 @@ mod tests {
     use andromeda_entity::configured_policy::payload_budget;
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
-    use andromeda_ngsi_ld_entity::{document::EntityDocument, history::current_state_fold::fold_into_current_state, refusal::EntityRefusal};
+    use andromeda_ngsi_ld_entity::{document::EntityDocument, refusal::EntityRefusal};
     use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
     use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
     use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
@@ -478,7 +501,8 @@ mod tests {
         let deleted = json!({"type": "Property", "value": "urn:ngsi-ld:null", "observedAt": "2024-01-02T00:00:00Z", "deletedAt": "2024-01-02T00:00:00Z"});
         let payload = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "config": [observed, deleted]});
         let evolution = expanded(payload).await.expect("a dated deletion is the temporal representation of a deletion");
-        fold_into_current_state(None, evolution.document(), evolution.origin(), chrono::Utc::now())
+        evolution
+            .current_state(None, chrono::Utc::now())
             .expect("the fold takes the deletion beside the observation");
     }
 

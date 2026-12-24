@@ -60,6 +60,20 @@ impl Serialize for InstancesOut<'_> {
     }
 }
 
+impl Instance {
+    /// Its expanded form without its clause 4.8 times, which orders two that nothing
+    /// else tells apart; `None` where it cannot be written, which doesn't happen in
+    /// practice.
+    pub(crate) fn content_text(&self) -> Option<Vec<u8>> {
+        let written = InstanceOut {
+            dataset_id: None,
+            instance: self,
+            system_times: SysAttrsInclusion::Strip,
+        };
+        sonic_rs::to_vec(&written).ok()
+    }
+}
+
 /// One stored instance.
 struct InstanceOut<'a> {
     /// Its `datasetId`.

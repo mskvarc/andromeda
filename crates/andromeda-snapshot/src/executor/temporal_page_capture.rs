@@ -31,7 +31,7 @@ use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
-        branch_histories::SettledDocument,
+        branch_histories::{BranchHistories, SettledDocument},
         capture_progress::{CaptureProgress, LocalRest, SettledHere},
         captured_pass::CapturePass,
         execution_failure::ExecutionFailure,
@@ -47,6 +47,7 @@ use andromeda_federation::{
     outcome::ForwardedTemporalEntities,
     temporal_result::{emptied_at_a_source, listed_without_data},
 };
+use andromeda_ngsi_ld_entity::history::captured_state::CapturedState;
 use andromeda_ngsi_ld_lexicon::{capture_mark::CaptureMark, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     snapshot::{ExecutionResultDetails, ExecutionResultStatus},
@@ -264,7 +265,7 @@ impl SnapshotExecutor {
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         // clone: the query counts the entities after the page is stored
         progress.captured.extend(documents.iter().filter_map(|settled| settled.document.id()).cloned());
-        let detail = self.persist_temporal_results(capture, documents, progress.histories.mark()).await?;
+        let detail = self.persist_temporal_results(capture, documents, &mut progress.histories).await?;
         Ok((detail.result_status == ExecutionResultStatus::Failure).then_some(detail))
     }
 
@@ -316,16 +317,18 @@ impl SnapshotExecutor {
     ///
     /// The evolutions arrive in the expanded form, whatever context the query
     /// was spelled in, so what is stored is what clause 5.16.1.4 says to store.
-    /// An instance no holder named is stored under an identifier of `mark`.
+    /// An instance no holder named is stored under an identifier of the mark of
+    /// `histories`, which say what the current state of an entity is made of.
     async fn persist_temporal_results(
         &self,
         capture: &TemporalCapture<'_>,
         documents: Vec<SettledDocument>,
-        mark: CaptureMark,
+        histories: &mut BranchHistories,
     ) -> Result<ExecutionResultDetails, SnapshotError> {
         let stored = documents.len();
         for settled in documents {
-            if let Err(error) = self.persist_evolution(capture.branch, settled, mark).await {
+            let state = histories.state_beside(&settled.document);
+            if let Err(error) = self.persist_evolution(capture.branch, settled, state, histories.mark()).await {
                 error!(snapshot_id = %capture.snapshot_id, query_index = capture.index, error = %error, "Failed to materialize temporal Snapshot results");
                 return temporal_failure(error, TemporalStep::Store);
             }
@@ -336,13 +339,13 @@ impl SnapshotExecutor {
     /// Write one captured evolution into `branch`, once the instances it stores
     /// under another identifier left it. A Snapshot is read only when its capture
     /// ended, so no reader meets the branch between the two.
-    async fn persist_evolution(&self, branch: &SnapshotTarget, settled: SettledDocument, mark: CaptureMark) -> Result<(), TemporalError> {
+    async fn persist_evolution(&self, branch: &SnapshotTarget, settled: SettledDocument, state: CapturedState, mark: CaptureMark) -> Result<(), TemporalError> {
         let SettledDocument { document, renamed } = settled;
         let temporal = &self.sources.temporal;
         if let Some(entity_id) = document.id().filter(|_| !renamed.is_empty()) {
             temporal.remove_staged_instances(branch, entity_id, &renamed).await?;
         }
-        temporal.record_captured_history(branch, document, mark).await?;
+        temporal.record_captured_history(branch, document, state, mark).await?;
         Ok(())
     }
 }

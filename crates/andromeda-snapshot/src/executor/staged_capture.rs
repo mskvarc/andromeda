@@ -116,7 +116,6 @@ impl SnapshotExecutor {
     ) -> Result<CaptureRound, SnapshotError> {
         let mut aggregate = ExecutionAggregate::default();
         let mut materialized_entities = MaterializedEntities::default();
-        let mut histories = BranchHistories::none();
         for (index, query) in snapshot.snapshot_queries.iter().flatten().enumerate() {
             let position = QueryPosition::Entity(index);
             let detail = match held.failure_of(position) {
@@ -132,6 +131,7 @@ impl SnapshotExecutor {
             };
             aggregate.push_entity(detail);
         }
+        let mut histories = BranchHistories::beside(materialized_entities);
         for (index, query) in snapshot.snapshot_temporal_queries.iter().flatten().enumerate() {
             let position = QueryPosition::Temporal(index);
             let detail = match held.failure_of(position) {

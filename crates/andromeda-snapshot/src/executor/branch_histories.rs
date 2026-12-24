@@ -23,30 +23,35 @@
 //! whose record of the instance came on a later page, nor does the identifier a holder
 //! gave carry any. What such a holder has alike beside is taken for the same instance.
 
-use crate::executor::{entity_holders::EntityHolders, materialized_entities::MaterializedEntities, merged_last_n::MergedLastN, page_holders::PageHolders};
+use crate::executor::{entity_holders::EntityHolders, materialized_entities::MaterializedEntities, merged_last_n::MergedLastN};
 use andromeda_context_space::snapshot_target::SnapshotTarget;
 use andromeda_ngsi_ld_entity::{
     document::instance_document::InstanceDocument,
     history::captured_state::{CapturedState, EndedInstances},
 };
-use andromeda_ngsi_ld_lexicon::{
-    attribute_name::AttributeName,
-    capture_mark::{CaptureMark, HolderSet},
-    identifier::Identifier,
-    instance_identity::InstanceIdentity,
-    time_prop::TimeProp,
-};
+use andromeda_ngsi_ld_lexicon::{capture_mark::CaptureMark, identifier::Identifier, instance_identity::InstanceIdentity, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
 use andromeda_temporal::{
     error::TemporalError,
     service::TemporalService,
     staged_part::{SettledWithBranch, SoughtByMoment, SoughtScope, StagedPart, StagedReading, name_unnamed},
 };
-use std::{collections::HashSet, mem};
+use chrono::{DateTime, Utc};
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+};
 
-/// What the temporal queries of a Snapshot stored in its branch.
+/// What the queries of a Snapshot stored in its branch, as its temporal queries read
+/// it.
 #[derive(Debug)]
 pub(super) struct BranchHistories {
+    /// What the entity queries stored.
+    retrieved: MaterializedEntities,
+    /// When the capture began, before the branch held anything.
+    began_at: DateTime<Utc>,
+    /// The deletions met of the entities no entity query stored.
+    ended: HashMap<Identifier, EndedInstances>,
     /// The mark of the identifiers given to the instances no holder named.
     mark: CaptureMark,
     /// The entities the queries before this one stored.
@@ -56,9 +61,13 @@ pub(super) struct BranchHistories {
 }
 
 impl BranchHistories {
-    /// The histories of a branch that holds none yet.
-    pub(super) fn none() -> BranchHistories {
+    /// The histories of a branch that holds none yet, beside the entities
+    /// `retrieved`.
+    pub(super) fn beside(retrieved: MaterializedEntities) -> BranchHistories {
         BranchHistories {
+            retrieved,
+            began_at: Utc::now(),
+            ended: HashMap::new(),
             mark: CaptureMark::draw(),
             stored: HashSet::new(),
             unnamed: HashSet::new(),
@@ -73,6 +82,30 @@ impl BranchHistories {
     /// Take in that a query stored the entities `captured`.
     pub(super) fn store(&mut self, captured: HashSet<Identifier>) {
         self.stored.extend(captured);
+    }
+
+    /// What the current state of the entity of `document`, which is stored next, is
+    /// made of.
+    pub(super) fn state_beside(&mut self, document: &TemporalDocument) -> CapturedState {
+        let Some(entity_id) = document.id() else {
+            return self.state_from(EndedInstances::default());
+        };
+        if self.retrieved.holds(entity_id) {
+            return CapturedState::Retrieved;
+        }
+        for (name, instance) in document.axis_instances().filter(|(_, instance)| instance.deleted_at().is_some()) {
+            // clone: the deletions are known by their entity past the page
+            self.ended.entry(entity_id.clone()).or_default().note(name, instance);
+        }
+        self.state_from(self.ended.get(entity_id).cloned().unwrap_or_default()) // clone: the write of the page owns what it reads
+    }
+
+    /// A current state made of a history whose deletions are `ended`.
+    const fn state_from(&self, ended: EndedInstances) -> CapturedState {
+        CapturedState::FromHistory {
+            ended,
+            began_at: self.began_at,
+        }
     }
 
     /// Note whether `document`, which is stored next, holds an instance no holder

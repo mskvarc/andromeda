@@ -6,6 +6,7 @@ use crate::executor::{
     history_fixture::{answer, at, identifier, recorded, vehicle},
     instance_walk::InstanceWalk,
     left_out_versions::LeftOutVersions,
+    materialized_entities::MaterializedEntities,
     merged_page::{OtherPages, PageParts},
     page_fixture::{LEVEL, created, level, modified, named, property, query, reduced, whole_pass},
     source_instance_walk::SourceInstanceWalk,
@@ -47,7 +48,7 @@ fn answered(numbers: &[u32]) -> ForwardedTemporalEntities {
 /// A capture that stored vehicle 1, holds an answer of vehicle 2 and of 3
 /// asked for beside the query, and was admitted with vehicle 4.
 fn progress() -> CaptureProgress {
-    let mut progress = CaptureProgress::after(BranchHistories::none());
+    let mut progress = CaptureProgress::after(BranchHistories::beside(MaterializedEntities::default()));
     progress.captured.insert(identifier(1));
     progress.parts.gather([answered(&[2])]);
     progress.selecting.gather([answered(&[3])]);
@@ -337,7 +338,7 @@ async fn captured_by(asked: &[Asked<'_>], here: &Holder, sources: &[Holder]) -> 
     let branch = Arc::new(Mutex::new(BranchInstances::default()));
     let temporal = holding(Arc::clone(&branch));
     let mut captured = Captured::default();
-    let mut histories = BranchHistories::none();
+    let mut histories = BranchHistories::beside(MaterializedEntities::default());
     for asked in asked {
         let params = query(&temporal, asked.members, asked.last_n);
         let rig = Rig {
@@ -717,7 +718,7 @@ async fn the_current_of_two_versions_two_queries_retrieve_stays() {
         let branch = Arc::new(Mutex::new(BranchInstances::default()));
         let temporal = holding(Arc::clone(&branch));
         let params = query(&temporal, asked(1).members, None);
-        let mut histories = BranchHistories::none();
+        let mut histories = BranchHistories::beside(MaterializedEntities::default());
         let mut taken = Captured::default();
         for holder in [first, second] {
             let here = Holder::of(vec![holder.clone()]);

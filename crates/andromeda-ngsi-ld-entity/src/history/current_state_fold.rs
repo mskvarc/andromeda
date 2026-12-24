@@ -15,10 +15,6 @@
 //! instance restating a held one: a fold that changes nothing reports current
 //! state unchanged, so the entity keeps its `modifiedAt` (clause 4.8).
 //!
-//! A Temporal Evolution a Snapshot captured is no write of its instances: each
-//! was entered and last modified where it was retrieved from (clauses 4.8 and
-//! 5.16.1.4), so it keeps those times in current state and is ordered by them.
-//!
 //! Entity Type names carry no instant, so clause 4.5.5.3 never makes one the
 //! older: a type the fragment names that the entity lacks is added whether or
 //! not an instance stands, as clauses 5.6.11.4 and 5.6.12.4 add it to the
@@ -31,15 +27,16 @@ use crate::{
     entity_state::EntityState,
     entity_types::EntityTypes,
     history::instance_recency::InstanceRecency,
+    instance::Instance,
     operation::{attribute_write::remove_instance, instance_patch::new_instance, mutation_error::MutationError},
 };
-use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use chrono::{DateTime, Utc};
 use std::cmp::Ordering;
 use thiserror::Error;
 
-/// How the instances a fold adds came to the Temporal Evolution, which says
-/// whose clause 4.8 times they carry in current state.
+/// How the instances of a Temporal Evolution came to it, which says whose clause
+/// 4.8 times they carry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EvolutionOrigin {
     /// A write states them, and the instant it was accepted at is theirs.
@@ -62,7 +59,7 @@ pub enum CurrentStateFoldError {
     Instance(#[from] MutationError),
 }
 
-/// Fold the attribute instances of `evolution`, of the origin `origin`, into
+/// Fold the attribute instances of `evolution`, which a write adds, into
 /// `current`, the entity's current state, or into a new entity when there is
 /// none, at the write instant `at` (clauses 4.5.5.3, 4.5.7, 5.6.11.4).
 ///
@@ -85,7 +82,6 @@ pub enum CurrentStateFoldError {
 pub fn fold_into_current_state(
     current: Option<&EntityState>,
     evolution: &EntityDocument,
-    origin: EvolutionOrigin,
     at: DateTime<Utc>,
 ) -> Result<Option<EntityState>, CurrentStateFoldError> {
     let mut state = match current {
@@ -96,7 +92,7 @@ pub fn fold_into_current_state(
     state.types_mut().extend(evolution.types().iter().cloned());
     for (name, member) in evolution.attributes() {
         for candidate in member.instances().iter().filter(|candidate| !expired(candidate, at)) {
-            stand(&mut state, name, candidate, origin, at)?;
+            stand(&mut state, name, candidate, at)?;
         }
     }
     Ok(match current {
@@ -115,7 +111,7 @@ pub fn fold_into_current_state(
 /// current state as it was, and so does a fragment whose later instance
 /// undoes an earlier one, so the test reads the folded state whole rather
 /// than each candidate's standing.
-fn leaves_unchanged(current: &EntityState, folded: &EntityState) -> bool {
+pub(super) fn leaves_unchanged(current: &EntityState, folded: &EntityState) -> bool {
     current.types() == folded.types() && current.attributes().same_content(folded.attributes())
 }
 
@@ -124,18 +120,14 @@ fn leaves_unchanged(current: &EntityState, folded: &EntityState) -> bool {
 ///
 /// A candidate recording a deletion (it carries `deletedAt`, clause 4.5.7)
 /// removes the held instance instead of replacing it.
-fn stand(state: &mut EntityState, name: &AttributeName, candidate: &InstanceDocument, origin: EvolutionOrigin, at: DateTime<Utc>) -> Result<(), MutationError> {
+fn stand(state: &mut EntityState, name: &AttributeName, candidate: &InstanceDocument, at: DateTime<Utc>) -> Result<(), MutationError> {
     let dataset_id = candidate.dataset_id();
     let held = state.attributes().get(name).and_then(|instances| instances.get(dataset_id));
-    let answered = InstanceRecency::of_document(candidate);
     let candidate_recency = InstanceRecency {
-        modified_at: match origin {
-            // The candidate is the newest write, so only `observedAt` can make
-            // it the older instance.
-            EvolutionOrigin::Written => Some(at),
-            EvolutionOrigin::Captured => answered.modified_at.or(Some(at)),
-        },
-        ..answered
+        // The candidate is the newest write, so only `observedAt` can make it the
+        // older instance.
+        modified_at: Some(at),
+        ..InstanceRecency::of_document(candidate)
     };
     if held.is_some_and(|held| InstanceRecency::of(held).order(&candidate_recency) == Ordering::Greater) {
         return Ok(());
@@ -146,34 +138,35 @@ fn stand(state: &mut EntityState, name: &AttributeName, candidate: &InstanceDocu
         }
         (None, Some(_)) => {}
         (Some(_) | None, None) => {
-            let mut instance = new_instance(name, candidate, None)?;
-            if origin == EvolutionOrigin::Captured {
-                instance.set_created_at(candidate.created_at());
-                instance.set_modified_at(candidate.modified_at());
-            }
-            let instance = instance;
-            match state.attributes_mut().get_mut(name) {
-                Some(instances) => {
-                    instances.insert(dataset_id.cloned(), instance);
-                }
-                None => {
-                    state
-                        .attributes_mut()
-                        .insert(name.clone(), AttributeInstances::one(dataset_id.cloned(), instance));
-                }
-            }
+            let instance = new_instance(name, candidate, None)?;
+            insert_instance(state, name, dataset_id, instance);
         }
     }
     Ok(())
 }
 
+/// Hold `instance` in `state` as the one of the attribute `name` in `dataset_id`.
+pub(super) fn insert_instance(state: &mut EntityState, name: &AttributeName, dataset_id: Option<&Identifier>, instance: Instance) {
+    // clone: the state owns the identity the instance is held under
+    match state.attributes_mut().get_mut(name) {
+        Some(instances) => {
+            instances.insert(dataset_id.cloned(), instance);
+        }
+        None => {
+            state
+                .attributes_mut()
+                .insert(name.clone(), AttributeInstances::one(dataset_id.cloned(), instance));
+        }
+    }
+}
+
 /// Whether a candidate is already past its `expiresAt` (clause 4.22).
-fn expired(candidate: &InstanceDocument, at: DateTime<Utc>) -> bool {
+pub(super) fn expired(candidate: &InstanceDocument, at: DateTime<Utc>) -> bool {
     candidate.expires_at().and_then(Slot::as_set).is_some_and(|expires_at| expires_at.get() <= at)
 }
 
 /// A new entity with the fragment's identifier, types and scope.
-fn new_entity(evolution: &EntityDocument) -> Result<EntityState, CurrentStateFoldError> {
+pub(super) fn new_entity(evolution: &EntityDocument) -> Result<EntityState, CurrentStateFoldError> {
     // clone: the new entity owns its copy of the borrowed fragment's identity.
     let id = evolution.id().cloned().ok_or(CurrentStateFoldError::MissingId)?;
     // clone: the new entity owns its copy of the borrowed fragment's types.
@@ -195,7 +188,7 @@ mod tests {
             written_value::{ValueSlot, WrittenValue},
         },
         entity_state::EntityState,
-        history::current_state_fold::{EvolutionOrigin, fold_into_current_state},
+        history::current_state_fold::fold_into_current_state,
         instance::Instance,
         operation::speed_entity::{dataset, date_time, entity, instances, integer_of, name, number, observed_document, property, property_document},
     };
@@ -278,7 +271,7 @@ mod tests {
             instance(200, Some("2020-01-03T00:00:00Z")),
             instance(50, Some("2020-01-02T00:00:00Z")),
         ]);
-        let fold = fold_into_current_state(None, &series, EvolutionOrigin::Written, at("2026-01-01T00:00:00Z"))
+        let fold = fold_into_current_state(None, &series, at("2026-01-01T00:00:00Z"))
             .expect("a foldable fragment")
             .expect("a new entity is always created");
         assert_eq!(values(&fold), vec![200]);
@@ -289,7 +282,7 @@ mod tests {
     #[test]
     fn instances_without_observed_at_resolve_to_the_later_one() {
         let series = evolution(vec![instance(1, None), instance(2, None)]);
-        let fold = fold_into_current_state(None, &series, EvolutionOrigin::Written, at("2026-01-01T00:00:00Z"))
+        let fold = fold_into_current_state(None, &series, at("2026-01-01T00:00:00Z"))
             .expect("foldable")
             .expect("created");
         assert_eq!(values(&fold), vec![2]);
@@ -307,7 +300,6 @@ mod tests {
         let newer = fold_into_current_state(
             Some(&current),
             &evolution(vec![instance(7, Some("2022-01-01T00:00:00Z"))]),
-            EvolutionOrigin::Written,
             at("2026-01-01T00:00:00Z"),
         )
         .expect("foldable")
@@ -317,7 +309,6 @@ mod tests {
         let backfill = fold_into_current_state(
             Some(&current),
             &evolution_of(VEHICLE, vec![instance(1, Some("2019-01-01T00:00:00Z"))]),
-            EvolutionOrigin::Written,
             at("2026-01-01T00:00:00Z"),
         )
         .expect("foldable");
@@ -332,13 +323,7 @@ mod tests {
         held.set_observed_at(Some(date_time("2021-01-01T00:00:00Z")));
         held.set_modified_at(Some("2021-01-01T00:00:00Z".parse::<SystemInstant>().expect("a valid instant")));
         let current = entity(vec![(V, instances(vec![(None, held)]))]);
-        let fold = fold_into_current_state(
-            Some(&current),
-            &evolution_of(VEHICLE, vec![instance(7, None)]),
-            EvolutionOrigin::Written,
-            at("2026-01-01T00:00:00Z"),
-        )
-        .expect("foldable");
+        let fold = fold_into_current_state(Some(&current), &evolution_of(VEHICLE, vec![instance(7, None)]), at("2026-01-01T00:00:00Z")).expect("foldable");
         assert!(fold.is_none(), "the observed instance stands");
     }
 
@@ -356,7 +341,6 @@ mod tests {
         let fold = fold_into_current_state(
             Some(&current),
             &evolution(vec![instance(1, Some("2019-01-01T00:00:00Z"))]),
-            EvolutionOrigin::Written,
             at("2026-01-01T00:00:00Z"),
         )
         .expect("foldable")
@@ -369,40 +353,12 @@ mod tests {
         );
     }
 
-    /// Clause 4.5.5.3 orders two instances of one `observedAt` by their
-    /// `modifiedAt`. A captured one was modified when its holder says, so it
-    /// stands only over one modified before, and keeps that time.
-    #[test]
-    fn a_captured_instance_is_ordered_by_the_time_it_was_answered_with() {
-        let observed_at = "2020-01-01T00:00:00Z";
-        let recorded = |raw: &str| Some(raw.parse::<SystemInstant>().expect("a valid instant"));
-        let mut held = property(number(5));
-        held.set_observed_at(Some(date_time(observed_at)));
-        held.set_modified_at(recorded("2021-06-01T00:00:00Z"));
-        let current = entity(vec![(V, instances(vec![(None, held)]))]);
-        let answered = |modified_at: &str| {
-            InstanceDocument::builder()
-                .family(Some(AttributeType::Property))
-                .value(ValueSlot::Set(WrittenValue::Value(vec![number(1)])))
-                .observed_at(Some(Slot::Set(date_time(observed_at))))
-                .modified_at(recorded(modified_at))
-                .build()
-        };
-        for (modified_at, stands) in [("2021-01-01T00:00:00Z", false), ("2021-12-01T00:00:00Z", true)] {
-            let captured = evolution_of(VEHICLE, vec![answered(modified_at)]);
-            let fold = fold_into_current_state(Some(&current), &captured, EvolutionOrigin::Captured, at("2026-01-01T00:00:00Z")).expect("foldable");
-            assert_eq!(fold.is_some(), stands, "modified {modified_at}");
-            let modified = fold.as_ref().and_then(|fold| fold.attributes().get(V)?.get(None)?.modified_at());
-            assert_eq!(modified, recorded(modified_at).filter(|_| stands), "modified {modified_at}");
-        }
-    }
-
     /// Each `datasetId` is its own instance of the attribute.
     #[test]
     fn each_dataset_keeps_its_own_standing_instance() {
         let named = observed_document(9, Some("urn:ngsi-ld:Dataset:x"), "2020-01-01T00:00:00Z");
         let series = evolution(vec![instance(1, Some("2020-01-02T00:00:00Z")), named]);
-        let fold = fold_into_current_state(None, &series, EvolutionOrigin::Written, at("2026-01-01T00:00:00Z"))
+        let fold = fold_into_current_state(None, &series, at("2026-01-01T00:00:00Z"))
             .expect("foldable")
             .expect("created");
         let mut held = values(&fold);
@@ -425,7 +381,7 @@ mod tests {
             .expires_at(Some(Slot::Set(date_time("2025-06-01T00:00:00Z"))))
             .build();
         let series = evolution(vec![instance(1, Some("2020-01-01T00:00:00Z")), expired]);
-        let fold = fold_into_current_state(None, &series, EvolutionOrigin::Written, at("2026-01-01T00:00:00Z"))
+        let fold = fold_into_current_state(None, &series, at("2026-01-01T00:00:00Z"))
             .expect("foldable")
             .expect("created");
         assert_eq!(values(&fold), vec![1]);
@@ -438,14 +394,9 @@ mod tests {
         held.set_observed_at(Some(date_time("2021-01-01T00:00:00Z")));
         let current = entity(vec![(V, instances(vec![(None, held)]))]);
 
-        let fold = fold_into_current_state(
-            Some(&current),
-            &evolution(vec![deletion("2022-01-01T00:00:00Z")]),
-            EvolutionOrigin::Written,
-            at("2026-01-01T00:00:00Z"),
-        )
-        .expect("foldable")
-        .expect("the deletion stands");
+        let fold = fold_into_current_state(Some(&current), &evolution(vec![deletion("2022-01-01T00:00:00Z")]), at("2026-01-01T00:00:00Z"))
+            .expect("foldable")
+            .expect("the deletion stands");
 
         assert!(!fold.attributes().contains(V));
     }
@@ -468,7 +419,7 @@ mod tests {
             .collect(),
         );
 
-        let fold = fold_into_current_state(Some(&current), &absent, EvolutionOrigin::Written, at("2026-01-01T00:00:00Z")).expect("foldable");
+        let fold = fold_into_current_state(Some(&current), &absent, at("2026-01-01T00:00:00Z")).expect("foldable");
 
         assert!(fold.is_none(), "{fold:?}");
     }
@@ -482,7 +433,6 @@ mod tests {
         let fold = fold_into_current_state(
             Some(&current),
             &evolution_of(VEHICLE, vec![instance(5, Some("2021-01-01T00:00:00Z"))]),
-            EvolutionOrigin::Written,
             at("2026-01-01T00:00:00Z"),
         )
         .expect("foldable");
@@ -502,7 +452,6 @@ mod tests {
                 VEHICLE,
                 vec![instance(7, Some("2021-01-01T00:00:00Z")), instance(5, Some("2021-01-01T00:00:00Z"))],
             ),
-            EvolutionOrigin::Written,
             at("2026-01-01T00:00:00Z"),
         )
         .expect("foldable");
@@ -518,7 +467,6 @@ mod tests {
         let fold = fold_into_current_state(
             Some(&current),
             &evolution(vec![instance(5, Some("2021-01-01T00:00:00Z"))]),
-            EvolutionOrigin::Written,
             at("2026-01-01T00:00:00Z"),
         )
         .expect("foldable")
@@ -536,7 +484,6 @@ mod tests {
         let fold = fold_into_current_state(
             Some(&current),
             &evolution_of(VEHICLE, vec![instance(6, Some("2021-01-01T00:00:00Z"))]),
-            EvolutionOrigin::Written,
             at("2026-01-01T00:00:00Z"),
         )
         .expect("foldable")

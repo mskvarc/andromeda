@@ -36,7 +36,7 @@ use andromeda_entity::{
     notification_plan::{WrittenEntity, created_sys_attrs, creation, modification, modified_sys_attrs},
     stored_census::admit_stored_entity,
 };
-use andromeda_ngsi_ld_entity::history::current_state_fold::{EvolutionOrigin, fold_into_current_state};
+use andromeda_ngsi_ld_entity::history::current_state_fold::EvolutionOrigin;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::system_instant::SystemInstant};
 use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use derive_more::{From, IsVariant};
@@ -164,7 +164,7 @@ fn evolution_write(
     limit: JsonValueLimit,
 ) -> Result<EvolutionWrite, TemporalError> {
     let previous = current.map(|snapshot| &snapshot.state);
-    let fold = fold_into_current_state(previous.map(|state| &**state), evolution.document(), evolution.origin(), now.get())?;
+    let fold = evolution.current_state(previous.map(|state| &**state), now.get())?;
     let builder = AtomicWrite::builder()
         .entity_id(Arc::new(entity_id.clone()))
         .history(evolution.history())
@@ -254,6 +254,7 @@ mod tests {
         entity_state::EntityState,
         expanded_value::ExpandedValue,
         family_value::FamilyValue,
+        history::captured_state::{CapturedState, EndedInstances},
         literal::LiteralValue,
         reads::attribute_change::AttributeChangeKind,
     };
@@ -413,6 +414,43 @@ mod tests {
         pretty_assertions::assert_eq!(instance.modified_at(), Some(now));
     }
 
+    /// The state of a history without a deletion, of a capture that began in 2026.
+    fn from_history() -> CapturedState {
+        CapturedState::FromHistory {
+            ended: EndedInstances::default(),
+            began_at: "2026-01-01T00:00:00Z".parse::<SystemInstant>().expect("a valid instant").get(),
+        }
+    }
+
+    /// Clause 5.16.1.4: what an entity query retrieved stays as it was retrieved,
+    /// whatever a temporal query retrieves of the same Entity. Its history is recorded
+    /// all the same.
+    #[test]
+    fn a_captured_evolution_leaves_a_state_that_was_retrieved() {
+        let captured = vehicle(&json!({SPEED: [instance(5, "2024-06-01T00:00:00Z")]}));
+        let document = EntityDocument::from_slice(&sonic_rs::to_vec(&captured).expect("JSON")).expect("an evolution decodes");
+        let current = standing();
+        for (state, changes) in [(CapturedState::Retrieved, false), (from_history(), true)] {
+            let history = TemporalDocument::new(document.clone(), EntitySystemTimes::default(), IndexMap::new());
+            let evolution = WrittenEvolution::captured(history, state, CaptureMark::draw()).expect("an evolution the model admits");
+            let notifier = ChangeNotifier::new(None, SubscriptionMatching::Absent);
+            let now = SystemInstant::new(Utc::now());
+            let write = evolution_write(
+                &notifier,
+                &ContextTarget::Live,
+                &entity_id(),
+                &evolution,
+                Some(&current),
+                now,
+                limit(usize::MAX),
+            )
+            .expect("the evolution folds")
+            .write;
+            pretty_assertions::assert_eq!(write.entity.record().is_some(), changes);
+            pretty_assertions::assert_eq!(write.history.len(), 1);
+        }
+    }
+
     /// Clauses 4.8 and 5.16.1.4: a capture neither enters nor modifies what it
     /// stores. A new Entity has the times it was retrieved with, one the branch
     /// holds keeps its own, and an instance is dated as its holder answered it.
@@ -435,7 +473,7 @@ mod tests {
         };
         for (current, dating) in [(None, answered), (Some(&current), held)] {
             let history = TemporalDocument::new(document.clone(), answered, IndexMap::new());
-            let evolution = WrittenEvolution::captured(history, CaptureMark::draw()).expect("an evolution the model admits");
+            let evolution = WrittenEvolution::captured(history, from_history(), CaptureMark::draw()).expect("an evolution the model admits");
             let notifier = ChangeNotifier::new(None, SubscriptionMatching::Absent);
             let write = evolution_write(&notifier, &ContextTarget::Live, &entity_id(), &evolution, current, now, limit(usize::MAX))
                 .expect("the evolution folds")

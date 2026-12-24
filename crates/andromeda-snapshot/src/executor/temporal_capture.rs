@@ -58,6 +58,7 @@ use crate::{
         capture_progress::CaptureProgress,
         captured_pass::CapturePass,
         execution_failure::ExecutionFailure,
+        materialized_entities::MaterializedEntities,
         query_capture::{QueryCapture, Staging},
         source_instance_walk::SourceInstanceWalk,
         source_shortfall::SourceShortfall,
@@ -141,7 +142,7 @@ impl SnapshotExecutor {
         context: &ContextSpec,
         histories: &mut BranchHistories,
     ) -> Result<QueryCapture, SnapshotError> {
-        let mut progress = CaptureProgress::after(mem::replace(histories, BranchHistories::none()));
+        let mut progress = CaptureProgress::after(mem::replace(histories, BranchHistories::beside(MaterializedEntities::default())));
         // Boxed: the round that captures every query would carry it inline.
         let detail = Box::pin(self.capture_temporal_result(branch, snapshot_id, query, index, context, &mut progress)).await?;
         // Every captured entity was handed to the staging branch with the page
