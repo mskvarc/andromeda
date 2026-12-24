@@ -67,44 +67,7 @@ WHERE
                   FROM
                     (
                       SELECT
-                        "re"."id" AS "entity_id",
-                        "rs"."attribute_name_key" AS "attribute_name_key",
-                        "rs"."dataset_key" AS "dataset_key",
-                        "rh"."recorded_at",
-                        "rh"."write_id",
-                        "rh"."write_ordinal",
-                        "rh"."attribute_kind",
-                        "rh"."value_kind",
-                        "rh"."observed_at",
-                        "rh"."created_at",
-                        "rh"."modified_at",
-                        "rh"."deleted_at",
-                        "rh"."value_date_time",
-                        "rh"."expires_at",
-                        "rh"."generated_instance_id",
-                        "rh"."value_type_key",
-                        "rh"."value_datatype_key",
-                        "rh"."unit_code_id",
-                        "rh"."value_boolean",
-                        "rh"."verbatim_instance_id",
-                        "rh"."value_number",
-                        "rh"."value_string",
-                        "rh"."value_language",
-                        "rh"."value_geometry",
-                        "rh"."value_geometry_valid",
-                        "rh"."value_geometry_reach",
-                        "rh"."value_geometry_members",
-                        "rh"."value_object",
-                        "rh"."value_uri",
-                        "rh"."object_type_keys",
-                        "rh"."sub_attributes"
-                      FROM
-                        "pg_temp"."attribute_history" AS "rh"
-                        JOIN "pg_temp"."temporal_attribute_streams" AS "rs" ON "rs"."stream_key" = "rh"."stream_key"
-                        JOIN "pg_temp"."entities" AS "re" ON "re"."entity_key" = "rs"."entity_key"
-                      WHERE
-                        "re"."id" = $6
-                    ) AS "qh_ln1"
+                        "ah".*) AS "qh_ln1"
                     JOIN jsonb_array_elements_text(
                       COALESCE(
                         "qh_ln1"."value_object",
@@ -204,15 +167,10 @@ WHERE
                         )
                     ) AS "le1" ON "le1"."id" = "lo1"
                   WHERE
-                    "qh_ln1"."attribute_name_key" = $7
-                    AND "qh_ln1"."dataset_key" = "ah"."dataset_key"
-                    AND "qh_ln1"."observed_at" = "ah"."observed_at"
-                    AND "qh_ln1"."recorded_at" = "ah"."recorded_at"
-                    AND "qh_ln1"."write_id" = "ah"."write_id"
-                    AND "qh_ln1"."write_ordinal" = "ah"."write_ordinal"
+                    "qh_ln1"."attribute_name_key" = $6
                     AND "qh_ln1"."value_kind" <> (0)
                     AND "qh_ln1"."observed_at" IS NOT NULL
-                    AND "qh_ln1"."observed_at" >= $8
+                    AND "qh_ln1"."observed_at" >= $7
                     AND "qh_ln1"."attribute_kind" IN (2, 8)
                     AND EXISTS (
                       SELECT
@@ -433,19 +391,19 @@ WHERE
                           )
                         ) AS "qh"
                       WHERE
-                        "qh"."attribute_name_key" = $9
+                        "qh"."attribute_name_key" = $8
                         AND (
                           (
-                            "qh"."value_string" = $10
+                            "qh"."value_string" = $9
                             AND nullif("qh"."value_kind" = (2), FALSE)
                           )
-                          OR "qh"."value_uri" = $11
+                          OR "qh"."value_uri" = $10
                           OR (
                             "qh"."attribute_kind" <> (6)
                             AND (
                               (
-                                ("qh"."value_object" @> ($12::jsonb))
-                                OR ("qh"."value_object" @> ($13::jsonb))
+                                ("qh"."value_object" @> ($11::jsonb))
+                                OR ("qh"."value_object" @> ($12::jsonb))
                               )
                               AND EXISTS (
                                 SELECT
@@ -565,21 +523,20 @@ WHERE
                                           )
                                         )
                                       ) THEN (
-                                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $14))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($15::jsonb)) OR ("qh"."value_object" @> ($16::jsonb))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $17)))) IS TRUE)))) IS TRUE
+                                        COALESCE("dm"."value" -> ('@value'), "dm"."value") #>> ('{}'))::text END) = $13))) OR ("qh"."attribute_kind" = (1) AND "qh"."value_object" IS NOT NULL AND (("qh"."value_object" @> ($14::jsonb)) OR ("qh"."value_object" @> ($15::jsonb))))) AND "qh"."value_kind" <> (0) AND "qh"."observed_at" IS NOT NULL AND "qh"."observed_at" >= $16)))) IS TRUE)))) IS TRUE
 1: Int 7
 2: String 'urn:ngsi-ld:Vehicle:1'
 3: Int 7
 4: Int 4
 5: Int 4
-6: String 'urn:ngsi-ld:Vehicle:1'
-7: Int 4
-8: ChronoDateTimeUtc '2030-01-01 12:00:00.000000 +00:00'
-9: Int 2
+6: Int 4
+7: ChronoDateTimeUtc '2030-01-01 12:00:00.000000 +00:00'
+8: Int 2
+9: String 'x'
 10: String 'x'
-11: String 'x'
-12: String '["x"]'
-13: String '[{"@value": "x"}]'
-14: String 'x'
-15: String '{"@type": "@json", "@value": "x"}'
-16: String '{"@type": "@json", "@value": ["x"]}'
-17: ChronoDateTimeUtc '2030-01-01 12:00:00.000000 +00:00'
+11: String '["x"]'
+12: String '[{"@value": "x"}]'
+13: String 'x'
+14: String '{"@type": "@json", "@value": "x"}'
+15: String '{"@type": "@json", "@value": ["x"]}'
+16: ChronoDateTimeUtc '2030-01-01 12:00:00.000000 +00:00'

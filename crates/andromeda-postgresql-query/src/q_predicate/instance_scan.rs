@@ -73,7 +73,8 @@ impl InstanceScan<'_> {
     ///
     /// A lone test is the single-attribute probe [`InstanceScan::exists`]
     /// renders; several share one probe whose instances each test reads under
-    /// its own attribute key.
+    /// its own attribute key, but for the tests of an attribute a window
+    /// reduces to one row, which share a probe of that row.
     pub(crate) fn exists_any(&self, tests: Vec<InstanceTest>) -> Option<Condition> {
         match <[InstanceTest; 1]>::try_from(tests) {
             Ok([test]) => Some(self.exists(test.attribute, test.value)),

@@ -56,9 +56,9 @@ use sea_query::{Condition, Expr};
 /// holds when some in-window instance of `a` exceeds 1 and some in-window
 /// instance of `b` is below 2, not necessarily at the same instant.
 ///
-/// The existentials of a disjunction are one probe rather than several, which
-/// says the same thing (see [`Disjunction`]) in the one shape the planner can
-/// drive from the value indexes.
+/// The existentials of a disjunction that read the same rows are one probe
+/// rather than several, which says the same thing (see [`Disjunction`]) in the
+/// one shape the planner can drive from the value indexes.
 #[must_use]
 pub fn compile(reading: &FilterReading, scan: &InstanceScan<'_>, names: &QueryNames) -> Condition {
     ResolvedFilter::of(reading, names).map_or_else(unsatisfiable, |resolved| compile_resolved(&resolved, scan, None, None))

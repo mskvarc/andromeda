@@ -98,7 +98,9 @@
 //! [`instance_test`]). A disjunction of separate `EXISTS` can only be evaluated
 //! as a filter on every entity row; one `EXISTS` is a semi-join the planner
 //! drives from a `BitmapOr` over every arm's value index. Hops and sub-attribute
-//! probes read other rows, so they stay beside the shared probe.
+//! probes read other rows, so they stay beside the shared probe, and so do the
+//! terms of an attribute reduced to the one history row a representation tests
+//! (see [`history_window`]).
 //!
 //! # Documents
 //!

@@ -23,6 +23,12 @@
 //! axis, over the history sources of the branch, so on the live branch the
 //! entries still queued for the Temporal Evolution are instances like the
 //! recorded ones.
+//!
+//! The last step of the clause represents an instance when the filters hold
+//! with its Attribute reduced to it. A window reduced that way reads the
+//! Attribute from the row the enclosing statement has at hand, and every other
+//! one as before. What it asks of the others is then the same question for each
+//! row, and is asked apart from the row's own, so PostgreSQL answers it once.
 
 use crate::{
     bucket_window::BucketWindow,
@@ -32,15 +38,12 @@ use crate::{
     history_source::{
         HistoryBranch,
         HistoryOf,
-        attribute_rows::{IDENTITY_COLUMNS, attribute_rows, pending_attribute_rows},
-        axis::{axis_order, axis_present, axis_window},
+        attribute_rows::{attribute_rows, pending_attribute_rows},
+        axis::{axis_present, axis_window},
         bucketed_geometries::{bucketed_geometries, probed_bucket_box},
         entity_rows::entity_rows,
     },
-    q_predicate::{
-        history_aliases::HistoryAliases,
-        instance_test::{InstanceTest, non_empty},
-    },
+    q_predicate::{history_aliases::HistoryAliases, instance_test::InstanceTest},
     stored_geometry::{BoxIndexing, StoredGeometry, box_test},
 };
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
@@ -49,7 +52,7 @@ use andromeda_postgresql_schema::temporal::AttributeHistory;
 use andromeda_postgresql_seaquery::literal::{false_literal, int_literal};
 use andromeda_postgresql_stored_form::{history_grain::HistoryGrain, tombstone::carries_a_value};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Condition, DynIden, Expr as SeaExpr, ExprTrait, IntoIden, Query, SelectStatement, SimpleExpr, TableRef};
+use sea_query::{Asterisk, Condition, DynIden, Expr as SeaExpr, ExprTrait, IntoIden, Query, SelectStatement, SimpleExpr, TableRef};
 use std::iter;
 use typed_builder::TypedBuilder;
 
@@ -83,21 +86,13 @@ struct ReducedAttribute {
 }
 
 impl ReducedAttribute {
-    /// Whether the instance a probe reads under `aliases` is the row: the same
-    /// dataset, the same instant on `timeproperty` and the same write
-    /// identity, which a queued entry carries as its recorded row will.
+    /// The row itself under `alias`, as a probe reads a row of the history.
     ///
-    /// The instant is the key the axis's stream-led index orders a stream's
-    /// rows by, so the probe reads the rows of one instant, one index range as
-    /// short as the stream's instances sharing it, rather than a range over
-    /// the window.
-    fn is_the_row(&self, aliases: &HistoryAliases, timeproperty: TimeProp) -> impl Iterator<Item = SimpleExpr> {
-        let dataset = aliases
-            .instance_grain(HistoryGrain::DatasetKey)
-            .eq(SeaExpr::col((self.row.clone(), HistoryGrain::DatasetKey)));
-        let instant = axis_order(aliases.instance(), timeproperty).eq(axis_order(self.row.clone(), timeproperty));
-        let identity = IDENTITY_COLUMNS.map(|column| aliases.instance_column(column).eq(SeaExpr::col((self.row.clone(), column))));
-        [dataset, instant].into_iter().chain(identity)
+    /// The enclosing statement has read the row, so a probe of it names its
+    /// columns and looks nothing up.
+    fn as_source(&self, alias: impl IntoIden) -> TableRef {
+        let row = Query::select().column((self.row.clone(), Asterisk)).take();
+        TableRef::SubQuery(Box::new(row), alias.into_iden())
     }
 }
 
@@ -117,6 +112,8 @@ impl HistoryWindow {
     /// The same window with the instances of `attribute` reduced to the one
     /// history row the enclosing statement reads under `row`, which a
     /// representation tests the filters against (clause 5.7.4.4, last step).
+    /// The row is one of the history the window reads, with every column of
+    /// it.
     #[must_use]
     pub fn reduced_to(&self, attribute: AttributeNameKey, row: impl IntoIden) -> HistoryWindow {
         HistoryWindow {
@@ -136,23 +133,29 @@ impl HistoryWindow {
 
     /// Wrap a value condition in the correlated probe over the window's
     /// instances of one attribute.
-    ///
-    /// The attribute-name test is added before the value so its dictionary key
-    /// binds ahead of the value's operands, exactly as the current-state probe
-    /// orders them.
     pub(crate) fn exists(&self, id: AttributeNameKey, value: Condition, aliases: &HistoryAliases) -> Condition {
-        let test = Condition::all().add(self.of_attribute(id, aliases)).add_option(non_empty(value));
-        Condition::all().add(SeaExpr::exists(self.probe(test, aliases)))
+        let test = InstanceTest { attribute: id, value };
+        Condition::all().add(SeaExpr::exists(self.probe(self.source_of(id, aliases), arm(test, aliases), aliases)))
     }
 
-    /// Wrap several tests in a correlated probe over the window's instances,
-    /// holding when one instance passes any of them under its own attribute key.
+    /// The condition that one of the window's instances passes any of `tests`
+    /// under its own attribute key.
+    ///
+    /// The tests share one probe, but for those of the attribute the window
+    /// reduces, which read the reduced row alone and share another. In one
+    /// probe with them, the others would have the whole window read for every
+    /// row the enclosing statement tests.
     pub(crate) fn exists_any(&self, tests: Vec<InstanceTest>, aliases: &HistoryAliases) -> Condition {
-        let any = tests.into_iter().fold(Condition::any(), |any, test| {
-            let of_attribute = self.of_attribute(test.attribute, aliases);
-            any.add(test.arm(of_attribute))
-        });
-        Condition::all().add(SeaExpr::exists(self.probe(any, aliases)))
+        let (of_the_row, of_the_window): (Vec<InstanceTest>, Vec<InstanceTest>) =
+            tests.into_iter().partition(|test| self.reduced_attribute(test.attribute).is_some());
+        [of_the_row, of_the_window]
+            .into_iter()
+            .filter_map(|tests| {
+                let source = self.source_of(tests.first()?.attribute, aliases);
+                let any = tests.into_iter().fold(Condition::any(), |any, test| any.add(arm(test, aliases)));
+                Some(SeaExpr::exists(self.probe(source, any, aliases)))
+            })
+            .fold(Condition::any(), Condition::add)
     }
 
     /// Whether one instance of the `GeoProperty` keyed `geoproperty` inside the
@@ -234,8 +237,8 @@ impl HistoryWindow {
         let recorded = bucketed_geometries(&self.branch, &self.of, attribute, &window, bucket_box, judged, &aliases.instance().into_iden());
         let mut any = Condition::any().add(SeaExpr::exists(recorded));
         if let Some(queued) = pending_attribute_rows(&self.branch, &self.of, aliases.instance()) {
-            let test = Condition::all().add(self.of_attribute(attribute, &aliases)).add(relation);
-            any = any.add(SeaExpr::exists(self.probe_over(queued, test, &aliases)));
+            let test = InstanceTest { attribute, value: relation };
+            any = any.add(SeaExpr::exists(self.probe(queued, arm(test, &aliases), &aliases)));
         }
         Ok(Condition::all().add(any))
     }
@@ -243,35 +246,34 @@ impl HistoryWindow {
     /// The window's correlated probe over the instances of one attribute,
     /// for a traversal to join the entities it names.
     pub(crate) fn probe_of(&self, id: AttributeNameKey, aliases: &HistoryAliases) -> SelectStatement {
-        self.probe(Condition::all().add(self.of_attribute(id, aliases)), aliases)
+        self.probe(self.source_of(id, aliases), Condition::all().add(of_attribute(id, aliases)), aliases)
     }
 
-    /// An instance of the attribute with this dictionary key, the reduced
-    /// row alone where the window reduces the attribute.
-    fn of_attribute(&self, id: AttributeNameKey, aliases: &HistoryAliases) -> SimpleExpr {
-        let attribute = SeaExpr::expr(aliases.instance_grain(HistoryGrain::AttributeNameKey)).eq(id.get());
-        match &self.reduced {
-            Some(reduced) if reduced.attribute == id => reduced.is_the_row(aliases, self.timeproperty).fold(attribute, ExprTrait::and),
-            Some(_) | None => attribute,
-        }
+    /// The reduction of the attribute with this dictionary key to one of its
+    /// instances, where the window makes one.
+    fn reduced_attribute(&self, id: AttributeNameKey) -> Option<&ReducedAttribute> {
+        self.reduced.as_ref().filter(|reduced| reduced.attribute == id)
     }
 
-    /// The instances of the Entity, of every dataset, narrowed to those inside
-    /// the interval that pass `test` and carry a value, reading the enclosing
-    /// statement's Entity alone.
+    /// The rows a probe of the attribute with this dictionary key reads: the
+    /// one row the window reduces it to, or the history of the Entity, of
+    /// every dataset, the enclosing statement's Entity alone.
+    fn source_of(&self, id: AttributeNameKey, aliases: &HistoryAliases) -> TableRef {
+        self.reduced_attribute(id).map_or_else(
+            || attribute_rows(&self.branch, &self.of, aliases.instance()),
+            |reduced| reduced.as_source(aliases.instance()),
+        )
+    }
+
+    /// The instances of `source`, narrowed to those inside the interval that
+    /// pass `test` and carry a value.
     ///
     /// An instance carrying no instant on the axis lies in no interval, an
     /// unbounded one included: clause 4.5.7 places every instance of a
     /// temporal representation at the instant its Temporal Property records,
     /// so no read on the axis represents it, and the filters judge the
     /// instances the read represents.
-    fn probe(&self, test: Condition, aliases: &HistoryAliases) -> SelectStatement {
-        self.probe_over(attribute_rows(&self.branch, &self.of, aliases.instance()), test, aliases)
-    }
-
-    /// The instances of `source`, narrowed to those inside the interval that
-    /// pass `test` and carry a value.
-    fn probe_over(&self, source: TableRef, test: Condition, aliases: &HistoryAliases) -> SelectStatement {
+    fn probe(&self, source: TableRef, test: Condition, aliases: &HistoryAliases) -> SelectStatement {
         let mut probe = Query::select();
         probe.expr(int_literal(1)).from(source).cond_where(test);
         for placed in self.placement(aliases) {
@@ -291,6 +293,22 @@ impl HistoryWindow {
     }
 }
 
+/// `test` of the instance under `aliases`: its attribute, then its value.
+///
+/// The attribute-name test comes before the value so its dictionary key binds
+/// ahead of the value's operands, exactly as the current-state probe orders
+/// them.
+fn arm(test: InstanceTest, aliases: &HistoryAliases) -> Condition {
+    let of_attribute = of_attribute(test.attribute, aliases);
+    test.arm(of_attribute)
+}
+
+/// Whether the instance under `aliases` is of the attribute with this
+/// dictionary key.
+fn of_attribute(id: AttributeNameKey, aliases: &HistoryAliases) -> SimpleExpr {
+    SeaExpr::expr(aliases.instance_grain(HistoryGrain::AttributeNameKey)).eq(id.get())
+}
+
 /// The geometry of the instance under `aliases` as a geo-query reads it.
 /// Clause 4.7.2 stores an invalid geometry as written, and the relation
 /// judges its repaired form.
@@ -308,8 +326,8 @@ mod tests {
         history_source::{EvolutionColumns, HistoryBranch, HistoryOf},
         q_predicate::{
             history_aliases::HistoryAliases,
-            history_window::HistoryWindow,
-            instance_test::{InstanceTest, non_empty},
+            history_window::{HistoryWindow, arm},
+            instance_test::InstanceTest,
         },
     };
     use andromeda_ngsi_ld_lexicon::{time::date_time::NgsiLdDateTime, time_prop::TimeProp};
@@ -317,7 +335,8 @@ mod tests {
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
     use chrono::{DateTime, Utc};
-    use sea_query::{Alias, Condition, Expr, ExprTrait, IntoIden, Query, SelectStatement};
+    use pretty_assertions::assert_eq;
+    use sea_query::{Alias, Condition, Expr, ExprTrait, IntoIden, PostgresQueryBuilder, Query, SelectStatement};
 
     fn instant(raw: &str) -> DateTime<Utc> {
         raw.parse::<NgsiLdDateTime>().expect("a valid instant").get()
@@ -342,10 +361,9 @@ mod tests {
 
     fn probe_of(window: &HistoryWindow, value: Condition) -> SelectStatement {
         let aliases = HistoryAliases::top_level();
-        let test = Condition::all()
-            .add(window.of_attribute(AttributeNameKey::from(7), &aliases))
-            .add_option(non_empty(value));
-        window.probe(test, &aliases)
+        let attribute = AttributeNameKey::from(7);
+        let test = InstanceTest { attribute, value };
+        window.probe(window.source_of(attribute, &aliases), arm(test, &aliases), &aliases)
     }
 
     fn after_2019() -> TimeInterval {
@@ -422,6 +440,34 @@ mod tests {
         ];
         let statement = render(window(after_2019()).exists_any(tests, &HistoryAliases::top_level()));
         assert_statement_snapshot!("history-window-the-terms-of-an-or-share-the-probe", statement);
+    }
+
+    /// The last step of clause 5.7.4.4: a window reduced to a row of one
+    /// attribute reads that attribute from the row, and asks of the others what
+    /// the window it reduces asks of them, naming nothing of the row, so the
+    /// answer is one for every row.
+    #[test]
+    fn the_terms_of_an_or_over_a_reduced_attribute_ask_the_others_apart_from_the_row() {
+        let test = |attribute: i32| InstanceTest {
+            attribute: AttributeNameKey::from(attribute),
+            value: above_100(),
+        };
+        let aliases = HistoryAliases::top_level();
+        let whole = window(after_2019());
+        let statement = render(
+            whole
+                .reduced_to(AttributeNameKey::from(7), Alias::new("ah"))
+                .exists_any(vec![test(7), test(9), test(7)], &aliases),
+        );
+        let window_probe = render(whole.exists(AttributeNameKey::from(9), above_100(), &aliases)).to_string(PostgresQueryBuilder);
+        let window_probe = window_probe.strip_prefix("SELECT 1 WHERE ").expect("a condition alone");
+        let sql = statement.to_string(PostgresQueryBuilder);
+        assert!(sql.contains(window_probe), "{sql}");
+        assert_eq!(sql.replace(window_probe, "").matches("attribute_history").count(), 0, "{sql}");
+        assert_statement_snapshot!(
+            "history-window-the-terms-of-an-or-over-a-reduced-attribute-ask-the-others-apart-from-the-row",
+            statement
+        );
     }
 
     /// Clause 5.7.4.4 checks `q` at step S2, before the `datasetId` parameter

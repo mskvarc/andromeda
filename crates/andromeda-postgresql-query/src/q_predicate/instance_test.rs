@@ -57,17 +57,19 @@ impl CompiledTerm {
     }
 }
 
-/// The terms of one disjunction, gathered so that every instance test shares
-/// one probe.
+/// The terms of one disjunction, gathered so that the instance tests that read
+/// the same rows share one probe.
 ///
 /// Folding is exact: some instance passes one test or some instance passes
 /// another exactly when some instance passes either, because every test reads
 /// the same instances of the same entity. Clause 4.9 evaluates a Query Term
 /// against "any Value of such instances", and clause 5.7.4.4 against the
 /// instances the temporal window selected, so each test keeps its own attribute
-/// key inside the shared probe and nothing else about the instances changes. A
-/// conjunction cannot fold: two tests one instance must pass together are not
-/// two tests that two instances pass separately.
+/// key inside the shared probe and nothing else about the instances changes. The
+/// tests of an attribute that a window reduces to one row read other instances
+/// than the rest, and share a probe of their own. A conjunction cannot fold: two
+/// tests one instance must pass together are not two tests that two instances
+/// pass separately.
 #[derive(Debug, Default)]
 pub(crate) struct Disjunction {
     /// Every instance test among the terms.

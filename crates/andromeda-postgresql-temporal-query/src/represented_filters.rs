@@ -316,10 +316,11 @@ mod tests {
         assert_statement_snapshot!("represented-filters-an-inequality-reduces-its-attribute-to-the-unequal-rows", statement);
     }
 
-    /// A source read for an Evolution by its key reads the same reduction
+    /// A row is read as the statement has it, whatever names its Evolution, and
+    /// a source read for an Evolution by its key reads the other Attributes
     /// through the keyed rows.
     #[test]
-    fn an_evolution_read_by_its_key_reduces_through_the_keyed_rows() {
+    fn an_evolution_read_by_its_key_reads_the_other_attributes_through_the_keyed_rows() {
         let of = HistoryOf::Evolution(EvolutionColumns {
             id: Expr::col((Alias::new("e"), Alias::new("id"))),
             key: Expr::col((Alias::new("e"), Alias::new("entity_key"))),
@@ -327,14 +328,17 @@ mod tests {
         let condition = met_restrictions(
             &HistoryBranch::live_recorded(),
             &of,
-            &with_q(&format!("\"{SPEED}\">50")),
+            &with_q(&format!("\"{SPEED}\">50;\"{BRAND}\"==\"Audi\"")),
             &names(),
             ReferenceReading::Inline,
         )
         .expect("renders")
         .expect("a narrowing");
         let statement = Query::select().expr(Expr::val(1)).cond_where(condition).to_owned();
-        assert_statement_snapshot!("represented-filters-an-evolution-read-by-its-key-reduces-through-the-keyed-rows", statement);
+        assert_statement_snapshot!(
+            "represented-filters-an-evolution-read-by-its-key-reads-the-other-attributes-through-the-keyed-rows",
+            statement
+        );
     }
 
     /// No filter, a Scope query alone and a name the dictionary never keyed

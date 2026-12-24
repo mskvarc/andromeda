@@ -12,12 +12,9 @@
 //! known by then, and the rows held here are narrowed by that
 //! ([`set_unmet_apart`]) as the answered instances are.
 //!
-//! Either way the filters are read over the staged part and not as it is copied.
-//! They test each row by a probe of the Entity's rows, which PostgreSQL hashes
-//! once where a relation holds nothing else, and repeats for every row over the
-//! recorded and the queued rows of a branch. The rows they leave out take a
-//! write identity of their own, so the aggregation reads the rest without
-//! reading a filter.
+//! Either way the filters are read over the staged part, and once: the rows they
+//! leave out take a write identity of their own, so the aggregation reads the
+//! rest without reading a filter.
 
 use crate::{
     alias::Ah,
