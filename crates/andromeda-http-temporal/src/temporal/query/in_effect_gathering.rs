@@ -1,16 +1,17 @@
-//! Gathering the Scope a split temporal query's scope filter reads in force
-//! when its window opens, from every part of the entities it judges (clauses
-//! 4.18 and 5.7.4.4).
+//! Gathering the Scopes a split temporal query's scope filter reads in effect in
+//! its window, from every part of the entities it judges (clauses 4.18 and
+//! 5.7.4.4).
 //!
-//! The window query a source answers holds the instances inside the window
-//! only, and the local read decides its own part, so the Scope in force when
-//! the window opens, the latest across every part, is gathered apart: each
-//! source is probed for the latest instance and the latest deletion before the
-//! start, and this broker reads its own. The value and geo filters read the
-//! instances inside the window alone (clause 5.7.4.4 steps S2 and S3), so only
-//! a query carrying a scope filter gathers. An entity a source answered a probe
-//! for is judged over every part even when no source answered it for the
-//! window.
+//! A source answers the window query with the entities that have an Attribute
+//! instance in the window, and the local read answers no other either. The Scope of
+//! a part without one is the entity's all the same, whether it was set inside the
+//! window or is in force when that opens, so it is gathered apart: each source is
+//! probed for its Scope events up to the end of the window, and this broker reads its
+//! own. The value and geo filters read the instances inside the window alone (clause
+//! 5.7.4.4 steps S2 and S3), so only a query carrying a scope filter gathers. An
+//! entity a source answered a probe for is judged over every part even when no source
+//! answered it for the window. A window that opens nowhere is a probe's own window, so
+//! it is read here alone.
 
 use crate::temporal::{
     ProblemResponse,
@@ -30,11 +31,11 @@ use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalReques
 use andromeda_temporal::{local_in_effect::LocalInEffect, query_reading::QueryReading, service::TemporalService};
 use axum::http::Uri;
 
-/// The Scope every part holds in force when a split query's window opens.
+/// The Scopes every part holds in effect in a split query's window.
 pub(crate) struct InEffectGathering {
     /// What each source answered each probe with.
     pub(crate) sources: Vec<ForwardedTemporalEntities>,
-    /// The Scope this broker holds in force for every entity judged.
+    /// The Scopes this broker holds of every entity judged.
     pub(crate) local: LocalInEffect,
 }
 
@@ -92,10 +93,10 @@ impl<'r> GatheringRequest<'r> {
     }
 }
 
-/// Gather the Scope every part holds in force when the window opens, of every
+/// Gather the Scopes every part holds in effect in the window, of every
 /// entity a source answered the window or a probe with; `None` unless the
-/// query is split, distributed, carries a scope filter, and its window opens
-/// where a Scope set before it may still be in force.
+/// query is split, distributed, carries a scope filter, and a Scope may be in effect
+/// in its window.
 ///
 /// # Errors
 ///
@@ -109,8 +110,8 @@ pub(crate) async fn gather_in_effect(
     forwarded: Option<&ForwardedHistory>,
 ) -> Result<Option<InEffectGathering>, ProblemResponse> {
     let GatheringRequest { target, query } = request;
-    let has_start = query.params.window().is_ok_and(|window| window.in_effect_start().is_some());
-    let (Some(forwarded), SplitEntities::Split, true, true) = (forwarded, filtering, query.params.scope_q.is_some(), has_start) else {
+    let reaches_a_scope = query.params.window().is_ok_and(|window| window.scope_reach().is_some());
+    let (Some(forwarded), SplitEntities::Split, true, true) = (forwarded, filtering, query.params.scope_q.is_some(), reaches_a_scope) else {
         return Ok(None);
     };
     let probed = forward_in_effect_probes(sources, target, query, &[InEffectReading::Placed, InEffectReading::Deletion]).await?;

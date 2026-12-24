@@ -1,6 +1,5 @@
-//! Reading the Scope event in force when a split temporal query's window
-//! opens, over the part of each contributed entity this store holds (clauses
-//! 4.18 and 5.7.4.4).
+//! Reading the Scope events in effect in a split temporal query's window, over the
+//! part of each contributed entity this store holds (clauses 4.18 and 5.7.4.4).
 
 use crate::{entity_history_runs::by_entity, repo::TemporalRepository, scope_history_read::decode_scope_history};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -14,9 +13,9 @@ use andromeda_temporal::error::TemporalError;
 use std::collections::HashMap;
 
 impl TemporalRepository {
-    /// The Scope event in force when the query's window opens, in the part of
-    /// each of `entity_ids` this store holds and the query selects; an entity
-    /// holding none is absent.
+    /// The Scope events inside the query's window and the one in force when it
+    /// opens, in the part of each of `entity_ids` this store holds and the query
+    /// selects; an entity holding none is absent.
     ///
     /// # Errors
     ///

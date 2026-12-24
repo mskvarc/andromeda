@@ -285,8 +285,8 @@ impl SnapshotExecutor {
         }
     }
 
-    /// What the sources answer the probes for the Scope in force when the
-    /// window of the query opens (clauses 4.18 and 5.7.4.4), each walked to its
+    /// What the sources answer the probes for the Scopes in effect in the
+    /// window of the query (clauses 4.18 and 5.7.4.4), each walked to its
     /// last page under a budget of its own, as Query Temporal Evolution of
     /// Entities probes them; none when the query carries no Scope query or its
     /// window opens where no Scope set before it can be in force.

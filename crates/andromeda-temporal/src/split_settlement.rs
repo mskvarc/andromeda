@@ -16,10 +16,12 @@
 //! A scope requirement also reads the Scope in force when the window opens
 //! (clause 4.18, Annex C clause C.5.16). That is the latest Scope event across
 //! every part, which no part decides alone and which a newer removal in one
-//! part ends, so the in-force Scope events of every part are merged first and
-//! the merged entity is judged once. A requirement holds when either reading
-//! holds it. That Scope is then the one the entity is answered with: a holder
-//! that answered the window alone may hold an older one.
+//! part ends. A part without an Attribute instance in the window answers nothing for
+//! it, and its Scopes set there are the entity's all the same. So the Scope events
+//! of every part up to the end of the window are merged first and the merged entity
+//! is judged once. A requirement holds when either reading holds it. Those Scopes
+//! are then the ones the entity is answered with: a holder that answered the window
+//! alone may hold an older one, or none.
 //!
 //! A Query Term crossing a Relationship hop reaches entities any part may name
 //! and any broker may hold, so every part, this broker's Relationship
@@ -65,8 +67,8 @@ pub struct SplitSettlement {
     /// filters were decided without.
     pub incomplete: Vec<LinkedResolutionFailure>,
     /// How `q` and the geo-query narrow the instances of the retained
-    /// entities once their parts are merged, and which Scope each of them had when
-    /// the window opened; `None` when the query carries none of the filters.
+    /// entities once their parts are merged, and which Scopes each of them had in the
+    /// window; `None` when the query carries none of the filters.
     pub narrowing: Option<SplitNarrowing>,
     /// The versions held here of the instances the sources answered, which the
     /// merge settles the answers with: the part read here lacks those of a
@@ -90,16 +92,15 @@ impl SplitSettlement {
 pub struct AnsweredParts<'a> {
     /// The parts answered for the window.
     pub in_window: Vec<&'a TemporalDocument>,
-    /// The parts answered for the Scope in force when the window opens.
+    /// The parts answered for the Scopes in effect in the window.
     pub in_effect: Vec<&'a TemporalDocument>,
 }
 
 impl TemporalService {
     /// Decide the value, geo and scope filters of `params` over every entity
     /// the Context Sources `answered` with, each judged on its part held here,
-    /// read over the window, beside `local`, the Scope this broker holds in
-    /// force when the window opens, together with every part a source
-    /// answered.
+    /// read over the window, beside `local`, the Scopes this broker holds in
+    /// effect in the window, together with every part a source answered.
     ///
     /// The request's terms and `q` target languages are read as `reading`
     /// says.
@@ -186,7 +187,7 @@ impl TemporalService {
                 .entry(entity_id.clone())
                 .or_insert_with(|| LeafTruths::none(filter.leaf_count()))
                 .or(&leaf_truths(&filter, &in_effect, &linked));
-            scopes.extend(in_effect.part_of(entity_id, compiled.window.timeproperty).map(|part| (entity_id.clone(), part)));
+            scopes.extend(in_effect.into_history().map(|history| (entity_id.clone(), history)));
         }
         let retained: HashSet<Identifier> = entity_ids
             .into_iter()

@@ -11,8 +11,9 @@
 //! gathered parts when the settlement judged them.
 //!
 //! A Scope query is no such restriction (clause 4.19), but the Scope that met it is
-//! part of the entity: clause 4.18 has one Scope in force when the window opens,
-//! the latest any part holds, whichever parts answered the window.
+//! part of the entity: the one clause 4.18 has in force when the window opens, the
+//! latest any part holds, or one a part holds inside the window, whichever parts
+//! answered the window.
 //!
 //! An entity the narrowing leaves no instance stays, as the store answers one
 //! held here whole: its parts selected it before any instance was left out, and
@@ -48,15 +49,15 @@ pub struct SplitNarrowing {
     /// The truth of every leaf over the gathered parts of each contributed
     /// entity.
     truths: HashMap<Identifier, LeafTruths>,
-    /// The Scope each contributed entity had in force when the window opened, as
-    /// a part of the entity; empty for a query that reads no Scope.
+    /// The Scope events of each contributed entity in effect in the window, as a
+    /// part of the entity; empty for a query that reads no Scope.
     scopes: HashMap<Identifier, TemporalDocument>,
 }
 
 impl SplitNarrowing {
     /// The narrowing `compiled` makes, its hops reaching what `hops` read,
-    /// over entities whose gathered parts hold the leaves as `truths` says and had
-    /// the Scopes `scopes` in force when the window opened.
+    /// over entities whose gathered parts hold the leaves as `truths` says and the
+    /// Scopes `scopes` in effect in the window.
     pub(crate) fn new(
         compiled: CompiledTemporalQuery,
         hops: HopReading,
@@ -72,7 +73,7 @@ impl SplitNarrowing {
 
     /// Keep, of every entity of `entities` a source contributed to, the
     /// instances that meet the query and geoquery restrictions, and give it the
-    /// Scope it had in force when the window opened. An entity no
+    /// Scopes it had in the window. An entity no
     /// source contributed to was narrowed by the store and is left as it is, and
     /// so is an aggregated one, which is rendered from its narrowed instances.
     pub fn narrow(&self, entities: &mut [TemporalHistory], contributed: &ContributedEntities) {
@@ -104,8 +105,8 @@ impl SplitNarrowing {
         }
     }
 
-    /// Put the Scope in force when the window opened beside the ones each of
-    /// `entities` holds, which it ends where they were set before it.
+    /// Put the Scopes in effect in the window beside the ones each of `entities`
+    /// holds, of which the one in force when the window opened ends every older one.
     fn join_scopes(&self, entities: &mut [TemporalHistory]) {
         let window = self.compiled.window;
         for history in entities {

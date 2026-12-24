@@ -203,9 +203,9 @@ pub trait TemporalHistoryReader: Send + Sync {
     /// Clause 5.7.4.4 applies those filters to an entity held in several parts
     /// once the parts are aggregated, and every leaf is existential over the
     /// instances it reads, so the part held here is judged leaf by leaf over
-    /// the instances inside the window. The clause 4.18 Scope in effect when
-    /// the window opens is read apart, by [`Self::in_effect_scope`], because it
-    /// is the latest across every part, and a Query Term crossing a
+    /// the instances inside the window. The clause 4.18 Scopes in effect in the
+    /// window are read apart, by [`Self::in_effect_scope`], because the one it opens
+    /// with is the latest across every part, and a Query Term crossing a
     /// Relationship hop is judged again in memory over the targets of every
     /// part ([`Self::window_relationship_instances`]). None of the observations
     /// `replaced` names is judged: another part has a later version of each. An
@@ -219,16 +219,17 @@ pub trait TemporalHistoryReader: Send + Sync {
         replaced: &[TemporalObservationIdentity],
     ) -> Result<HashMap<Identifier, LeafTruths>, TemporalError>;
 
-    /// The Scope event in force when the query's window opens, in the part of
-    /// each of `entity_ids` this view holds, as history rows.
+    /// The Scope events inside the query's window and the one in force when it
+    /// opens, in the part of each of `entity_ids` this view holds, as history rows.
     ///
     /// Clause 4.18 counts the Scope in force when the window opens among the
     /// Scope the window reads, and under clause 5.7.4.4 that is the latest
     /// event across every part of a split entity, which a removal in one part
     /// can end, so each part answers its own and the parts are merged before
-    /// the scope filter judges the survivor. A window with no Scope in effect
-    /// before it reads nothing, and an entity this view holds no Scope event
-    /// of is absent from the result.
+    /// the scope filter judges them. A part without an Attribute instance in the
+    /// window is no part of the query's answer, and its Scope is still the entity's.
+    /// A window no Scope can be in effect in reads nothing, and an entity this view
+    /// holds no such event of is absent from the result.
     #[must_use = "in-effect Scope reads must be awaited"]
     async fn in_effect_scope(
         &self,
@@ -317,10 +318,14 @@ pub trait TemporalHistoryReader: Send + Sync {
     /// Clause 5.7.4.4 renders an entity held in several parts with the
     /// "aggregated values of Attribute instances" of the aggregated entity,
     /// which is one aggregation over the union of the parts, never a union of
-    /// per-part aggregates. The union has the instances a listing of the same
-    /// request merges: the reader finds among its own the ones an answered one
-    /// may be ([`AnsweredInstances::sought`]), each in the role `compiled`
-    /// gives it, and reads what [`AnsweredInstances::settle`] leaves of the two.
+    /// per-part aggregates. The union has the instances a listing of the whole
+    /// window merges, and a `lastN` counts among those: the reader finds among
+    /// its own the ones an answered one may be ([`AnsweredInstances::sought`]),
+    /// each in the role `compiled` gives it, and reads what
+    /// [`AnsweredInstances::settle`] leaves of the two.
+    /// Its own that stand are left out where they do not meet the restriction
+    /// `entity` states, by the truths it holds or, of a Relationship a filter
+    /// follows, one by one.
     /// Where the Scope in force keys the groups, it is the Scope of every part:
     /// the events held here together with those `answered` states
     /// ([`AnsweredInstances::scope_on`]).

@@ -1,16 +1,19 @@
-//! Asking a source for the Scope event in force when a split temporal query's
-//! window opened (clauses 4.18 and 5.7.4.4).
+//! Asking a source for the Scope events in effect in a split temporal query's
+//! window (clauses 4.18 and 5.7.4.4).
 //!
 //! Under `splitEntities` the scope filter is applied once the parts of an
 //! entity are aggregated, and the Scope it reads includes the one in force when
 //! the window opens (clause 4.18, Annex C clause C.5.16): the latest Scope
 //! event before the start, across every part, unless that latest one is a
 //! removal. The value and geo filters read the instances inside the window
-//! alone (clause 5.7.4.4 steps S2 and S3), so only a scope query probes. The
-//! forwarded window query returns the events inside the window only, so the
-//! event a source held before the start is asked for with standard clause
-//! 5.7.4 parameters alone. The latest removal is asked for on `deletedAt`,
-//! where a removal carrying no instant on the window's axis is placed.
+//! alone (clause 5.7.4.4 steps S2 and S3), so only a scope query probes.
+//!
+//! The forwarded window query returns the entities with an Attribute instance in the
+//! window alone, so the Scope of any other is asked for with standard clause
+//! 5.7.4 parameters alone, up to the end of the window: one set inside it is as much
+//! in effect there as the one it opens with. `lastN=1` bounds the Attribute instances
+//! that come with it, which nothing reads. The latest removal is asked for on
+//! `deletedAt`, where a removal carrying no instant on the window's axis is placed.
 
 use crate::{
     FederationService,
@@ -24,12 +27,12 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::time_prop::TimeProp;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 
-/// Which Scope event before the window a probe asks for.
+/// Which Scope events up to the end of the window a probe asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InEffectReading {
-    /// The latest event placed on the window's Temporal Property.
+    /// The events placed on the window's Temporal Property.
     Placed,
-    /// The latest removal, placed on `deletedAt`.
+    /// The removals, placed on `deletedAt`.
     Deletion,
 }
 
@@ -49,13 +52,14 @@ impl InEffectReading {
     /// [`TemporalWindow::in_effect_start`]: andromeda_ngsi_ld_query::temporal::window::TemporalWindow::in_effect_start
     #[must_use]
     pub fn parameters(self, client: &TemporalQueryParameters) -> Option<TemporalQueryParameters> {
-        let start = client.window().ok().and_then(|window| window.in_effect_start())?;
+        let window = client.window().ok()?;
+        window.in_effect_start()?;
         client.scope_q.as_ref()?;
         let timeproperty = match self {
             InEffectReading::Placed => client.timeproperty_or_default(),
             InEffectReading::Deletion => TimeProp::Deleted,
         };
-        let mut probe = TemporalQueryParameters::latest_before(start, timeproperty);
+        let mut probe = TemporalQueryParameters::latest_until(window.interval.closing().copied(), timeproperty);
         probe.id.clone_from(&client.id);
         probe.entity_type.clone_from(&client.entity_type);
         probe.id_pattern.clone_from(&client.id_pattern);
@@ -159,17 +163,17 @@ mod tests {
     }
 
     /// Clause 4.18 and Table 6.18.3.2-1: a scope query probes for the last
-    /// instance per attribute before the window opens, with no `attrs` because
+    /// instance per attribute before the window closes, with no `attrs` because
     /// the Scope is no Attribute, and carries none of the filters.
     #[tokio::test]
-    async fn a_scope_query_probes_the_latest_instance_before_the_window_start() {
+    async fn a_scope_query_probes_the_latest_instance_before_the_window_end() {
         let query = forwarded(
             &format!("type=Vehicle&{WINDOW}&{FILTERS}&scopeQ=/Madrid&attrs=brand&datasetId=urn:d1"),
             InEffectReading::Placed,
         )
         .await
         .expect("a scope query over a window with a start is probed");
-        for fragment in ["timerel=before", "timeAt=2020-08-01T12%3A00%3A00Z", "timeproperty=observedAt", "lastN=1"] {
+        for fragment in ["timerel=before", "timeAt=2020-08-01T13%3A00%3A00Z", "timeproperty=observedAt", "lastN=1"] {
             assert!(query.contains(fragment), "{fragment} missing: {query}");
         }
         for parameter in ["attrs=", "q=", "georel=", "geometry=", "scopeQ=", "endTimeAt=", "datasetId=", "brand"] {

@@ -1,12 +1,13 @@
 //! The temporal query for the instance each stream held just before an
 //! instant (clauses 4.11 and 5.7.4).
 //!
-//! The Scope event in force when a window opens is the latest placed before
-//! its start, and it is asked of a holder with standard parameters alone:
-//! `timerel=before` at the start, which clause 4.11 makes an exclusive bound,
+//! What a holder has of an instant is asked for with standard parameters alone:
+//! `timerel=before` at it, which clause 4.11 makes an exclusive bound,
 //! and `lastN=1`, which Table 6.18.3.2-1 applies "per Attribute, per Entity".
+//! `lastN` counts Attribute instances (clause 5.7.4.4) and a Scope is none (clause
+//! 4.18), so the Scope history up to the instant comes whole beside them.
 
-use crate::query::temporal::TemporalQueryParameters;
+use crate::query::temporal::{TemporalQueryParameters, group_keys::EVERY_INSTANT};
 use andromeda_ngsi_ld_lexicon::{time_prop::TimeProp, time_rel::TimeRel};
 use chrono::{DateTime, Utc};
 use std::num::NonZeroU32;
@@ -23,6 +24,22 @@ impl TemporalQueryParameters {
             .timeproperty(Some(timeproperty))
             .last_n(Some(NonZeroU32::MIN))
             .build()
+    }
+
+    /// [`TemporalQueryParameters::latest_before`] the instant a window closes at, or
+    /// the query for the latest instance of all where it closes at none.
+    #[must_use]
+    pub fn latest_until(closing: Option<DateTime<Utc>>, timeproperty: TimeProp) -> TemporalQueryParameters {
+        let Some(closing) = closing else {
+            let (timerel, time_at, _) = EVERY_INSTANT.parts();
+            return TemporalQueryParameters::builder()
+                .timerel(timerel)
+                .time_at(time_at)
+                .timeproperty(Some(timeproperty))
+                .last_n(Some(NonZeroU32::MIN))
+                .build();
+        };
+        TemporalQueryParameters::latest_before(closing, timeproperty)
     }
 }
 
@@ -51,5 +68,17 @@ mod tests {
         pretty_assertions::assert_eq!(params.end_time_at, None);
         pretty_assertions::assert_eq!(params.id, None);
         pretty_assertions::assert_eq!(params.q, None);
+    }
+
+    /// Clause 5.7.4.4 refuses a query without a temporal query, so one for a window
+    /// that never closes still states an interval, from before every instant on.
+    #[test]
+    fn a_window_that_never_closes_is_asked_for_the_last_instance_of_all() {
+        let bounded = TemporalQueryParameters::latest_until(Some(noon()), TimeProp::Observed);
+        pretty_assertions::assert_eq!((bounded.timerel, bounded.time_at), (Some(TimeRel::Before), Some(noon())));
+        let open = TemporalQueryParameters::latest_until(None, TimeProp::Observed);
+        pretty_assertions::assert_eq!(open.timerel, Some(TimeRel::After));
+        assert!(open.time_at.is_some_and(|instant| instant < DateTime::UNIX_EPOCH));
+        pretty_assertions::assert_eq!(open.last_n, Some(NonZeroU32::MIN));
     }
 }

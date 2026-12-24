@@ -170,7 +170,7 @@ impl MergedRead<'_> {
 }
 
 /// Merge `local` with what the context sources answered for the window and for
-/// the Scope in force when it opens, every part of an entity merged as `merge`
+/// the Scopes in effect in it, every part of an entity merged as `merge`
 /// says, the filters decided over them, and what they kept selected by the
 /// request's `attrs`, narrowed to its `datasetId`s and reduced to `projection`,
 /// beside the aggregates the sources computed and the entities of the page that

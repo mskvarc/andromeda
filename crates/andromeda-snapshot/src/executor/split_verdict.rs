@@ -6,7 +6,7 @@
 //! those filters, and clause 5.7.4.4 applies them "after the Entity
 //! information from different Context Sources and local information, if there
 //! is any, has been aggregated". Every entity a source answered for the window,
-//! or for the Scope in force when it opens, is contributed. Every local read
+//! or for the Scopes in effect in it, is contributed. Every local read
 //! exempts the contributed entities from the filters, and the gathered parts of
 //! each decide them, judged by the same engine Query Temporal Evolution of
 //! Entities judges them by. They are judged once, over the whole window: two

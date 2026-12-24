@@ -1,6 +1,5 @@
-//! The Scope this broker holds in force for each entity a Context Source
-//! contributed to a split temporal query, when its window opens (clauses 4.18
-//! and 5.7.4.4).
+//! The Scopes this broker holds in effect in the window of a split temporal query,
+//! for each entity a Context Source contributed to (clauses 4.18 and 5.7.4.4).
 //!
 //! The local part is one of the parts whose Scope events are merged before the
 //! scope filter judges them, so it is read into the same document a source's
@@ -21,16 +20,16 @@ use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalReques
 use indexmap::IndexMap;
 use std::collections::HashMap;
 
-/// The Scope event this broker holds in force for each contributed entity
-/// when a split query's window opens.
+/// The Scope events this broker holds of each contributed entity in effect in a
+/// split query's window.
 #[derive(Debug, Default)]
 pub struct LocalInEffect {
-    /// The in-force Scope events of each entity holding any, by entity.
+    /// The Scope events of each entity holding any, by entity.
     parts: HashMap<Identifier, TemporalDocument>,
 }
 
 impl LocalInEffect {
-    /// The in-force Scope part of `entity_id`, if this broker holds one.
+    /// The Scope part of `entity_id`, if this broker holds one.
     #[must_use]
     pub fn part_of(&self, entity_id: &Identifier) -> Option<&TemporalDocument> {
         self.parts.get(entity_id)
@@ -38,9 +37,9 @@ impl LocalInEffect {
 }
 
 impl TemporalService {
-    /// Read the Scope this broker holds in force for each of `entity_ids` when
-    /// the window of `params` opens. Empty when the query carries no scope
-    /// filter or its window has no Scope in effect before it.
+    /// Read the Scope events this broker holds of each of `entity_ids` inside the
+    /// window of `params` and the one in force when it opens. Empty when the query
+    /// carries no scope filter or no Scope can be in effect in its window.
     ///
     /// The request's terms and `q` target languages are read as `reading`
     /// says.
@@ -59,7 +58,7 @@ impl TemporalService {
     ) -> Result<LocalInEffect, TemporalError> {
         let compiled = self.compile_temporal_query(params, reading, AttrsAdmission::ReifiedScopeAdmitted).await?;
         let filter = SplitFilter::of(&compiled.entities);
-        if entity_ids.is_empty() || !filter.reads_scope() || compiled.window.in_effect_start().is_none() {
+        if entity_ids.is_empty() || !filter.reads_scope() || compiled.window.scope_reach().is_none() {
             return Ok(LocalInEffect::default());
         }
         let scope = self.reader.read_scope(target, ScopeReach::Every).await?;

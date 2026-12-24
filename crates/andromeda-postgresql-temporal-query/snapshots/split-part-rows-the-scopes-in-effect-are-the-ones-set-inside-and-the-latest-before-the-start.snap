@@ -73,13 +73,13 @@ FROM
                 "re"."id" = "e"."id"
             ) AS "sh_next"
           WHERE
-            "sh_next"."observed_at" <= $1
+            "sh_next"."observed_at" <= $2
         ),
-        $1
+        $2
       )
   ) AS "sh" ON TRUE
 WHERE
-  "e"."id" = $2
+  "e"."id" = $3
 ORDER BY
   "e"."id" ASC,
   "sh"."observed_at" ASC,
@@ -87,5 +87,6 @@ ORDER BY
   "sh"."write_id" ASC,
   "sh"."observed_at" ASC,
   "sh"."write_ordinal" ASC
-1: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'
-2: String 'urn:ngsi-ld:Vehicle:1'
+1: ChronoDateTimeUtc '2020-08-01 13:00:00.000000 +00:00'
+2: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'
+3: String 'urn:ngsi-ld:Vehicle:1'

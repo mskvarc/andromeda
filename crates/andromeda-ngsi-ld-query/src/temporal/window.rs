@@ -204,6 +204,18 @@ impl TemporalWindow {
             (TimeProp::Observed | TimeProp::Created | TimeProp::Modified, Some(start)) => Some(*start),
         }
     }
+
+    /// The interval the Scopes in force at some instant of the window were set in:
+    /// everything before it closes (clause 4.18). `None` on `deletedAt`, where
+    /// removals alone stand and no Scope is in force, and without a window, which
+    /// every event lies in.
+    #[must_use]
+    pub const fn scope_reach(&self) -> Option<TimeInterval> {
+        match (self.timeproperty, self.interval) {
+            (TimeProp::Deleted, _) | (_, TimeInterval::Unbounded) => None,
+            (TimeProp::Observed | TimeProp::Created | TimeProp::Modified, interval) => Some(interval.until_it_closes()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -235,6 +247,24 @@ mod tests {
         }
         for interval in [TimeInterval::Before(end), TimeInterval::Unbounded] {
             assert_eq!(window(TimeProp::Observed, interval).in_effect_start(), None, "{interval:?}");
+        }
+    }
+
+    /// Clause 4.18: a Scope set in the window or before it may be in force there, and
+    /// one set once it has closed is in force at none of its instants.
+    #[test]
+    fn a_scope_in_force_in_the_window_was_set_before_it_closes() {
+        let start = instant("2024-01-01T00:00:00Z");
+        let end = instant("2024-02-01T00:00:00Z");
+        for (interval, reach) in [
+            (TimeInterval::Unbounded, None),
+            (TimeInterval::Before(end), Some(TimeInterval::Before(end))),
+            (TimeInterval::After(start), Some(TimeInterval::Unbounded)),
+            (TimeInterval::Between { from: start, to: end }, Some(TimeInterval::Before(end))),
+        ] {
+            let window = |timeproperty| TemporalWindow::builder().timeproperty(timeproperty).interval(interval).build();
+            assert_eq!(window(TimeProp::Observed).scope_reach(), reach, "{interval:?}");
+            assert_eq!(window(TimeProp::Deleted).scope_reach(), None, "{interval:?}");
         }
     }
 

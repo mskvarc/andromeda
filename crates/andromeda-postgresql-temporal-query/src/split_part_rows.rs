@@ -2,12 +2,12 @@
 //! split temporal query judges in memory, beside the parts the Context Sources
 //! answered (clauses 4.11 and 5.7.4.4).
 //!
-//! The Scope in force when a window opens is the latest Scope event before the
-//! start (clause 4.18) across every part of a split entity, so no part decides
-//! it alone: each part answers the event it held, and the parts are merged
-//! before the scope filter judges the survivor. A removal is answered as well,
-//! because a newer removal in one part ends what an older event of another
-//! part held.
+//! A Scope is in force from the time it was set until the next Scope event of any
+//! part of a split entity (clause 4.18), so no part decides alone which ones are in
+//! force in a window: each part answers the events it held inside the window and
+//! the one in force when it opened, and the parts are merged before the scope filter
+//! judges them. A removal is answered as well, because a newer removal in one part
+//! ends what an older event of another part held.
 //!
 //! A Query Term crossing a Relationship hop reaches entities any part may
 //! hold, so the local instances inside the window of the Relationships its
@@ -23,7 +23,7 @@ use crate::{
     stream_page::project_whole_streams,
 };
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, window::TimeInterval};
+use andromeda_ngsi_ld_query::temporal::compiled::CompiledTemporalQuery;
 use andromeda_postgresql_query::{
     history_source::{
         HistoryBranch,
@@ -39,16 +39,18 @@ use andromeda_postgresql_schema::current::{E, Entities};
 use andromeda_postgresql_seaquery::pg_array::is_any_of;
 use andromeda_postgresql_stored_form::history_grain::HistoryGrain;
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
-use sea_query::{Alias, Asterisk, Expr as SeaExpr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, Asterisk, Expr as SeaExpr, Iden, JoinType, Order, Query, SelectStatement, SimpleExpr};
 
 /// Build the statement reading, for every entity of `entity_ids` this broker
-/// holds a part of that the query selects, the rows of the Scope event in force
-/// when the window opens, as scope history rows beside the entity's identifier,
-/// ordered by it; `None` when the window has no Scope in effect before it.
+/// holds a part of that the query selects, the rows of the Scope events in effect
+/// in the window, as scope history rows beside the entity's identifier, ordered by
+/// it; `None` where no Scope can be in effect ([`TemporalWindow::scope_reach`]).
 ///
-/// The event in force is the one before the start that no later event
-/// superseded at or before it (clause 4.18): an event at the start itself lies
-/// inside the window.
+/// They are the events inside the window and the one in force when it opens, the
+/// latest before the start that no event superseded at or before it (clause 4.18):
+/// an event at the start itself lies inside the window.
+///
+/// [`TemporalWindow::scope_reach`]: andromeda_ngsi_ld_query::temporal::window::TemporalWindow::scope_reach
 #[must_use]
 pub fn build_in_effect_scope(
     branch: &HistoryBranch,
@@ -56,7 +58,7 @@ pub fn build_in_effect_scope(
     entity_ids: &[Identifier],
     types: &ResolvedNames<EntityTypeName>,
 ) -> Option<SelectStatement> {
-    let start = compiled.window.in_effect_start()?;
+    compiled.window.scope_reach()?;
     let axis = scope_history_axis(compiled.window.timeproperty);
     let of = HistoryOf::Entity(SeaExpr::col((E, Entities::Id)));
     let mut events = Query::select();
@@ -64,8 +66,7 @@ pub fn build_in_effect_scope(
         .column((ScopeEvent, Asterisk))
         .from(scope_rows(branch, &of, ScopeEvent))
         .and_where(positioned_on_axis(axis))
-        .and_where(SeaExpr::col((ScopeEvent, axis)).lt(start))
-        .cond_where(listed_in_window(compiled.window.timeproperty, TimeInterval::After(start), branch, &of));
+        .cond_where(listed_in_window(compiled.window.timeproperty, compiled.window.interval, branch, &of));
     let mut select = Query::select();
     project_scope_event(&mut select, axis);
     select
@@ -168,12 +169,23 @@ mod tests {
     }
 
     /// Clause 4.18: the Scope in force at the start is the latest event before
-    /// it that nothing superseded at or before it.
+    /// it that nothing superseded at or before it, and every event inside the window
+    /// sets or ends one there.
     #[test]
-    fn the_in_effect_scope_is_the_latest_event_before_the_start() {
-        let statement =
-            build_in_effect_scope(&HistoryBranch::live_recorded(), &compiled(noon()), &ids(), &ResolvedNames::default()).expect("a window with a start");
-        assert_statement_snapshot!("split-part-rows-the-in-effect-scope-is-the-latest-event-before-the-start", statement);
+    fn the_scopes_in_effect_are_the_ones_set_inside_and_the_latest_before_the_start() {
+        let from = "2020-08-01T12:00:00Z".parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        let to = "2020-08-01T13:00:00Z".parse::<NgsiLdDateTime>().expect("a valid instant").get();
+        let statement = build_in_effect_scope(
+            &HistoryBranch::live_recorded(),
+            &compiled(TimeInterval::Between { from, to }),
+            &ids(),
+            &ResolvedNames::default(),
+        )
+        .expect("a window");
+        assert_statement_snapshot!(
+            "split-part-rows-the-scopes-in-effect-are-the-ones-set-inside-and-the-latest-before-the-start",
+            statement
+        );
     }
 
     /// Clause 4.5.7: the hop Relationships are read inside the window only,
@@ -205,9 +217,9 @@ mod tests {
         assert_statement_snapshot!("split-part-rows-the-relationships-of-a-part-of-another-type-are-not-read", relationships);
     }
 
-    /// A window with no start has no Scope in effect to find.
+    /// Without a window the store reads every Scope event with the entity.
     #[test]
-    fn a_window_with_no_start_reads_no_scope_in_effect() {
+    fn a_read_without_a_window_reads_no_scope_in_effect() {
         assert!(build_in_effect_scope(&HistoryBranch::live(), &compiled(TimeInterval::Unbounded), &ids(), &ResolvedNames::default()).is_none());
     }
 }

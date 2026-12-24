@@ -208,7 +208,7 @@ struct SettledRequest<'r> {
     language_targeting: LanguageTargeting,
     /// What the sources answered.
     forwarded: Option<&'r ForwardedHistory>,
-    /// The Scope every part holds in force when the window opens.
+    /// The Scopes every part holds in effect in the window.
     in_effect: Option<&'r InEffectGathering>,
 }
 
@@ -223,7 +223,7 @@ impl SettledRequest<'_> {
 }
 
 /// The entities a source answered a split query with, for the window or for
-/// the Scope in force when it opens, which the local read exempts from the
+/// the Scopes in effect in it, which the local read exempts from the
 /// value, geo and scope filters.
 ///
 /// Empty unless the query is split, carries one of those filters, and a

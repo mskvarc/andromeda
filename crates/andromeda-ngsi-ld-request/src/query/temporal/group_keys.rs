@@ -40,7 +40,7 @@ const EARLIEST: DateTime<Utc> = match DateTime::from_timestamp(-62_135_596_800, 
 };
 
 /// Every instant, as an interval a query may state: it needs a `timerel`.
-const EVERY_INSTANT: TimeInterval = TimeInterval::After(EARLIEST);
+pub(super) const EVERY_INSTANT: TimeInterval = TimeInterval::After(EARLIEST);
 
 /// The Temporal Property a holder is asked for a Scope history on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

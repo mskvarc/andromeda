@@ -439,6 +439,41 @@ async fn a_scope_held_here_is_answered_once() {
     }
 }
 
+/// Clause 5.7.4.4 judges the filters over what every holder has of an entity. A Scope
+/// set in the window by a part without an Attribute instance there selects the entity,
+/// and is answered with it, whether this broker holds the part or a source does.
+#[tokio::test]
+async fn a_scope_set_in_the_window_beside_no_instance_selects_the_entity() {
+    let (inside, after) = ("2020-08-01T12:20:00Z", "2020-08-01T13:20:00Z");
+    let brand = json!([{"type": "Property", "value": "Mercedes", "observedAt": "2020-08-01T12:10:00Z"}]);
+    for (set, selected) in [(inside, 1), (after, 0)] {
+        let holding = |rows| {
+            StubBroker::new([])
+                .judging(uri(VEHICLE), LeafTruths::none(1))
+                .holding_in_effect(uri(VEHICLE), rows)
+        };
+        let here = holding(vec![TemporalHistoryRow {
+            value: TemporalValue::Scopes(vec!["/Madrid".parse().expect("a scope path")]),
+            instance: EvolutionInstance::Scope,
+            ..scope_row("/Madrid", set)
+        }]);
+        let held_here = local_scope_in_effect(here).await;
+        let answered = vehicle_part(json!({"scope": [{"type": "Property", "value": "/Madrid", "observedAt": set}]})).await;
+        let window = vehicle_part(json!({"brand": brand})).await;
+        for (probed, local) in [(vec![], &held_here), (vec![&answered], &LocalInEffect::default())] {
+            let settlement = settled_in_madrid(holding(Vec::new()), &window, &probed, local).await;
+            pretty_assertions::assert_eq!(settlement.retained.len(), selected, "{set}");
+            let mut merged = [TemporalHistory::Instances(window.clone())];
+            let contributed = ContributedEntities::new([uri(VEHICLE)], ContributedRendering::WholeWindow);
+            settlement.narrowing.expect("a scope query").narrow(&mut merged, &contributed);
+            let events = merged[0]
+                .instances()
+                .map(|document| document.instances().filter(|(name, _)| name.is_scope()).count());
+            pretty_assertions::assert_eq!(events, Some(selected), "{set}");
+        }
+    }
+}
+
 /// Clause 4.18: a query without a scope filter reads no Scope in force from
 /// this broker.
 #[tokio::test]

@@ -1,5 +1,5 @@
-//! Asking the registered context sources for the Scope in force when a query's
-//! window opens (clauses 4.18 and 5.7.4.4).
+//! Asking the registered context sources for the Scopes in effect in a query's
+//! window (clauses 4.18 and 5.7.4.4).
 
 use crate::temporal::{
     ContextSpec,
@@ -24,8 +24,8 @@ use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalReques
 use axum::http::Uri;
 
 /// Ask every matching context source, once per reading of `readings`, for the
-/// Scope the query's scope filter reads in force when its window opens
-/// (clauses 4.18 and 5.7.4.4).
+/// Scopes the query's scope filter reads in effect in its window (clauses 4.18 and
+/// 5.7.4.4).
 ///
 /// Each probe walks every page of every source's answer under a budget of
 /// its own, the size of the window query's (clause 4.12), and a source that
