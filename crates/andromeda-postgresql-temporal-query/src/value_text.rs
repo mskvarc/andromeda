@@ -10,9 +10,11 @@
 //! reads as the text of the JSON it holds, the text the same value held in a
 //! typed field reads as (Table 4.5.19.1-1 measures a literal by its JSON). A
 //! `languageMap` reads in one order of its languages, whatever order its
-//! client wrote them in.
+//! client wrote them in. A Property's value with a language map inside it
+//! reads as the lines [`crate::nested_language_maps`] takes it apart into, a
+//! text that stands for the value and is no JSON a read answers.
 
-use crate::{language_map_order::language_map_in_order, structured_json::structured_json};
+use crate::{language_map_order::language_map_in_order, nested_language_maps::nested_maps_in_order, structured_json::structured_json};
 use andromeda_postgresql_seaquery::{cast::cast, json_type::jsonb_whole_text, pg_type::PostgresType};
 use andromeda_postgresql_stored_values::value_placement::ValueField;
 use sea_query::{DynIden, Expr, Func, IntoIden, SimpleExpr};
@@ -23,10 +25,19 @@ use strum::IntoEnumIterator;
 #[must_use]
 pub(crate) fn value_text(row: impl IntoIden) -> SimpleExpr {
     let row: DynIden = row.into_iden();
-    Func::coalesce(ValueField::iter().map(|field| match field {
-        ValueField::Object => jsonb_whole_text(Func::coalesce([language_map_in_order(row.clone()), structured_json(row.clone())]).into()),
-        ValueField::Number | ValueField::String | ValueField::Boolean | ValueField::Geometry | ValueField::DateTime | ValueField::Uri => {
-            cast(Expr::col((row.clone(), field.in_history())), PostgresType::Text)
+    Func::coalesce(ValueField::iter().map(|field| {
+        match field {
+            ValueField::Object => jsonb_whole_text(
+                Func::coalesce([
+                    language_map_in_order(row.clone()),
+                    nested_maps_in_order(row.clone()),
+                    structured_json(row.clone()),
+                ])
+                .into(),
+            ),
+            ValueField::Number | ValueField::String | ValueField::Boolean | ValueField::Geometry | ValueField::DateTime | ValueField::Uri => {
+                cast(Expr::col((row.clone(), field.in_history())), PostgresType::Text)
+            }
         }
     }))
     .into()
@@ -45,7 +56,8 @@ mod tests {
     }
 
     /// RFC 8259 section 4 makes an object unordered, so a `languageMap` reads
-    /// as one text in whatever order its languages were written.
+    /// as one text in whatever order its languages were written, and so does a
+    /// Property's value with a language map inside it.
     #[test]
     fn a_language_map_reads_in_the_order_of_its_languages() {
         let statement = Query::select().expr(value_text(Alias::new("ah"))).to_owned();

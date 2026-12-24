@@ -50,8 +50,8 @@ const JSON_PATH_TEXT: &str = "#>>";
 /// child by key or array index.
 const JSON_GET_TEXT: &str = "->>";
 
-/// The text concatenation operator `||`.
-const TEXT_CONCAT: &str = "||";
+/// The concatenation operator `||` of two texts or two JSONB values.
+const CONCAT: &str = "||";
 
 /// The `AT TIME ZONE` operator, which reinterprets a `timestamptz` in a named
 /// zone (or attaches a zone to a `timestamp`).
@@ -96,6 +96,10 @@ pub trait PgBinaryOperator {
     fn json_get_text(self, key: SimpleExpr) -> SimpleExpr;
     /// `self || other` - concatenate two text values.
     fn concat_text(self, other: SimpleExpr) -> SimpleExpr;
+    /// `self || element` - the JSONB array `self` with `element` after its
+    /// last one: an `element` that is a scalar is appended as it is, one that
+    /// is an array by each of its elements.
+    fn concat_jsonb(self, element: SimpleExpr) -> SimpleExpr;
     /// `self AT TIME ZONE zone` - reinterpret a `timestamptz` in `zone`, so a
     /// resolved instant can be rendered in a fixed zone independent of the
     /// session `TimeZone`.
@@ -152,7 +156,11 @@ impl PgBinaryOperator for SimpleExpr {
     }
 
     fn concat_text(self, other: SimpleExpr) -> SimpleExpr {
-        self.binary(BinOper::Custom(TEXT_CONCAT), other)
+        self.binary(BinOper::Custom(CONCAT), other)
+    }
+
+    fn concat_jsonb(self, element: SimpleExpr) -> SimpleExpr {
+        self.binary(BinOper::Custom(CONCAT), element)
     }
 
     fn at_time_zone(self, zone: SimpleExpr) -> SimpleExpr {

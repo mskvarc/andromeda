@@ -250,6 +250,133 @@ WITH
                                   )
                                 END
                               ),
+                              (
+                                CASE
+                                  WHEN (
+                                    "ahk"."attribute_kind" IN (1, 7)
+                                    AND (
+                                      NOT (
+                                        jsonb_typeof("ahk"."value_object") = ('object')
+                                        AND ("ahk"."value_object" ? ('@value'))
+                                      )
+                                    )
+                                    AND jsonb_path_exists("ahk"."value_object", '$.**."@language"')
+                                  ) THEN to_jsonb(
+                                    ARRAY (
+                                      WITH
+                                      RECURSIVE "held" ("path", "value", "holds_a_node") AS (
+                                        SELECT
+                                          '[]'::jsonb,
+                                          "ahk"."value_object",
+                                          (
+                                            CASE
+                                              WHEN (jsonb_typeof("ahk"."value_object") = ('object')) THEN NOT (
+                                                (
+                                                  jsonb_typeof("ahk"."value_object") = ('object')
+                                                  AND ("ahk"."value_object" ? ('@value'))
+                                                )
+                                                OR "ahk"."value_object" = ('{}'::jsonb)
+                                              )
+                                              WHEN (jsonb_typeof("ahk"."value_object") = ('array')) THEN jsonb_path_exists(
+                                                "ahk"."value_object",
+                                                '$[*] ? (@.type() == "array" || @.type() == "object" && !exists(@."@value"))'
+                                              )
+                                              ELSE FALSE
+                                            END
+                                          )
+                                        UNION ALL
+                                        (
+                                          SELECT
+                                            "held"."path" || "step"."path",
+                                            "step"."value",
+                                            (
+                                              CASE
+                                                WHEN (jsonb_typeof("step"."value") = ('object')) THEN NOT (
+                                                  (
+                                                    jsonb_typeof("step"."value") = ('object')
+                                                    AND ("step"."value" ? ('@value'))
+                                                  )
+                                                  OR "step"."value" = ('{}'::jsonb)
+                                                )
+                                                WHEN (jsonb_typeof("step"."value") = ('array')) THEN jsonb_path_exists(
+                                                  "step"."value",
+                                                  '$[*] ? (@.type() == "array" || @.type() == "object" && !exists(@."@value"))'
+                                                )
+                                                ELSE FALSE
+                                              END
+                                            )
+                                          FROM
+                                            "held"
+                                            JOIN LATERAL (
+                                              SELECT
+                                                to_jsonb("member"."key") AS "path",
+                                                COALESCE(
+                                                  (
+                                                    CASE
+                                                      WHEN (
+                                                        jsonb_typeof("member"."value") = ('array')
+                                                        AND "member"."key" <> ('@list')
+                                                      ) THEN (
+                                                        CASE
+                                                          WHEN (jsonb_array_length("member"."value") > (1)) THEN to_jsonb(
+                                                            ARRAY (
+                                                              SELECT
+                                                                "member"."value" -> "position"
+                                                              FROM
+                                                                generate_series(0, jsonb_array_length("member"."value") - (1)) AS "position"
+                                                              ORDER BY
+                                                                (
+                                                                  ("member"."value" -> "position") ->> ('@language')
+                                                                ) COLLATE "C" ASC,
+                                                                "position" ASC
+                                                            )
+                                                          )
+                                                        END
+                                                      )
+                                                    END
+                                                  ),
+                                                  "member"."value"
+                                                ) AS "value"
+                                              FROM
+                                                jsonb_each(
+                                                  (
+                                                    CASE
+                                                      WHEN (jsonb_typeof("held"."value") = ('object')) THEN "held"."value"
+                                                    END
+                                                  )
+                                                ) AS "member"
+                                              UNION ALL
+                                              (
+                                                SELECT
+                                                  to_jsonb("element"),
+                                                  "held"."value" -> "element"
+                                                FROM
+                                                  generate_series(
+                                                    0,
+                                                    (
+                                                      CASE
+                                                        WHEN (jsonb_typeof("held"."value") = ('array')) THEN jsonb_array_length("held"."value") - (1)
+                                                      END
+                                                    )
+                                                  ) AS "element"
+                                              )
+                                            ) AS "step" ON TRUE
+                                          WHERE
+                                            "held"."holds_a_node"
+                                        )
+                                      )
+                                      SELECT
+                                        "held"."path" || jsonb_build_array("held"."value")
+                                      FROM
+                                        "held"
+                                      WHERE
+                                        NOT "held"."holds_a_node"
+                                      ORDER BY
+                                        "held"."path" ASC
+                                    )
+                                  )
+                                END
+                              ),
                               COALESCE(
                                 (
                                   CASE

@@ -31,6 +31,7 @@ mod key_spans;
 mod language_map_order;
 mod listed_period_page;
 pub mod merged_aggregation;
+mod nested_language_maps;
 pub mod page_edges;
 mod period_edge;
 pub mod projected_members;

@@ -38,6 +38,133 @@ SELECT
                     )
                   END
                 ),
+                (
+                  CASE
+                    WHEN (
+                      "ahk0"."attribute_kind" IN (1, 7)
+                      AND (
+                        NOT (
+                          jsonb_typeof("ahk0"."value_object") = ('object')
+                          AND ("ahk0"."value_object" ? ('@value'))
+                        )
+                      )
+                      AND jsonb_path_exists("ahk0"."value_object", '$.**."@language"')
+                    ) THEN to_jsonb(
+                      ARRAY (
+                        WITH
+                        RECURSIVE "held" ("path", "value", "holds_a_node") AS (
+                          SELECT
+                            '[]'::jsonb,
+                            "ahk0"."value_object",
+                            (
+                              CASE
+                                WHEN (jsonb_typeof("ahk0"."value_object") = ('object')) THEN NOT (
+                                  (
+                                    jsonb_typeof("ahk0"."value_object") = ('object')
+                                    AND ("ahk0"."value_object" ? ('@value'))
+                                  )
+                                  OR "ahk0"."value_object" = ('{}'::jsonb)
+                                )
+                                WHEN (jsonb_typeof("ahk0"."value_object") = ('array')) THEN jsonb_path_exists(
+                                  "ahk0"."value_object",
+                                  '$[*] ? (@.type() == "array" || @.type() == "object" && !exists(@."@value"))'
+                                )
+                                ELSE FALSE
+                              END
+                            )
+                          UNION ALL
+                          (
+                            SELECT
+                              "held"."path" || "step"."path",
+                              "step"."value",
+                              (
+                                CASE
+                                  WHEN (jsonb_typeof("step"."value") = ('object')) THEN NOT (
+                                    (
+                                      jsonb_typeof("step"."value") = ('object')
+                                      AND ("step"."value" ? ('@value'))
+                                    )
+                                    OR "step"."value" = ('{}'::jsonb)
+                                  )
+                                  WHEN (jsonb_typeof("step"."value") = ('array')) THEN jsonb_path_exists(
+                                    "step"."value",
+                                    '$[*] ? (@.type() == "array" || @.type() == "object" && !exists(@."@value"))'
+                                  )
+                                  ELSE FALSE
+                                END
+                              )
+                            FROM
+                              "held"
+                              JOIN LATERAL (
+                                SELECT
+                                  to_jsonb("member"."key") AS "path",
+                                  COALESCE(
+                                    (
+                                      CASE
+                                        WHEN (
+                                          jsonb_typeof("member"."value") = ('array')
+                                          AND "member"."key" <> ('@list')
+                                        ) THEN (
+                                          CASE
+                                            WHEN (jsonb_array_length("member"."value") > (1)) THEN to_jsonb(
+                                              ARRAY (
+                                                SELECT
+                                                  "member"."value" -> "position"
+                                                FROM
+                                                  generate_series(0, jsonb_array_length("member"."value") - (1)) AS "position"
+                                                ORDER BY
+                                                  (
+                                                    ("member"."value" -> "position") ->> ('@language')
+                                                  ) COLLATE "C" ASC,
+                                                  "position" ASC
+                                              )
+                                            )
+                                          END
+                                        )
+                                      END
+                                    ),
+                                    "member"."value"
+                                  ) AS "value"
+                                FROM
+                                  jsonb_each(
+                                    (
+                                      CASE
+                                        WHEN (jsonb_typeof("held"."value") = ('object')) THEN "held"."value"
+                                      END
+                                    )
+                                  ) AS "member"
+                                UNION ALL
+                                (
+                                  SELECT
+                                    to_jsonb("element"),
+                                    "held"."value" -> "element"
+                                  FROM
+                                    generate_series(
+                                      0,
+                                      (
+                                        CASE
+                                          WHEN (jsonb_typeof("held"."value") = ('array')) THEN jsonb_array_length("held"."value") - (1)
+                                        END
+                                      )
+                                    ) AS "element"
+                                )
+                              ) AS "step" ON TRUE
+                            WHERE
+                              "held"."holds_a_node"
+                          )
+                        )
+                        SELECT
+                          "held"."path" || jsonb_build_array("held"."value")
+                        FROM
+                          "held"
+                        WHERE
+                          NOT "held"."holds_a_node"
+                        ORDER BY
+                          "held"."path" ASC
+                      )
+                    )
+                  END
+                ),
                 COALESCE(
                   (
                     CASE
@@ -49,7 +176,7 @@ SELECT
                   ),
                   "ahk0"."value_object"
                 )
-              ) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text)) ] END), COALESCE((CASE WHEN ("ahk0"."value_kind" = (9)) THEN regexp_replace("ahk0"."value_string", E'(\\.000000|000)Z$', 'Z') END), regexp_replace(regexp_replace(to_char("ahk0"."value_date_time" AT TIME ZONE ('UTC'), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC'), '^0001(.*)BC$', E'0000\\1AD'), E'(\\.000000|000)?ZAD$', 'Z'), COALESCE("ahk0"."value_number"::text, "ahk0"."value_string"::text, "ahk0"."value_boolean"::text, "ahk0"."value_geometry"::text, COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (5)) THEN (CASE WHEN (jsonb_array_length("ahk0"."value_object") > (1)) THEN to_jsonb(ARRAY (SELECT "ahk0"."value_object" -> "position" FROM generate_series(0, jsonb_array_length("ahk0"."value_object") - (1)) AS "position" ORDER BY (("ahk0"."value_object" -> "position") ->> ('@language')) COLLATE "C" ASC, "position" ASC)) END) END), COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text), 'urn:ngsi-ld:null')), (CASE WHEN ((CASE WHEN ("ahk0"."attribute_kind" = (4)) THEN ( $3::text[] )[ array_position($4::text[], COALESCE("ahk0"."value_number"::text, "ahk0"."value_string"::text, "ahk0"."value_boolean"::text, "ahk0"."value_geometry"::text, COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (5)) THEN (CASE WHEN (jsonb_array_length("ahk0"."value_object") > (1)) THEN to_jsonb(ARRAY (SELECT "ahk0"."value_object" -> "position" FROM generate_series(0, jsonb_array_length("ahk0"."value_object") - (1)) AS "position" ORDER BY (("ahk0"."value_object" -> "position") ->> ('@language')) COLLATE "C" ASC, "position" ASC)) END) END), COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text)) ] END) IS NOT NULL) THEN 0 ELSE (CASE WHEN ("ahk0"."value_geometry" IS NOT NULL OR jsonb_typeof(COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) = ('object') OR jsonb_typeof(COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) = ('array')) THEN 2 WHEN ("ahk0"."attribute_kind" = (4)) THEN 1 ELSE 0 END) END)
+              ) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text)) ] END), COALESCE((CASE WHEN ("ahk0"."value_kind" = (9)) THEN regexp_replace("ahk0"."value_string", E'(\\.000000|000)Z$', 'Z') END), regexp_replace(regexp_replace(to_char("ahk0"."value_date_time" AT TIME ZONE ('UTC'), 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"BC'), '^0001(.*)BC$', E'0000\\1AD'), E'(\\.000000|000)?ZAD$', 'Z'), COALESCE("ahk0"."value_number"::text, "ahk0"."value_string"::text, "ahk0"."value_boolean"::text, "ahk0"."value_geometry"::text, COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (5)) THEN (CASE WHEN (jsonb_array_length("ahk0"."value_object") > (1)) THEN to_jsonb(ARRAY (SELECT "ahk0"."value_object" -> "position" FROM generate_series(0, jsonb_array_length("ahk0"."value_object") - (1)) AS "position" ORDER BY (("ahk0"."value_object" -> "position") ->> ('@language')) COLLATE "C" ASC, "position" ASC)) END) END), (CASE WHEN ("ahk0"."attribute_kind" IN (1, 7) AND (NOT (jsonb_typeof("ahk0"."value_object") = ('object') AND ("ahk0"."value_object" ? ('@value')))) AND jsonb_path_exists("ahk0"."value_object", '$.**."@language"')) THEN to_jsonb(ARRAY (WITH RECURSIVE "held" ("path", "value", "holds_a_node") AS (SELECT '[]'::jsonb, "ahk0"."value_object", (CASE WHEN (jsonb_typeof("ahk0"."value_object") = ('object')) THEN NOT ((jsonb_typeof("ahk0"."value_object") = ('object') AND ("ahk0"."value_object" ? ('@value'))) OR "ahk0"."value_object" = ('{}'::jsonb)) WHEN (jsonb_typeof("ahk0"."value_object") = ('array')) THEN jsonb_path_exists("ahk0"."value_object", '$[*] ? (@.type() == "array" || @.type() == "object" && !exists(@."@value"))') ELSE FALSE END) UNION ALL (SELECT "held"."path" || "step"."path", "step"."value", (CASE WHEN (jsonb_typeof("step"."value") = ('object')) THEN NOT ((jsonb_typeof("step"."value") = ('object') AND ("step"."value" ? ('@value'))) OR "step"."value" = ('{}'::jsonb)) WHEN (jsonb_typeof("step"."value") = ('array')) THEN jsonb_path_exists("step"."value", '$[*] ? (@.type() == "array" || @.type() == "object" && !exists(@."@value"))') ELSE FALSE END) FROM "held" JOIN LATERAL (SELECT to_jsonb("member"."key") AS "path", COALESCE((CASE WHEN (jsonb_typeof("member"."value") = ('array') AND "member"."key" <> ('@list')) THEN (CASE WHEN (jsonb_array_length("member"."value") > (1)) THEN to_jsonb(ARRAY (SELECT "member"."value" -> "position" FROM generate_series(0, jsonb_array_length("member"."value") - (1)) AS "position" ORDER BY (("member"."value" -> "position") ->> ('@language')) COLLATE "C" ASC, "position" ASC)) END) END), "member"."value") AS "value" FROM jsonb_each((CASE WHEN (jsonb_typeof("held"."value") = ('object')) THEN "held"."value" END)) AS "member" UNION ALL (SELECT to_jsonb("element"), "held"."value" -> "element" FROM generate_series(0, (CASE WHEN (jsonb_typeof("held"."value") = ('array')) THEN jsonb_array_length("held"."value") - (1) END)) AS "element")) AS "step" ON TRUE WHERE "held"."holds_a_node")) SELECT "held"."path" || jsonb_build_array("held"."value") FROM "held" WHERE NOT "held"."holds_a_node" ORDER BY "held"."path" ASC)) END), COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text), 'urn:ngsi-ld:null')), (CASE WHEN ((CASE WHEN ("ahk0"."attribute_kind" = (4)) THEN ( $3::text[] )[ array_position($4::text[], COALESCE("ahk0"."value_number"::text, "ahk0"."value_string"::text, "ahk0"."value_boolean"::text, "ahk0"."value_geometry"::text, COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (5)) THEN (CASE WHEN (jsonb_array_length("ahk0"."value_object") > (1)) THEN to_jsonb(ARRAY (SELECT "ahk0"."value_object" -> "position" FROM generate_series(0, jsonb_array_length("ahk0"."value_object") - (1)) AS "position" ORDER BY (("ahk0"."value_object" -> "position") ->> ('@language')) COLLATE "C" ASC, "position" ASC)) END) END), (CASE WHEN ("ahk0"."attribute_kind" IN (1, 7) AND (NOT (jsonb_typeof("ahk0"."value_object") = ('object') AND ("ahk0"."value_object" ? ('@value')))) AND jsonb_path_exists("ahk0"."value_object", '$.**."@language"')) THEN to_jsonb(ARRAY (WITH RECURSIVE "held" ("path", "value", "holds_a_node") AS (SELECT '[]'::jsonb, "ahk0"."value_object", (CASE WHEN (jsonb_typeof("ahk0"."value_object") = ('object')) THEN NOT ((jsonb_typeof("ahk0"."value_object") = ('object') AND ("ahk0"."value_object" ? ('@value'))) OR "ahk0"."value_object" = ('{}'::jsonb)) WHEN (jsonb_typeof("ahk0"."value_object") = ('array')) THEN jsonb_path_exists("ahk0"."value_object", '$[*] ? (@.type() == "array" || @.type() == "object" && !exists(@."@value"))') ELSE FALSE END) UNION ALL (SELECT "held"."path" || "step"."path", "step"."value", (CASE WHEN (jsonb_typeof("step"."value") = ('object')) THEN NOT ((jsonb_typeof("step"."value") = ('object') AND ("step"."value" ? ('@value'))) OR "step"."value" = ('{}'::jsonb)) WHEN (jsonb_typeof("step"."value") = ('array')) THEN jsonb_path_exists("step"."value", '$[*] ? (@.type() == "array" || @.type() == "object" && !exists(@."@value"))') ELSE FALSE END) FROM "held" JOIN LATERAL (SELECT to_jsonb("member"."key") AS "path", COALESCE((CASE WHEN (jsonb_typeof("member"."value") = ('array') AND "member"."key" <> ('@list')) THEN (CASE WHEN (jsonb_array_length("member"."value") > (1)) THEN to_jsonb(ARRAY (SELECT "member"."value" -> "position" FROM generate_series(0, jsonb_array_length("member"."value") - (1)) AS "position" ORDER BY (("member"."value" -> "position") ->> ('@language')) COLLATE "C" ASC, "position" ASC)) END) END), "member"."value") AS "value" FROM jsonb_each((CASE WHEN (jsonb_typeof("held"."value") = ('object')) THEN "held"."value" END)) AS "member" UNION ALL (SELECT to_jsonb("element"), "held"."value" -> "element" FROM generate_series(0, (CASE WHEN (jsonb_typeof("held"."value") = ('array')) THEN jsonb_array_length("held"."value") - (1) END)) AS "element")) AS "step" ON TRUE WHERE "held"."holds_a_node")) SELECT "held"."path" || jsonb_build_array("held"."value") FROM "held" WHERE NOT "held"."holds_a_node" ORDER BY "held"."path" ASC)) END), COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) #>> ('{}'), "ahk0"."value_date_time"::text, "ahk0"."value_uri"::text)) ] END) IS NOT NULL) THEN 0 ELSE (CASE WHEN ("ahk0"."value_geometry" IS NOT NULL OR jsonb_typeof(COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) = ('object') OR jsonb_typeof(COALESCE((CASE WHEN ("ahk0"."attribute_kind" = (1) AND ("ahk0"."value_object" ->> ('@type')) = ('@json')) THEN "ahk0"."value_object" -> ('@value') END), "ahk0"."value_object")) = ('array')) THEN 2 WHEN ("ahk0"."attribute_kind" = (4)) THEN 1 ELSE 0 END) END)
 1: Array ARRAY ['north','https://example.com/red']
 2: Array ARRAY ['https://example.com/zones/north','https://example.com/red']
 3: Array ARRAY ['north','https://example.com/red']
