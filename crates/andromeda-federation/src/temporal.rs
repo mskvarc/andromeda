@@ -202,7 +202,7 @@ impl FederationService {
         let left_to_the_reader =
             |(place, answer): (usize, &ReceivedTemporalAnswer<_>)| (answer.filtering == InstanceFiltering::LeftToTheReader).then_some(place);
         outcome.sources.unfiltered = outcome.results.iter().enumerate().filter_map(left_to_the_reader).collect();
-        Ok((self.answered_temporal(outcome, context, client_query.timeproperty_or_default()).await, late))
+        Ok((self.answered_temporal(outcome, context, client).await, late))
     }
 
     /// Forward a temporal entity retrieval to the matching context sources
@@ -223,7 +223,7 @@ impl FederationService {
         refused: RefusedAggregate,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, FederationError> {
         let targets = match self.retrieve_reads(target, request, TemporalAnswer::AsRequested).await? {
-            RetrieveReads::Settled(outcome) => return Ok(outcome),
+            RetrieveReads::Settled(outcome) => return Ok(*outcome),
             RetrieveReads::Targets(targets) => targets,
         };
         let asked_of = AskedRegistrations::of(&targets);
@@ -236,9 +236,7 @@ impl FederationService {
             .await;
         let asked = TemporalAnswer::AsRequested.shape(request.client_query);
         let answers = self.read_temporal_answers(received, asked).await;
-        let mut outcome = self
-            .answered_temporal(asked_of.outcome(answers), request.context, request.client_query.timeproperty())
-            .await;
+        let mut outcome = self.answered_temporal(asked_of.outcome(answers), request.context, request.client_query).await;
         settle_histories(request.client_query, &mut outcome);
         Ok(outcome)
     }
@@ -302,7 +300,7 @@ impl FederationService {
         answer: TemporalAnswer,
     ) -> Result<RetrieveReads, FederationError> {
         if !target.permits_federation() {
-            return Ok(RetrieveReads::Settled(ForwardReadOutcome::empty()));
+            return Ok(RetrieveReads::Settled(Box::new(ForwardReadOutcome::empty())));
         }
         let ForwardRetrieveRequest {
             entity_id,
@@ -314,7 +312,7 @@ impl FederationService {
             entity_map,
         } = request;
         if self.is_loop_detected(triggering.via) {
-            return Ok(RetrieveReads::Settled(own_loop_outcome()));
+            return Ok(RetrieveReads::Settled(Box::new(own_loop_outcome())));
         }
         let registrations = self
             .select_registrations(
@@ -359,7 +357,7 @@ impl FederationService {
             expand_registration_targets(registration, reads, &mut targets);
         }
         if targets.is_empty() {
-            return Ok(RetrieveReads::Settled(ForwardReadOutcome::empty()));
+            return Ok(RetrieveReads::Settled(Box::new(ForwardReadOutcome::empty())));
         }
         Ok(RetrieveReads::Targets(targets))
     }
@@ -370,7 +368,7 @@ impl FederationService {
 pub(crate) enum RetrieveReads {
     /// Nothing is contacted: the branch reaches no source, the request already
     /// looped back here, or no registration matched.
-    Settled(ForwardReadOutcome<ForwardedTemporalEntities>),
+    Settled(Box<ForwardReadOutcome<ForwardedTemporalEntities>>),
     /// The read each matching registration is sent.
     Targets(Vec<(ContextSourceRegistration, ForwardedRead)>),
 }

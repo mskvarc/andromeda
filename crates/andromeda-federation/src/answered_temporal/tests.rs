@@ -1,5 +1,6 @@
 use crate::{
     fixed_registration_store::offline_service,
+    forwarded_query::client_query::ClientQuery,
     outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedResponse, ForwardedTemporalEntities, MatchedSources},
     received_temporal_answer::ReceivedTemporalAnswer,
     source_continuation::SourceContinuation,
@@ -8,12 +9,13 @@ use crate::{
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::{
     entity_type::EntityTypeValue,
     registration::ContextSourceRegistration,
     temporal::{temporal_body::EvolutionShape, temporal_history::TemporalHistory},
 };
+use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use chrono::Timelike;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
@@ -46,7 +48,7 @@ async fn answered_to(asked: EvolutionShape, body: &str, naming: ContextSpec, cli
     answered_over(TimeProp::Observed, asked, body, (naming, client)).await
 }
 
-/// What [`answered_to`] reads, of a read on `timeproperty`.
+/// What [`answered_to`] reads, of a read on `timeproperty` that asks for averages.
 async fn answered_over(timeproperty: TimeProp, asked: EvolutionShape, body: &str, (naming, client): (ContextSpec, &ContextSpec)) -> ForwardedTemporalEntities {
     let registration = registration();
     let outcome = ForwardGetOutcome::Success(ForwardedResponse {
@@ -67,8 +69,13 @@ async fn answered_over(timeproperty: TimeProp, asked: EvolutionShape, body: &str
         results,
         sources: MatchedSources::default(),
     };
+    let asked = TemporalQueryParameters {
+        timeproperty: Some(timeproperty),
+        aggr_methods: Some(vec![AggrMethod::Avg]),
+        ..TemporalQueryParameters::default()
+    };
     service
-        .answered_temporal(received, client, timeproperty)
+        .answered_temporal(received, client, ClientQuery::TemporalQuery(&asked))
         .await
         .results
         .pop()
@@ -223,6 +230,33 @@ async fn an_aggregate_is_respelled_in_the_clients_terms() {
         panic!("a history of aggregates");
     };
     assert_eq!(entity.attrs.keys().map(AttributeName::as_str).collect::<Vec<_>>(), vec!["speed"]);
+}
+
+/// Clause 4.5.19.0: `aggrMethods` expresses "the aggregation methods to apply", so
+/// what a source answers of another is nobody's question. The periods stay, which
+/// say that a method asked for obtained no value.
+#[tokio::test]
+async fn an_aggregate_keeps_the_methods_it_was_asked_for_alone() {
+    let period = json!(["2020-01-01T00:00:00Z", "2020-01-01T01:00:00Z"]);
+    let triple = |value: f64| json!([[value, period[0], period[1]]]);
+    for (aggregates, kept) in [
+        (
+            json!({"avg": triple(2.5), "max": triple(3.0), "totalCount": triple(2.0)}),
+            vec![AggrMethod::Avg],
+        ),
+        (json!({"max": triple(3.0), "totalCount": triple(2.0)}), Vec::new()),
+    ] {
+        let mut speed = aggregates.clone();
+        speed["type"] = json!("Property");
+        let body = json!([{"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": speed}]).to_string();
+        let answer = answered_to(EvolutionShape::Aggregates, &body, ContextSpec::core_only(), &ContextSpec::core_only()).await;
+        let [TemporalHistory::Aggregates(entity)] = answer.entities.as_slice() else {
+            panic!("a history of aggregates");
+        };
+        let speed = &entity.attrs["speed"][0];
+        let methods: Vec<AggrMethod> = speed.aggregates.iter().map(|aggregate| aggregate.method).collect();
+        assert_eq!((methods, speed.periods.len()), (kept, 1), "{aggregates}");
+    }
 }
 
 /// An entity answered without an attribute among aggregates is one none of

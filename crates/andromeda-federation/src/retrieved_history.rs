@@ -67,7 +67,7 @@ impl FederationService {
         asked: TemporalAnswer,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
         let targets = match self.retrieve_reads(target, request, asked).await? {
-            RetrieveReads::Settled(outcome) => return Ok(outcome),
+            RetrieveReads::Settled(outcome) => return Ok(*outcome),
             RetrieveReads::Targets(targets) => targets,
         };
         let asked_of = AskedRegistrations::of(&targets);
@@ -85,9 +85,7 @@ impl FederationService {
                 asked,
             )
             .await?;
-        let mut outcome = self
-            .answered_temporal(asked_of.outcome(answers), request.context, request.client_query.timeproperty())
-            .await;
+        let mut outcome = self.answered_temporal(asked_of.outcome(answers), request.context, request.client_query).await;
         settle_histories(request.client_query, &mut outcome);
         Ok(outcome)
     }

@@ -8,7 +8,7 @@
 //! it is looking at.
 
 use crate::split_entities::SplitEntities;
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_body::EvolutionShape;
 use andromeda_ngsi_ld_query::{
     dataset_selector::DatasetSelector,
@@ -109,6 +109,16 @@ impl ClientQuery<'_> {
         match self {
             ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => params.timeproperty_or_default(),
             ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => TimeProp::Observed,
+        }
+    }
+
+    /// The aggregation methods the client's temporal operation asks for (clause
+    /// 4.5.19); the operations that are not temporal ask for none.
+    #[must_use]
+    pub fn aggr_methods(&self) -> &[AggrMethod] {
+        match self {
+            ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => params.aggr_methods.as_deref().unwrap_or_default(),
+            ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => &[],
         }
     }
 

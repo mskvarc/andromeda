@@ -1,6 +1,6 @@
-//! Where a method of an aggregated attribute obtained no value, and the
-//! removal of a method the reader of an aggregate asked for on its own
-//! account.
+//! Where a method of an aggregated attribute obtained no value, and leaving out
+//! the methods nobody asked for, or the reader of an aggregate asked for on its
+//! own account.
 //!
 //! A period a method obtains no value for has no triple of that method (clause
 //! 4.5.0 rules null out as a value), so an aggregate says where one is missing
@@ -38,8 +38,15 @@ impl AggregatedTemporalEntity {
     /// Take the aggregates of `method` out of every attribute, which keeps the
     /// periods it was aggregated over.
     pub fn remove_method(&mut self, method: AggrMethod) {
+        self.retain_methods(|held| held != method);
+    }
+
+    /// Keep the aggregates of the methods `keep` admits alone. An attribute left
+    /// without one keeps the periods it was aggregated over, which say that a value
+    /// is missing.
+    pub fn retain_methods(&mut self, keep: impl Fn(AggrMethod) -> bool) {
         for attribute in self.attrs.values_mut().flatten() {
-            attribute.aggregates.retain(|aggregate| aggregate.method != method);
+            attribute.aggregates.retain(|aggregate| keep(aggregate.method));
         }
     }
 }

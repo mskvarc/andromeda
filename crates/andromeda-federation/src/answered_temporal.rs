@@ -4,6 +4,7 @@
 
 use crate::{
     FederationService,
+    forwarded_query::client_query::ClientQuery,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     partial_page::says_where_it_stops,
     received_temporal_answer::ReceivedTemporalAnswer,
@@ -13,7 +14,7 @@ use crate::{
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_compaction::name_compaction::NameCompaction;
 use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
-use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     entity_type::EntityTypeValue,
     temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_body::TemporalBody, temporal_document::MergeMode, temporal_history::TemporalHistory},
@@ -22,17 +23,17 @@ use indexmap::{IndexMap, map::Entry};
 use tracing::warn;
 
 impl FederationService {
-    /// `context` is the client's, which an aggregate is respelled in, and `timeproperty` the Temporal Property the instances of one entity are ordered by when the pages of its history are put together.
+    /// `context` is the client's, which an aggregate is respelled in, and `query` what the sources were asked for: its Temporal Property orders the instances of one entity when the pages of its history are put together, and of an aggregate only its methods are kept, whichever a source answers.
     pub(crate) async fn answered_temporal(
         &self,
         outcome: ForwardReadOutcome<ReceivedTemporalAnswer<ReadTemporalEntity>>,
         context: &ContextSpec,
-        timeproperty: TimeProp,
+        query: ClientQuery<'_>,
     ) -> ForwardReadOutcome<ForwardedTemporalEntities> {
         let ForwardReadOutcome { results, sources } = outcome;
         let mut read = Vec::with_capacity(results.len());
         for answer in results {
-            read.push(self.answered_histories(answer, context, timeproperty).await);
+            read.push(self.answered_histories(answer, context, query).await);
         }
         ForwardReadOutcome { results: read, sources }
     }
@@ -43,8 +44,9 @@ impl FederationService {
         &self,
         answer: ReceivedTemporalAnswer<ReadTemporalEntity>,
         context: &ContextSpec,
-        timeproperty: TimeProp,
+        query: ClientQuery<'_>,
     ) -> ForwardedTemporalEntities {
+        let timeproperty = query.timeproperty();
         let ReceivedTemporalAnswer {
             registration_id,
             mode,
@@ -73,7 +75,8 @@ impl FederationService {
                         continue;
                     }
                 },
-                TemporalBody::Aggregated(entity) => {
+                TemporalBody::Aggregated(mut entity) => {
+                    entity.retain_methods(|method| query.aggr_methods().contains(&method));
                     if client_names.is_none() {
                         match self.engine.compactor(context).processed_context().await {
                             Ok(processed) => client_names = Some(NameCompaction::new(processed)),
