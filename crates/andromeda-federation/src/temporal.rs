@@ -21,6 +21,7 @@ use crate::{
     registration_narrowing::{Narrowing, get_reads},
     registration_selection::{RegistrationSelection, RegistrationServing},
     request::{ForwardRetrieveRequest, ForwardTemporalQueryRequest},
+    retrieval_answer::settle_histories,
     source_paging::{SourcePaging, TemporalAnswer},
     split_entities::SplitEntities,
     term_resolver::TermResolver,
@@ -232,9 +233,11 @@ impl FederationService {
             .await;
         let asked = TemporalAnswer::AsRequested.shape(request.client_query);
         let answers = self.read_temporal_answers(received, asked).await;
-        Ok(self
+        let mut outcome = self
             .answered_temporal(asked_of.outcome(answers), request.context, request.client_query.timeproperty())
-            .await)
+            .await;
+        settle_histories(request.client_query, &mut outcome);
+        Ok(outcome)
     }
 
     /// Forward a temporal entity retrieval to the matching context sources

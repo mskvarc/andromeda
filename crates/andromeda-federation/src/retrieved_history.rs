@@ -10,6 +10,7 @@ use crate::{
     refused_aggregate::RefusedAggregate,
     request::ForwardRetrieveRequest,
     result_budget::ResultBudget,
+    retrieval_answer::settle_histories,
     source_paging::{HistoryBudget, TemporalAnswer},
     temporal::{RetrieveReads, retrieve_conditions},
 };
@@ -84,8 +85,10 @@ impl FederationService {
                 asked,
             )
             .await?;
-        Ok(self
+        let mut outcome = self
             .answered_temporal(asked_of.outcome(answers), request.context, request.client_query.timeproperty())
-            .await)
+            .await;
+        settle_histories(request.client_query, &mut outcome);
+        Ok(outcome)
     }
 }
