@@ -200,6 +200,7 @@ mod tests {
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
+    use std::sync::Arc;
 
     fn iri(name: &str) -> IriBuf {
         IriBuf::new(format!("https://example.com/{name}")).expect("a valid IRI")
@@ -224,6 +225,7 @@ mod tests {
         vec![ForwardedEntities {
             registration_id: None,
             mode,
+            information: Arc::default(),
             entities: vec![part(names)],
             warnings: Vec::new(),
             linked_map: None,

@@ -383,7 +383,12 @@ mod tests {
         entity::compiled::CompiledEntityQuery,
         entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
-        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching, reading::source_held_targets::SourceHeldTargets},
+        filter::{
+            Filter,
+            compiled_filter::CompiledFilter,
+            language_matching::LanguageMatching,
+            reading::source_held_targets::{JudgedTargets, NamedTargets, SourceHeldTargets, TargetHolders},
+        },
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
         ordering::ordering_direction::OrderingDirection,
@@ -431,6 +436,14 @@ mod tests {
             LanguageMatching::TagEquality,
         ));
         query
+    }
+
+    fn trips(numbers: &[u8]) -> Option<SourceHeldTargets> {
+        SourceHeldTargets::new(numbers.iter().map(|n| format!("urn:ngsi-ld:Trip:{n}").parse().expect("an identifier")))
+    }
+
+    fn named_trips(numbers: &[u8], holders: TargetHolders) -> Vec<NamedTargets> {
+        trips(numbers).map(|trips| NamedTargets::new(trips, holders)).into_iter().collect()
     }
 
     fn iri(name: &str) -> IriBuf {
@@ -806,9 +819,9 @@ mod tests {
     fn a_hop_that_reaches_context_sources_pages_through_the_instances_naming_what_they_hold() {
         let mut query = query("\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\";\"https://example.com/speed\">1");
         let q = query.selection.q.as_ref().expect("a filter");
-        query.selection.q = Some(q.reaching(&|term, _| {
-            let held = ["urn:ngsi-ld:Trip:1", "urn:ngsi-ld:Trip:2"].map(|id| id.parse().expect("an identifier"));
-            (!term.hops().is_empty()).then(|| SourceHeldTargets::new(held)).flatten()
+        query.selection.q = Some(q.reaching(&|_, _| JudgedTargets {
+            holding: named_trips(&[1, 2], TargetHolders::Sources),
+            ..JudgedTargets::default()
         }));
         let built = build_query(
             &ContextTarget::Live,
@@ -824,6 +837,53 @@ mod tests {
             "keyed-page-a-hop-that-reaches-context-sources-pages-through-the-instances-naming-what-they-hold",
             built.select
         );
+    }
+
+    /// Clause 4.3.6.7: the store judges no entity assembled from its parts. The
+    /// bounded read and the walks pass over it alike, and both test the
+    /// Relationship for naming the ones that hold.
+    #[test]
+    fn a_page_passes_over_the_linked_entities_assembled_from_their_parts() {
+        let mut query = query("\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"");
+        let q = query.selection.q.as_ref().expect("a filter");
+        query.selection.q = Some(q.reaching(&|_, _| JudgedTargets {
+            assembled: trips(&[1, 2]),
+            holding: named_trips(&[2], TargetHolders::StoreAndSources),
+        }));
+        let built = build_query(
+            &ContextTarget::Live,
+            &query,
+            &PageWindow::offset(100, 0),
+            CountPolicy::Omit,
+            &names(),
+            OrderingReach::Whole,
+        )
+        .expect("valid entity query");
+        assert_statement_snapshot!("keyed-page-a-page-passes-over-the-linked-entities-assembled-from-their-parts", built.select);
+    }
+
+    /// The page is planned with the identifiers it passes over whether or not one
+    /// of the assembled entities holds.
+    #[test]
+    fn a_page_passing_over_linked_entities_is_planned_with_their_identifiers() {
+        for holding in [&[][..], &[2]] {
+            let mut query = query("\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"");
+            let q = query.selection.q.as_ref().expect("a filter");
+            query.selection.q = Some(q.reaching(&|_, _| JudgedTargets {
+                assembled: trips(&[1, 2]),
+                holding: named_trips(holding, TargetHolders::StoreAndSources),
+            }));
+            let built = build_query(
+                &ContextTarget::Live,
+                &query,
+                &PageWindow::offset(100, 0),
+                CountPolicy::Omit,
+                &names(),
+                OrderingReach::Whole,
+            )
+            .expect("valid entity query");
+            assert_eq!(built.planning, StatementPlanning::GatedBranches, "{holding:?}");
+        }
     }
 
     /// A Date is held as its fixed-width text, so its candidates range over the

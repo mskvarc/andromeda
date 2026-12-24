@@ -155,7 +155,9 @@ mod tests {
             &names,
         )
         .await
-        .expect("the probe narrows");
+        .expect("the probe narrows")
+        .into_queries()
+        .collect::<Vec<_>>();
         let [query] = queries.as_slice() else {
             panic!("one block, one query: {queries:?}");
         };

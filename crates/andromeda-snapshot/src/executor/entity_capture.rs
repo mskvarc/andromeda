@@ -12,9 +12,13 @@
 //! Under `splitEntities`, once a source answered an entity, the local pages
 //! are read without `q`, the geoquery, `scopeQ` and the Attribute list, each
 //! entity whole, as the sources are asked without them, and the query decides
-//! on each entity once it is merged (clauses 4.3.6 and 5.7.2.4). Every
-//! captured entity is reduced to the query's `attrs`, `pick` or `omit`, as
-//! Query Entities answers it (clause 5.7.2.5).
+//! on each entity once it is merged (clauses 4.3.6 and 5.7.2.4). A `q` that
+//! follows a Relationship decides on all of them at once, as Query Entities
+//! does: an entity several of them link to has one state in the query, and the
+//! sources are asked for it once, whichever pages hold them. The entity limit
+//! below bounds how many are held for it. Every captured entity is reduced to
+//! the query's `attrs`, `pick` or `omit`, as Query Entities answers it (clause
+//! 5.7.2.5).
 //!
 //! A local entity is captured as the stored state the query selected, written
 //! into the Snapshot's branch as stored. An entity a source also answered for,
@@ -44,7 +48,8 @@ use crate::{
     error::SnapshotError,
     executor::{
         SnapshotExecutor,
-        captured_page::{CandidateEntity, CaptureSelection, CapturedEntity},
+        captured_page::{CandidateEntity, CaptureSelection},
+        entity_page_capture::{CaptureLedger, EntityCapture, PreparedQuery},
         entity_source_walk::WalkedSources,
         execution::entity_query_failure,
         forwarded_capture::ForwardedCapture,
@@ -72,35 +77,28 @@ use andromeda_failure_classification::{
     query_failure::classify_query_error,
     result_limit_failure::{classify_instance_budget_refusal, classify_result_budget_refusal},
 };
-use andromeda_federation::{result_budget::ResultBudget, split_entities::SplitEntities};
+use andromeda_federation::{error::FederationError, result_budget::ResultBudget, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::{
-    query::body::Query,
-    snapshot::{ExecutionResultDetails, ExecutionResultStatus},
-};
+use andromeda_ngsi_ld_model::{query::body::Query, snapshot::ExecutionResultDetails};
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     entity::compiled::CompiledEntityQuery,
     page_window::{PageStart, PageWindow},
     projection::instance_system_times::InstanceSystemTimes,
 };
-use andromeda_ngsi_ld_request::query::entity::operation::EntityQueryOperation;
-use chrono::Utc;
+use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation};
+use std::mem;
 use tracing::warn;
 
-/// One snapshot entity query, as every page of its capture writes it.
-struct EntityCapture<'q> {
-    /// The Snapshot's staging branch.
-    branch: &'q SnapshotTarget,
-    /// The Snapshot being prepared.
-    snapshot_id: &'q Identifier,
-    /// The query's position in `snapshotQueries`.
-    index: usize,
-    /// What selects and narrows the entities the query captures.
-    selection: CaptureSelection<'q>,
-    /// How the entities its Context Sources contributed to are recorded.
-    forwarded: ForwardedCapture,
+/// What asking the Context Sources of one query came to.
+struct AskedSources<'b> {
+    /// What they answered.
+    pending: PendingSources,
+    /// Why none could be asked, `None` when they were.
+    failure: Option<FederationError>,
+    /// The budget they were walked under.
+    budget: &'b ResultBudget,
 }
 
 /// The datasets a member of a local entity is looked for in: every one where
@@ -112,18 +110,6 @@ fn member_datasets(pending: &PendingSources) -> MemberDatasets {
     } else {
         MemberDatasets::Named
     }
-}
-
-/// What a capture has written, for the query and across the Snapshot.
-struct CaptureLedger<'a> {
-    /// How many entities this query captured. No page repeats one: the local
-    /// pages follow the identifiers, and a source entity a local page holds is
-    /// captured there alone.
-    captured: usize,
-    /// Every entity any query of the Snapshot has materialized so far.
-    materialized: &'a mut MaterializedEntities,
-    /// Whether this query wrote into the staging branch.
-    staging: Staging,
 }
 
 impl SnapshotExecutor {
@@ -146,22 +132,30 @@ impl SnapshotExecutor {
             captured: 0,
             materialized: materialized_entities,
             staging: Staging::Untouched,
+            shortfall: SourceShortfall::default(),
         };
-        let detail = self.capture_entity_result(branch, snapshot_id, query, index, context, &mut ledger).await?;
+        let prepared = PreparedQuery {
+            branch,
+            snapshot_id,
+            index,
+            context,
+        };
+        let detail = self.capture_entity_result(prepared, query, &mut ledger).await?;
         Ok(QueryCapture::of(detail, ledger.staging))
     }
 
     /// The query `local` reads, compiled, and what the hops of its `q` reach at
-    /// context sources (clause 4.5.23.1).
+    /// context sources, Entities split as `split` says (clauses 4.3.6.7 and
+    /// 4.5.23.1).
     ///
     /// # Errors
     ///
     /// Returns the [`EntityError`] of compiling the query or of following its
     /// hops.
-    async fn compiled_and_followed(&self, local: LocalRead<'_>) -> Result<(CompiledEntityQuery, SourceHeldHops), EntityError> {
+    async fn compiled_and_followed(&self, local: LocalRead<'_>, split: SplitEntities) -> Result<(CompiledEntityQuery, SourceHeldHops), EntityError> {
         let query = &self.sources.entity_query;
         let compiled = query.compile_query_public(local.query, local.context, local.language_targeting).await?;
-        let reached = query.source_held_hops_of(&self.sources.live_target, local).await?;
+        let reached = query.source_held_hops_of(&self.sources.live_target, local, split).await?;
         Ok((compiled, reached))
     }
 
@@ -173,18 +167,18 @@ impl SnapshotExecutor {
     /// As [`SnapshotExecutor::run_entity_query`].
     async fn capture_entity_result(
         &self,
-        branch: &SnapshotTarget,
-        snapshot_id: &Identifier,
+        prepared: PreparedQuery<'_>,
         query: Query,
-        index: usize,
-        context: &ContextSpec,
         ledger: &mut CaptureLedger<'_>,
     ) -> Result<ExecutionResultDetails, SnapshotError> {
+        let PreparedQuery {
+            snapshot_id, index, context, ..
+        } = prepared;
         let params = match entity_parameters(query) {
             Ok(params) => params,
             Err(error) => return Ok(failure_detail(classify_parameter_error(&error).into_problem())),
         };
-        let mut params = match params.admit(EntityQueryOperation::Query, self.sources.entity_query.filter_admission()) {
+        let params = match params.admit(EntityQueryOperation::Query, self.sources.entity_query.filter_admission()) {
             Ok(params) => params,
             Err(error) => return Ok(failure_detail(classify_parameter_error(&error).into_problem())),
         };
@@ -194,7 +188,7 @@ impl SnapshotExecutor {
             Err(error) => return Ok(failure_detail(classify_query_error(&error).into_problem())),
         };
         let budget = ResultBudget::new(self.sources.forwarding.result_limits());
-        let (mut pending, forwarding_failure) = match Box::pin(self.walk_sources(&params, context, &filters, &budget)).await {
+        let (pending, failure) = match Box::pin(self.walk_sources(&params, context, &filters, &budget)).await {
             WalkedSources::Answered(pending) => (pending, None),
             WalkedSources::Unreachable(error) => {
                 warn!(snapshot_id = %snapshot_id, query_index = index, error = %error, "Snapshot CSR forwarding failed");
@@ -203,18 +197,44 @@ impl SnapshotExecutor {
             WalkedSources::TooManyResults(exceeded) => return Ok(failure_detail(classify_result_budget_refusal(&exceeded).into_problem())),
             WalkedSources::TooManyInstances(exceeded) => return Ok(failure_detail(classify_instance_budget_refusal(&exceeded).into_problem())),
         };
-        let mut shortfall = SourceShortfall::default();
-        shortfall.record(pending.answers.iter().flat_map(|answer| answer.warnings.iter()).inspect(|warning| {
-            warn!(snapshot_id = %snapshot_id, query_index = index, warning = %warning, "Snapshot entity query retained a distributed warning");
-        }));
-        let merge_budget = pending.holds_entities().then_some(&budget);
+        ledger
+            .shortfall
+            .record(pending.answers.iter().flat_map(|answer| answer.warnings.iter()).inspect(|warning| {
+                warn!(snapshot_id = %snapshot_id, query_index = index, warning = %warning, "Snapshot entity query retained a distributed warning");
+            }));
+        let sources = AskedSources {
+            pending,
+            failure,
+            budget: &budget,
+        };
+        Box::pin(self.capture_answered(prepared, params, sources, ledger)).await
+    }
+
+    /// Capture what this broker and `sources` hold of the query `params` states,
+    /// recording what it wrote in `ledger`.
+    ///
+    /// # Errors
+    ///
+    /// As [`SnapshotExecutor::run_entity_query`].
+    async fn capture_answered(
+        &self,
+        prepared: PreparedQuery<'_>,
+        mut params: AdmittedEntityQuery,
+        sources: AskedSources<'_>,
+        ledger: &mut CaptureLedger<'_>,
+    ) -> Result<ExecutionResultDetails, SnapshotError> {
+        let PreparedQuery {
+            snapshot_id, index, context, ..
+        } = prepared;
+        let AskedSources { mut pending, failure, budget } = sources;
+        let merge_budget = pending.holds_entities().then_some(budget);
 
         // The sources were asked the query as the Snapshot holds it, so the
         // split filters are held back only now, from the local read, and only
         // once a source answered an entity: until then the local entities are
         // the merged ones, as Query Entities reads them.
-        let split = !params.is_local() && self.sources.forwarding.split_entities(params.split_entities) == SplitEntities::Split;
-        let gathered = split && pending.holds_entities();
+        let split = self.sources.forwarding.split_entities(params.split_entities);
+        let gathered = !params.is_local() && split == SplitEntities::Split && pending.holds_entities();
         let deferred = gathered.then(|| params.defer_split_filters());
         let query = &self.sources.entity_query;
         let local = LocalRead {
@@ -226,7 +246,7 @@ impl SnapshotExecutor {
             member_datasets: member_datasets(&pending),
             reached: None,
         };
-        let (compiled, reached) = match self.compiled_and_followed(local).await {
+        let (compiled, reached) = match self.compiled_and_followed(local, split).await {
             Ok(read) => read,
             Err(error) => {
                 warn!(snapshot_id = %snapshot_id, query_index = index, error = %error, "Snapshot entity query failed");
@@ -237,10 +257,9 @@ impl SnapshotExecutor {
             reached: Some(&reached),
             ..local
         };
+        ledger.shortfall.record_unresolved(reached.failures());
         let capture = EntityCapture {
-            branch,
-            snapshot_id,
-            index,
+            query: prepared,
             selection: CaptureSelection::of(&compiled, deferred, params.dataset_id.as_deref(), context),
             forwarded: ForwardedCapture::new(self.attribute_nesting),
         };
@@ -255,6 +274,7 @@ impl SnapshotExecutor {
         // before the split filters decide on it, so every local entity read
         // counts, captured or not.
         let mut local_read = 0_usize;
+        let mut candidates: Vec<CandidateEntity> = Vec::new();
         loop {
             let states = match self.local_page(local, &window, snapshot_id, index).await? {
                 PageOutcome::Entities(states) => states,
@@ -267,7 +287,7 @@ impl SnapshotExecutor {
             let last_read = states.last().map(|held| held.state.id().clone());
             if matches!(window.start, PageStart::Cursor(None))
                 && local_page_len == 0
-                && let Some(error) = &forwarding_failure
+                && let Some(error) = &failure
             {
                 return Ok(failure_detail(classify_federation_error(error).into_problem()));
             }
@@ -277,8 +297,10 @@ impl SnapshotExecutor {
             {
                 return Ok(failure_detail(classify_result_budget_refusal(&exceeded).into_problem()));
             }
-            let candidates = ForwardedCapture::local_candidates(states, claimed);
-            if let Some(failure) = self.capture_candidates(&capture, candidates, ledger).await? {
+            candidates.extend(ForwardedCapture::local_candidates(states, claimed));
+            if !capture.selection.follows_links()
+                && let Some(failure) = self.capture_candidates(&capture, mem::take(&mut candidates), ledger).await?
+            {
                 return Ok(failure);
             }
             match last_read {
@@ -287,93 +309,258 @@ impl SnapshotExecutor {
             }
         }
 
-        if let Some(failure) = self.capture_unclaimed(&capture, pending, ledger).await? {
+        if let Some(failure) = self.capture_rest(&capture, candidates, pending, ledger).await? {
             return Ok(failure);
         }
-        Ok(answered_detail(ledger.captured, &shortfall))
+        Ok(answered_detail(ledger.captured, &ledger.shortfall))
     }
 
-    /// Capture the source entities no local page held, merged across
-    /// sources, page by page, answering the failure recorded for the query
-    /// when one could not be captured.
+    /// Capture `local`, the local entities not captured yet, and the source
+    /// entities no local page held, merged across sources, page by page or, for a
+    /// query that follows a Relationship, at once, answering the failure recorded
+    /// for the query when one could not be captured.
     ///
     /// # Errors
     ///
     /// Returns a transient store failure selecting or writing a page met.
-    async fn capture_unclaimed(
+    async fn capture_rest(
         &self,
         capture: &EntityCapture<'_>,
+        local: Vec<CandidateEntity>,
         pending: PendingSources,
         ledger: &mut CaptureLedger<'_>,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let remaining = EntityQueryService::merge_with_forwarded(Vec::new(), pending.answers);
-        let mut remaining = remaining.into_iter().peekable();
+        let page = if capture.selection.follows_links() {
+            usize::MAX
+        } else {
+            self.capture_page_size as usize
+        };
+        let elsewhere = EntityQueryService::merge_with_forwarded(Vec::new(), pending.answers);
+        let mut remaining = local.into_iter().chain(elsewhere.into_iter().map(CandidateEntity::received)).peekable();
         while remaining.peek().is_some() {
-            let candidates = remaining
-                .by_ref()
-                .take(self.capture_page_size as usize)
-                .map(CandidateEntity::received)
-                .collect();
+            let candidates = remaining.by_ref().take(page).collect();
             if let Some(failure) = self.capture_candidates(capture, candidates, ledger).await? {
                 return Ok(Some(failure));
             }
         }
         Ok(None)
     }
+}
 
-    /// Capture the `candidates` of one page the query selects, answering the
-    /// failure recorded for the query when they could not be captured.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transient store failure selecting or writing the page met.
-    async fn capture_candidates(
-        &self,
-        capture: &EntityCapture<'_>,
-        candidates: Vec<CandidateEntity>,
-        ledger: &mut CaptureLedger<'_>,
-    ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        match self.captured_page(candidates, &capture.selection, &capture.forwarded, Utc::now()).await? {
-            PageOutcome::Entities(entities) => self.capture_page(capture, entities, ledger).await,
-            PageOutcome::Ended(detail) => Ok(Some(detail)),
+#[cfg(test)]
+mod tests {
+    use crate::executor::{
+        entity_capture::AskedSources,
+        entity_capture_double::{CapturedBroker, answered, entity},
+        entity_page_capture::{CaptureLedger, PreparedQuery},
+        materialized_entities::MaterializedEntities,
+        pending_sources::PendingSources,
+        query_capture::{QueryCapture, Staging},
+        source_shortfall::SourceShortfall,
+        translation::entity_parameters,
+    };
+    use andromeda_context_space::{snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
+    use andromeda_entity::port::target_coverage::TargetCoverage;
+    use andromeda_federation::result_budget::{ResultBudget, ResultLimits};
+    use andromeda_jsonld::context_spec::ContextSpec;
+    use andromeda_ngsi_ld_entity::entity_state::EntityState;
+    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_ngsi_ld_model::{
+        query::body::Query,
+        snapshot::{ExecutionResultDetails, ExecutionResultStatus},
+    };
+    use andromeda_ngsi_ld_problem_details::problem_detail::ProblemClassification;
+    use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
+    use andromeda_ngsi_ld_request::query::entity::operation::EntityQueryOperation;
+    use sonic_rs::{Value, json};
+    use std::{
+        num::NonZeroU32,
+        sync::{Arc, Mutex},
+    };
+
+    fn term(name: &str) -> String {
+        format!("https://uri.etsi.org/ngsi-ld/default-context/{name}")
+    }
+
+    /// A Relationship to `id`, declared of `object_type`.
+    fn link(id: &str, object_type: &str) -> Value {
+        json!({
+            "@type": ["https://uri.etsi.org/ngsi-ld/Relationship"],
+            "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": id}],
+            "https://uri.etsi.org/ngsi-ld/hasObjectType": [{"@id": term(object_type)}]
+        })
+    }
+
+    fn humid(id: &str, entity_type: &str) -> EntityState {
+        let humidity = json!({"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": 60}]});
+        entity(id, entity_type, &[("humidity", humidity)])
+    }
+
+    /// Five Sensors stored here, read two to a page: Sensors 1 and 5 in Room 1, 2
+    /// to 4 in Room 2, each declared of the type `declared` gives it. Room 1 is
+    /// stored here, and a source registered for `registered` holds a `humidity` of
+    /// both.
+    fn broker(declared: fn(u8) -> &'static str, registered: &str) -> CapturedBroker {
+        let sensor = |n: u8| {
+            let room = if matches!(n, 1 | 5) { "urn:r:1" } else { "urn:r:2" };
+            entity(&format!("urn:s:{n}"), "Sensor", &[("room", link(room, declared(n)))])
+        };
+        CapturedBroker {
+            stored: (1..=5).map(sensor).chain([entity("urn:r:1", "Room", &[])]).collect(),
+            at_sources: vec![humid("urn:r:1", registered), humid("urn:r:2", registered)],
+            coverage: TargetCoverage {
+                holding: vec![sonic_rs::from_value(&json!({"entities": [{"type": term(registered)}]})).expect("a registration block")],
+                supplementing: Vec::new(),
+            },
+            limit: NonZeroU32::new(10).expect("a positive limit"),
+            failures: Vec::new(),
+            asked: Mutex::default(),
+            written: Mutex::default(),
         }
     }
 
-    /// Persist one page of captured entities, those an earlier query of the
-    /// Snapshot materialized settled with what the branch holds of them, and
-    /// answering the failure recorded for the query when the page could not be
-    /// written.
-    ///
-    /// # Errors
-    ///
-    /// Returns a transient store failure reading the branch or writing the page
-    /// met.
-    async fn capture_page(
-        &self,
-        capture: &EntityCapture<'_>,
-        entities: Vec<CapturedEntity>,
-        ledger: &mut CaptureLedger<'_>,
-    ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let captured = entities.len();
-        let (fresh, again): (Vec<CapturedEntity>, Vec<CapturedEntity>) = entities.into_iter().partition(|entity| !ledger.materialized.holds(entity.state.id()));
-        let mut settled = fresh;
-        match self.settle_with_branch(capture.branch, again, ledger.materialized).await? {
-            PageOutcome::Entities(again) => settled.extend(again),
-            PageOutcome::Ended(detail) => return Ok(Some(detail)),
-        }
-        if !settled.is_empty() {
-            ledger.staging = Staging::Written;
-        }
-        // clone: the ledger keeps the identifiers once the entities move into the branch write
-        let stored = settled.iter().map(|entity| (entity.state.id().clone(), entity.times)).collect();
-        let detail = self
-            .persist_current_results(capture.branch, capture.snapshot_id, capture.index, settled)
-            .await?;
-        if detail.result_status == ExecutionResultStatus::Failure {
-            return Ok(Some(detail));
-        }
-        ledger.materialized.store(stored);
-        ledger.captured += captured;
-        Ok(None)
+    fn query() -> Query {
+        sonic_rs::from_value(&json!({
+            "type": "Query",
+            "entities": [{"type": "Sensor"}],
+            "q": "room{humidity}>50",
+            "join": "inline",
+            "splitEntities": true
+        }))
+        .expect("a query")
+    }
+
+    fn snapshot_id() -> Identifier {
+        "urn:ngsi-ld:Snapshot:1".parse().expect("an identifier")
+    }
+
+    fn branch() -> SnapshotTarget {
+        SnapshotTarget::staging(SnapshotKey::try_from(1).expect("a positive key"), snapshot_id())
+    }
+
+    /// The result of the query at `broker` where a source has answered Sensor 9,
+    /// in Room 1.
+    async fn captured_beside_a_source(broker: &Arc<CapturedBroker>) -> ExecutionResultDetails {
+        let executor = CapturedBroker::executor(broker);
+        let context = ContextSpec::core_only();
+        let params = entity_parameters(query())
+            .expect("an entity query")
+            .admit(EntityQueryOperation::Query, executor.sources.entity_query.filter_admission())
+            .expect("the query is admitted");
+        let (branch, snapshot_id) = (branch(), snapshot_id());
+        let mut materialized = MaterializedEntities::default();
+        let mut ledger = CaptureLedger {
+            captured: 0,
+            materialized: &mut materialized,
+            staging: Staging::Untouched,
+            shortfall: SourceShortfall::default(),
+        };
+        let many = NonZeroU32::new(100).expect("a positive limit");
+        let budget = ResultBudget::new(ResultLimits {
+            distinct_entities: many,
+            source_rows: many,
+        });
+        let sources = AskedSources {
+            pending: PendingSources {
+                answers: vec![answered(vec![entity("urn:s:9", "Sensor", &[("room", link("urn:r:1", "Room"))])])],
+            },
+            failure: None,
+            budget: &budget,
+        };
+        let prepared = PreparedQuery {
+            branch: &branch,
+            snapshot_id: &snapshot_id,
+            index: 0,
+            context: &context,
+        };
+        Box::pin(executor.capture_answered(prepared, params, sources, &mut ledger))
+            .await
+            .expect("no transient failure")
+    }
+
+    fn unreachable() -> LinkedResolutionFailure {
+        LinkedResolutionFailure::unreachable(&"urn:r:1".parse().expect("an identifier"), &"no response")
+    }
+
+    /// The detail of the problem beside a query that was answered.
+    fn shortfall_of(detail: ExecutionResultDetails) -> String {
+        let problem = detail.problem_details.expect("a problem names the source");
+        pretty_assertions::assert_eq!(problem.classification(), ProblemClassification::BadGateway);
+        problem.detail().to_owned()
+    }
+
+    /// The Sensors are read a page at a time and their Rooms asked for once in all,
+    /// whichever pages name them, and what is captured is written a page at a time.
+    #[tokio::test]
+    async fn the_entities_a_hop_links_to_are_asked_for_once_in_a_capture() {
+        let broker = Arc::new(broker(|_| "Room", "Room"));
+        let detail = captured_beside_a_source(&broker).await;
+        pretty_assertions::assert_eq!((detail.result_status, detail.problem_details), (ExecutionResultStatus::Success, None));
+        pretty_assertions::assert_eq!(broker.asked(), [["urn:r:1", "urn:r:2"]]);
+        pretty_assertions::assert_eq!(
+            broker.written(),
+            [vec!["urn:s:1", "urn:s:2"], vec!["urn:s:3", "urn:s:4"], vec!["urn:s:5", "urn:s:9"]]
+        );
+    }
+
+    /// Clause 4.12: the Rooms count together towards what one query gathers, though
+    /// no page of Sensors names more than one.
+    #[tokio::test]
+    async fn the_entities_a_hop_links_to_are_bounded_for_the_whole_capture() {
+        let broker = Arc::new(CapturedBroker {
+            limit: NonZeroU32::MIN,
+            ..broker(|_| "Room", "Room")
+        });
+        let detail = captured_beside_a_source(&broker).await;
+        pretty_assertions::assert_eq!(detail.result_status, ExecutionResultStatus::Failure);
+        pretty_assertions::assert_eq!(broker.written(), Vec::<Vec<String>>::new());
+    }
+
+    /// Clause 5.7.2.4: an Entity has one state in a query. The Sensor of the last
+    /// page declares Room 1 a Hall, the type the source is registered for, and the
+    /// Sensor of the first is judged by it too.
+    #[tokio::test]
+    async fn an_entity_is_judged_by_what_every_page_declares_of_it() {
+        let broker = Arc::new(broker(|n| if n == 5 { "Hall" } else { "Room" }, "Hall"));
+        let detail = captured_beside_a_source(&broker).await;
+        pretty_assertions::assert_eq!(detail.result_status, ExecutionResultStatus::Success);
+        pretty_assertions::assert_eq!(broker.written().concat(), ["urn:s:1", "urn:s:5", "urn:s:9"]);
+        pretty_assertions::assert_eq!(broker.asked(), [["urn:r:1"]]);
+    }
+
+    /// A source that did not answer for the entities a hop links to is named beside
+    /// the result, as one that did not answer for the queried ones is, whether a
+    /// source answered one of these or the store decided the query.
+    #[tokio::test]
+    async fn a_source_that_fails_on_a_hop_is_named_beside_the_result() {
+        let failing = || {
+            Arc::new(CapturedBroker {
+                failures: vec![unreachable()],
+                ..broker(|_| "Room", "Room")
+            })
+        };
+        let named = concat!(
+            "the query was answered without the context sources that failed: ",
+            r#"199 - "linked entity urn:r:1 could not be resolved: no response""#,
+        );
+        pretty_assertions::assert_eq!(shortfall_of(captured_beside_a_source(&failing()).await), named);
+
+        let broker = failing();
+        let captured = CapturedBroker::executor(&broker)
+            .run_entity_query(
+                &branch(),
+                &snapshot_id(),
+                query(),
+                0,
+                &ContextSpec::core_only(),
+                &mut MaterializedEntities::default(),
+            )
+            .await
+            .expect("no transient failure");
+        let QueryCapture::Settled(detail) = captured else {
+            panic!("the query was answered");
+        };
+        pretty_assertions::assert_eq!(broker.asked(), [["urn:r:1"]]);
+        pretty_assertions::assert_eq!(shortfall_of(detail), named);
     }
 }

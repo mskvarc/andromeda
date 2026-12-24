@@ -14,7 +14,11 @@
 
 use crate::{
     error::EntityError,
-    port::{linked_target::LinkedTarget, target_coverage::TargetCoverage},
+    port::{
+        linked_target::LinkedTarget,
+        split_target::{SplitTarget, TargetAnswers},
+        target_coverage::TargetCoverage,
+    },
 };
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
@@ -97,12 +101,14 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
         'life1: 'async_trait,
         Self: 'async_trait;
 
-    /// Fetch the entities `targets` name, each whole and merged from every
-    /// context source holding a part of it, for a filter to be decided on.
+    /// Fetch the whole entities `targets` name, for a filter to be decided on:
+    /// every Attribute of each, whatever the filter reads. Several sources
+    /// answering one each contribute their part.
     ///
-    /// The targets are asked for by identifier and declared type, a page of
-    /// them in one request to a source, so the requests grow with the pages
-    /// and not with the targets.
+    /// The targets are asked for by identifier and type, a page of them in one
+    /// request to a source, so the requests grow with the pages and not with the
+    /// targets. An auxiliary source never supplies a missing entity, so none is
+    /// asked (clause 4.3.6.2).
     ///
     /// # Errors
     ///
@@ -114,6 +120,25 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
         &'life0 self,
         targets: &'life1 [LinkedTarget],
     ) -> BoxFuture<'async_trait, Result<RemoteResolution<ReceivedState>, EntityError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Fetch the parts the context sources hold of the split entities `targets`
+    /// name, asked for in pages as those of
+    /// [`RemoteLinkedEntitySource::fetch_targets`] are.
+    ///
+    /// A target is asked of the sources a type it gained leads to and that answered
+    /// no part of it yet, and ends up with the parts it would have if it were asked
+    /// for alone, whatever a page names beside it. The auxiliary sources are asked
+    /// once the others have answered, and only for the targets that exist: those
+    /// stored here and those another source holds (clause 4.3.6.2).
+    ///
+    /// # Errors
+    ///
+    /// As [`RemoteLinkedEntitySource::fetch_targets`].
+    fn fetch_parts<'life0, 'life1, 'async_trait>(&'life0 self, targets: &'life1 [SplitTarget]) -> BoxFuture<'async_trait, Result<TargetAnswers, EntityError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

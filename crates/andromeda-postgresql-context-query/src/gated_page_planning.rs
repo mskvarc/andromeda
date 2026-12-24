@@ -19,7 +19,7 @@
 //! times on trips with one of five headsigns spends 3.6 ms planning and
 //! executes in 0.7 ms, or 0.6 ms on the generic plan.
 //!
-//! Three reads change with their values, and a page holding one is planned
+//! Four reads change with their values, and a page holding one is planned
 //! with them:
 //!
 //! - a literal pattern is read as a B-tree range over its anchored prefix or
@@ -30,6 +30,9 @@
 //!   their values as well, and so is a hop whose inner term is one of them:
 //!   `hasTrip{headSign}~="^Vaj.*"` executes in 35 ms planned without its
 //!   values and in 24 ms with them;
+//! - a hop that passes over the linked entities assembled from their parts
+//!   compares every linked entity with all of their identifiers, thousands at
+//!   most, which a hash finds only where the plan holds them;
 //! - a literal `scopeQ` lets a probe reject an Entity through the scope index;
 //! - a Linked Entity hop beside any other term of `q`, in a disjunction or
 //!   behind a complement included: `hasTrip{headSign}=="Vajnory";stopSequence>30`

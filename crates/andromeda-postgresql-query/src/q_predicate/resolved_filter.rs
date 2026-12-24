@@ -13,7 +13,7 @@
 //! rendering reads a name.
 
 use crate::query_names::QueryNames;
-use andromeda_ngsi_ld_query::filter::reading::{filter_reading::FilterReading, hop::Hop, term_reading::TermReading};
+use andromeda_ngsi_ld_query::filter::reading::{filter_reading::FilterReading, hop::Hop, source_held_targets::SourceHeldTargets, term_reading::TermReading};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey};
 use std::slice::from_ref;
 
@@ -34,27 +34,36 @@ pub struct ResolvedTerm<'r> {
     /// The term.
     term: &'r TermReading,
     /// Each hop, outermost first.
-    hops: Vec<ResolvedHop>,
+    hops: Vec<ResolvedHop<'r>>,
     /// The key of the attribute the last hop reaches.
     attribute: AttributeNameKey,
     /// The key of each sub-attribute below the attribute, outermost first.
     chain: Vec<AttributeNameKey>,
 }
 
-/// One hop's Relationship and type guard, by key.
+/// One hop's Relationship, by key, and the entities it admits.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ResolvedHop {
+pub struct ResolvedHop<'r> {
     /// The key of the Relationship the hop crosses.
     relationship: AttributeNameKey,
     /// The entities the hop admits.
-    guard: HopGuard,
+    guard: HopGuard<'r>,
 }
 
 /// The entities a hop admits.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HopGuard {
-    /// Any entity: the term names no guard.
-    AnyEntity,
+pub struct HopGuard<'r> {
+    /// The types it admits.
+    types: TypeGuard,
+    /// The entities it admits none of, `None` where it passes over none.
+    passed_over: Option<&'r SourceHeldTargets>,
+}
+
+/// The types of the entities a hop admits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypeGuard {
+    /// Any: the term names no guard.
+    AnyType,
     /// An entity carrying one of the types, never empty: the guard types the
     /// dictionary recorded.
     OneOf(Vec<EntityTypeNameKey>),
@@ -113,7 +122,7 @@ impl<'r> ResolvedTerm<'r> {
 
     /// Each hop, outermost first.
     #[must_use]
-    pub const fn hops(&self) -> &[ResolvedHop] {
+    pub const fn hops(&self) -> &[ResolvedHop<'r>] {
         self.hops.as_slice()
     }
 
@@ -139,22 +148,25 @@ impl<'r> ResolvedTerm<'r> {
     }
 }
 
-impl ResolvedHop {
+impl<'r> ResolvedHop<'r> {
     /// `hop` with its Relationship and guard types resolved, `None` when the
     /// Relationship was never recorded or the guard names no recorded type.
-    fn of(hop: &Hop, names: &QueryNames) -> Option<ResolvedHop> {
+    fn of(hop: &'r Hop, names: &QueryNames) -> Option<ResolvedHop<'r>> {
         let relationship = names.attributes.get_str(hop.relationship().as_str())?;
-        let guard = match hop.guard_types() {
-            [] => HopGuard::AnyEntity,
+        let types = match hop.guard_types() {
+            [] => TypeGuard::AnyType,
             types => {
                 let recorded: Vec<EntityTypeNameKey> = types.iter().filter_map(|guard_type| names.types.get_str(guard_type.as_str())).collect();
                 if recorded.is_empty() {
                     return None;
                 }
-                HopGuard::OneOf(recorded)
+                TypeGuard::OneOf(recorded)
             }
         };
-        Some(ResolvedHop { relationship, guard })
+        Some(ResolvedHop {
+            relationship,
+            guard: HopGuard::new(types, hop.passed_over()),
+        })
     }
 
     /// The key of the Relationship the hop crosses.
@@ -165,8 +177,29 @@ impl ResolvedHop {
 
     /// The entities the hop admits.
     #[must_use]
-    pub const fn guard(&self) -> &HopGuard {
+    pub const fn guard(&self) -> &HopGuard<'r> {
         &self.guard
+    }
+}
+
+impl<'r> HopGuard<'r> {
+    /// The guard of a hop that lands on the entities of the types `types` admits
+    /// but for those `passed_over`.
+    #[must_use]
+    pub const fn new(types: TypeGuard, passed_over: Option<&'r SourceHeldTargets>) -> HopGuard<'r> {
+        HopGuard { types, passed_over }
+    }
+
+    /// The types it admits.
+    #[must_use]
+    pub const fn types(&self) -> &TypeGuard {
+        &self.types
+    }
+
+    /// The entities it admits none of, `None` where it passes over none.
+    #[must_use]
+    pub const fn passed_over(&self) -> Option<&'r SourceHeldTargets> {
+        self.passed_over
     }
 }
 
@@ -175,7 +208,7 @@ mod tests {
     use crate::{
         q_predicate::{
             lowered_filter::reading_of,
-            resolved_filter::{HopGuard, ResolvedFilter, ResolvedHop},
+            resolved_filter::{ResolvedFilter, TypeGuard},
         },
         query_names::QueryNames,
     };
@@ -244,8 +277,8 @@ mod tests {
             panic!("one resolved term");
         };
         assert_eq!(
-            term.hops().first().map(ResolvedHop::guard),
-            Some(&HopGuard::OneOf(vec![EntityTypeNameKey::from(7)]))
+            term.hops().first().map(|hop| hop.guard().types()),
+            Some(&TypeGuard::OneOf(vec![EntityTypeNameKey::from(7)]))
         );
         assert_eq!(term.hops().first().map(|hop| hop.relationship().get()), Some(3));
         assert_eq!(
@@ -256,7 +289,7 @@ mod tests {
         let Some(ResolvedFilter::Term(term)) = ResolvedFilter::of(&unguarded, &names()) else {
             panic!("one resolved term");
         };
-        assert_eq!(term.hops().first().map(ResolvedHop::guard), Some(&HopGuard::AnyEntity));
+        assert_eq!(term.hops().first().map(|hop| hop.guard().types()), Some(&TypeGuard::AnyType));
     }
 
     /// A sub-attribute chain resolves to its keys, outermost first.

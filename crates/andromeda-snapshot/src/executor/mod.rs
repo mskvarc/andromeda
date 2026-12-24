@@ -20,8 +20,13 @@ mod disregarded_datasets;
 mod drain;
 /// Capturing the whole result of one snapshot entity query.
 mod entity_capture;
+/// A broker and its sources for the tests of the capture of an entity query.
+#[cfg(test)]
+mod entity_capture_double;
 /// Who has a part of each entity a temporal capture met.
 mod entity_holders;
+/// Selecting the entities a page of a snapshot entity capture gathered and storing them.
+mod entity_page_capture;
 /// Asking the Context Sources a snapshot entity query reaches.
 mod entity_source_walk;
 mod execution;

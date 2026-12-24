@@ -252,7 +252,7 @@ impl EntityQueryStore for EveryHundredth {
         panic!("a page reads the store's states, never its identifiers alone")
     }
 
-    async fn unheld_targets(
+    async fn linked_targets(
         &self,
         _target: &ContextTarget,
         _compiled: &CompiledEntityQuery,

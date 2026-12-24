@@ -30,6 +30,7 @@ use andromeda_entity::query::{
     deferred_filters::GatheredAnswer,
     entity_versions::VersionRead,
     local_read::LocalRead,
+    reached_entities::ReachedEntities,
     source_held_hops::SourceHeldHops,
 };
 use andromeda_entity_map::{recording::PageMatches, reuse::EntityMapUse};
@@ -91,7 +92,7 @@ pub(crate) async fn answer_assembled_page(
     } = merge_contributions(local.versions, forwarded, reading.merge_list(list, named_datasets(answering.query)), uri)?;
     let map_listing = reading.map_listing(local_query);
     let split_entities = reading.is_split();
-    let GatheredAnswer { entities: versions, failures } = reading.answered(service, answering.target, entities, list, local_query, uri).await?;
+    let GatheredAnswer { entities: versions, reached } = reading.answered(service, answering.target, entities, list, local_query, uri).await?;
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
     let warnings = warnings.into_iter().chain(language_warning).collect::<Vec<_>>();
@@ -113,7 +114,7 @@ pub(crate) async fn answer_assembled_page(
     // an entity from the answer.
     let warnings = [
         local_query.reached.map_or(&[][..], SourceHeldHops::failures),
-        &failures,
+        reached.as_ref().map_or(&[], ReachedEntities::failures),
         ResolvedJoin::failures_of(resolved.as_ref()),
     ]
     .into_iter()

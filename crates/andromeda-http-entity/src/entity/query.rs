@@ -224,10 +224,10 @@ pub(crate) async fn run(request: EntityQueryRequest) -> Result<Response, Problem
             ..
         } = admitted;
         let local = reading.page_read(&query, &context, language.targeting, opts.sys_attrs);
-        // Clause 4.5.23.1: a hop of `q` also reaches an entity a context source
-        // holds, which the store has to be told of before it selects, counts
-        // and pages.
-        let reached = service.source_held_hops_of(&target, local).await.with_entity_instance(&uri)?;
+        // Clauses 4.3.6.7 and 4.5.23.1: a hop of `q` also reaches what a context
+        // source holds, an entity or a further part of one stored here, which
+        // the store has to be told of before it selects, counts and pages.
+        let reached = service.source_held_hops_of(&target, local, split).await.with_entity_instance(&uri)?;
         let local = LocalRead {
             reached: Some(&reached),
             ..local

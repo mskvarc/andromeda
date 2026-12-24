@@ -25,6 +25,7 @@ use crate::{
         forwarded_capture::ForwardedCapture,
         materialized_entities::AnsweredTimes,
         page_outcome::PageOutcome,
+        source_shortfall::SourceShortfall,
         status::failure_detail,
     },
 };
@@ -147,13 +148,20 @@ impl<'q> CaptureSelection<'q> {
             dataset_ids,
         }
     }
+
+    /// Whether a hop of the `q` held back to the whole entities follows their
+    /// Relationships, so that what it reaches is one for all of them.
+    pub(super) fn follows_links(&self) -> bool {
+        let q = self.deferred.as_ref().and_then(|deferred| deferred.q.as_ref());
+        q.is_some_and(|q| q.written().contains_linked_hop())
+    }
 }
 
 impl SnapshotExecutor {
-    /// The states the `candidates` of one page leave in the branch at
-    /// `captured_at`, the ones the query selects narrowed to what its result
-    /// holds, or the result the query ends with when the page cannot be
-    /// captured whole.
+    /// The states `candidates` leave in the branch at `captured_at`, the ones the
+    /// query selects narrowed to what its result holds, or the result the query
+    /// ends with when they cannot be captured whole. The Context Sources that did
+    /// not answer for the entities a `q` hop links to are recorded in `shortfall`.
     ///
     /// # Errors
     ///
@@ -165,6 +173,7 @@ impl SnapshotExecutor {
         selection: &CaptureSelection<'_>,
         capture: &ForwardedCapture,
         captured_at: DateTime<Utc>,
+        shortfall: &mut SourceShortfall,
     ) -> Result<PageOutcome<CapturedEntity>, SnapshotError> {
         remove_expired(&mut candidates, captured_at);
         let selected = match &selection.deferred {
@@ -181,7 +190,10 @@ impl SnapshotExecutor {
                     )
                     .await
                 {
-                    Ok(selected) => selected.entities,
+                    Ok(selected) => {
+                        shortfall.record_unresolved(selected.failures());
+                        selected.entities
+                    }
                     Err(error) => return entity_query_failure(error).map(PageOutcome::Ended),
                 }
             }

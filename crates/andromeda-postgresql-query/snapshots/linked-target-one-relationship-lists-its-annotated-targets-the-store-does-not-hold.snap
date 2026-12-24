@@ -1,5 +1,5 @@
 ---
-source: crates/andromeda-postgresql-query/src/q_predicate/unheld_target.rs
+source: crates/andromeda-postgresql-query/src/q_predicate/linked_target.rs
 ---
 SELECT DISTINCT
   "lo1"."value" AS "id",

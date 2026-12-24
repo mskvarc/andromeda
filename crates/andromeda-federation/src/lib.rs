@@ -22,6 +22,9 @@ mod answered_temporal;
 pub mod asked_source;
 /// Which attributes of an entity a registration covers, for a forwarded write and for a relayed notification.
 pub mod attribute_coverage;
+/// An answer to a forwarded query says which information blocks it is for.
+#[cfg(test)]
+mod block_answer_forwarding_tests;
 /// Cached forwarded GET responses (clause 6.3.17).
 pub mod cache;
 /// Cooldown windows after failed forwarded requests, by endpoint and by registration (Table 5.2.34-1).

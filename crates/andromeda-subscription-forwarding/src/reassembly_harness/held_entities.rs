@@ -122,7 +122,7 @@ impl EntityQueryStore for HeldEntities {
         Err(EntityError::StoreUnavailable)
     }
 
-    async fn unheld_targets(
+    async fn linked_targets(
         &self,
         _target: &ContextTarget,
         _compiled: &CompiledEntityQuery,

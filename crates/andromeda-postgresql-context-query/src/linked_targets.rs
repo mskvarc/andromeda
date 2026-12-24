@@ -1,5 +1,5 @@
-//! The entities a query's Relationships name that the store does not hold
-//! (clause 4.5.23.1).
+//! The entities a query's Relationships name that context sources may be asked
+//! for (clauses 4.3.6.7 and 4.5.23.1).
 
 use crate::{
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
@@ -11,7 +11,7 @@ use andromeda_postgresql_branch::schema_iden;
 use andromeda_postgresql_query::{
     error::RenderError,
     geo_reference::ReferenceReading,
-    q_predicate::unheld_target::{TargetPage, selected_keys, unheld_targets},
+    q_predicate::linked_target::{TargetPage, linked_targets, selected_keys},
     query_names::QueryNames,
 };
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
@@ -19,9 +19,8 @@ use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::SelectStatement;
 
 /// Builds the statement listing `page` of the entities the last Relationship of
-/// `chain` names and declares of a type, but the branch `target` holds no
-/// standing state of, as [`unheld_targets`] reads them. `None` for an empty
-/// chain.
+/// `chain` names in the branch `target`, as [`linked_targets`] reads them.
+/// `None` for an empty chain.
 ///
 /// They are read from the entities `query` selects as far as an entity's own
 /// state decides it, by every filter but the conjuncts of its `q` that follow a
@@ -32,7 +31,7 @@ use sea_query::SelectStatement;
 ///
 /// Fails as rendering the query's filter fails: a reference geometry with no
 /// EWKB spelling, or a query-language rule a renderer decides first.
-pub fn build_unheld_targets(
+pub fn build_linked_targets(
     target: &ContextTarget,
     query: &CompiledEntityQuery,
     chain: &[AttributeNameKey],
@@ -56,21 +55,21 @@ pub fn build_unheld_targets(
     let mut selected = selected_keys(&rows);
     relations.apply_from(&mut selected, schema.as_ref(), selected_by.selection.standing);
     selected.cond_where(conditions);
-    Ok(unheld_targets(selected, chain, &rows, page))
+    Ok(linked_targets(selected, chain, &rows, page))
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::unheld_targets::build_unheld_targets;
+    use crate::linked_targets::build_linked_targets;
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_ngsi_ld_query::{
         entity::compiled::CompiledEntityQuery,
         entity_selection::EntitySelection,
-        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
+        filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching, listed_holders::ListedHolders},
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
     };
-    use andromeda_postgresql_query::{q_predicate::unheld_target::TargetPage, query_names::QueryNames};
+    use andromeda_postgresql_query::{q_predicate::linked_target::TargetPage, query_names::QueryNames};
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use sea_query::{PostgresQueryBuilder, SelectStatement};
@@ -92,11 +91,12 @@ mod tests {
         query.selection.q = Some(CompiledFilter::new(q, LanguageMatching::TagEquality));
         query.selection.scope_q = Some("/Madrid".parse().expect("a scope query"));
         let page = TargetPage {
+            holders: ListedHolders::SourcesAlone,
             uncovered: &[],
             from: None,
             at_most: 11,
         };
-        build_unheld_targets(&ContextTarget::Live, &query, &[AttributeNameKey::from(14)], page, &names)
+        build_linked_targets(&ContextTarget::Live, &query, &[AttributeNameKey::from(14)], page, &names)
             .expect("the filters render")
             .expect("a chain of one")
     }
@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn the_targets_are_read_from_the_entities_the_rest_of_the_query_selects() {
         assert_statement_snapshot!(
-            "unheld-targets-the-targets-are-read-from-the-entities-the-rest-of-the-query-selects",
+            "linked-targets-the-targets-are-read-from-the-entities-the-rest-of-the-query-selects",
             listed("level==1;room{temperature}>30")
         );
     }

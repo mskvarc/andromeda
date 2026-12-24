@@ -5,7 +5,11 @@
 use crate::linked_forwarding::{LinkedForwarding, linked_request, resolution, traversal_parameters::traversal_continuation};
 use andromeda_entity::{
     error::EntityError,
-    port::{linked_target::LinkedTarget, target_coverage::TargetCoverage},
+    port::{
+        linked_target::LinkedTarget,
+        split_target::{SplitTarget, TargetAnswers},
+        target_coverage::TargetCoverage,
+    },
     query::remote_linked::RemoteLinkedEntitySource,
 };
 use andromeda_federation::forwarded_query::client_query::ClientQuery;
@@ -66,6 +70,10 @@ impl RemoteLinkedEntitySource for LinkedForwarding {
 
     async fn fetch_targets(&self, targets: &[LinkedTarget]) -> Result<RemoteResolution<ReceivedState>, EntityError> {
         self.targets_of_a_filter(targets).await
+    }
+
+    async fn fetch_parts(&self, targets: &[SplitTarget]) -> Result<TargetAnswers, EntityError> {
+        self.parts_of_targets(targets).await
     }
 }
 

@@ -150,7 +150,10 @@ mod tests {
         },
         query_names::QueryNames,
     };
-    use andromeda_ngsi_ld_query::filter::reading::{filter_reading::FilterReading, source_held_targets::SourceHeldTargets};
+    use andromeda_ngsi_ld_query::filter::reading::{
+        filter_reading::FilterReading,
+        source_held_targets::{JudgedTargets, NamedTargets, SourceHeldTargets, TargetHolders},
+    };
     use andromeda_postgresql_seaquery::assert_statement_snapshot;
     use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, resolved_names::ResolvedNames};
     use pretty_assertions::assert_eq;
@@ -166,9 +169,19 @@ mod tests {
         }
     }
 
+    fn trips(numbers: &[u8]) -> Option<SourceHeldTargets> {
+        SourceHeldTargets::new(numbers.iter().map(|n| format!("urn:ngsi-ld:Trip:{n}").parse().expect("an identifier")))
+    }
+
     /// `q`, each of its hops also reaching two Trips a context source holds.
     fn reaching(q: &str) -> FilterReading {
-        reading_of(q).reaching(&|_, _| SourceHeldTargets::new(["urn:ngsi-ld:Trip:1", "urn:ngsi-ld:Trip:2"].map(|id| id.parse().expect("an identifier"))))
+        reading_of(q).reaching(&|_, _| JudgedTargets {
+            holding: trips(&[1, 2])
+                .map(|trips| NamedTargets::new(trips, TargetHolders::Sources))
+                .into_iter()
+                .collect(),
+            ..JudgedTargets::default()
+        })
     }
 
     fn keyed(reading: &FilterReading) -> Vec<KeyedCandidates<'_>> {
@@ -190,6 +203,38 @@ mod tests {
         assert!(read.entries.is_none());
         assert_eq!(keyed_conjuncts(&reading, &names()), KeyedConjuncts::Single);
         assert_statement_snapshot!("keyed-conjunct-a-hop-that-reaches-context-sources-keeps-its-index-path", read.select);
+    }
+
+    /// A Trip assembled from a stored part is left out of what the store judges,
+    /// and the one that holds is named by any instance of the Relationship,
+    /// beside the Trip only a source holds, which an annotated one names. The
+    /// path stays the one the hop has without them.
+    #[test]
+    fn a_hop_passing_over_assembled_entities_keeps_its_index_path() {
+        let reading = reading_of(NAMED).reaching(&|_, _| JudgedTargets {
+            assembled: trips(&[3, 4]),
+            holding: [(3, TargetHolders::StoreAndSources), (1, TargetHolders::Sources)]
+                .into_iter()
+                .filter_map(|(trip, holders)| trips(&[trip]).map(|trips| NamedTargets::new(trips, holders)))
+                .collect(),
+        });
+        let read = keyed(&reading).pop().expect("the hop is keyed");
+        assert_eq!((read.conjunct, read.read, read.access), (&reading, CandidateRead::Linked, AccessPath::ByValue));
+        assert_statement_snapshot!("keyed-conjunct-a-hop-passing-over-assembled-entities-keeps-its-index-path", read.select);
+    }
+
+    /// An entity assembled from a stored part that fails the term is judged by
+    /// no part: the hop passes over it and nothing names it. The read is planned
+    /// with the identifiers it passes over, of which there may be thousands.
+    #[test]
+    fn a_hop_passing_over_entities_that_all_fail_it_is_read_by_value() {
+        let reading = reading_of(NAMED).reaching(&|_, _| JudgedTargets {
+            assembled: trips(&[3]),
+            holding: Vec::new(),
+        });
+        let read = keyed(&reading).pop().expect("the hop is keyed");
+        assert_eq!((read.conjunct, read.read, read.access), (&reading, CandidateRead::Linked, AccessPath::ByValue));
+        assert_statement_snapshot!("keyed-conjunct-a-hop-passing-over-entities-that-all-fail-it-is-read-by-value", read.select);
     }
 
     /// Where the tenant never recorded what the hop asks, the store holds no

@@ -30,7 +30,7 @@ use sea_query::{Condition, ExprTrait, SelectStatement};
 /// the tenant before the first candidate. A linked entity whose annotated
 /// Relationship names an entity a context source holds is found by no index of
 /// this path.
-pub(crate) const fn inward_hop<'t>(term: &'t ResolvedTerm<'_>) -> Option<&'t ResolvedHop> {
+pub(crate) const fn inward_hop<'t>(term: &'t ResolvedTerm<'_>) -> Option<&'t ResolvedHop<'t>> {
     let [hop] = term.hops() else {
         return None;
     };
@@ -56,7 +56,7 @@ pub(crate) const fn inward_hop<'t>(term: &'t ResolvedTerm<'_>) -> Option<&'t Res
 /// every instance of the inner attribute would be read.
 pub(crate) fn hop_candidates(
     term: &ResolvedTerm<'_>,
-    hop: &ResolvedHop,
+    hop: &ResolvedHop<'_>,
     rows: &EntityRowRefs,
     linked_keys: Option<SelectStatement>,
 ) -> Option<SelectStatement> {

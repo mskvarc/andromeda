@@ -54,6 +54,8 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-configuration",
         "andromeda-linked-retrieval",
         "andromeda-ngsi-ld-geometry",
+        "andromeda-registration",
+        "andromeda-tenancy",
     ],
     allow_production_dependencies: ["tokio"],
 }

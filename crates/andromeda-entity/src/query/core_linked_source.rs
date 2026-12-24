@@ -230,6 +230,7 @@ mod tests {
             page_heads::{EntryStream, PageHead, PageHeads},
             query::{EntityQueryStore, PageRead},
             retrieved_entity_reader::RetrievedEntityReader,
+            split_target::{SplitTarget, TargetAnswers},
             target_coverage::TargetCoverage,
         },
         query::{core_linked_source::*, remote_linked::RemoteLinkedEntitySource},
@@ -403,13 +404,13 @@ mod tests {
             Err(unsupported("query_ids"))
         }
 
-        async fn unheld_targets(
+        async fn linked_targets(
             &self,
             _target: &ContextTarget,
             _compiled: &CompiledEntityQuery,
             _listing: &TargetListing<'_>,
         ) -> Result<ListedTargets, EntityError> {
-            Err(unsupported("unheld_targets"))
+            Err(unsupported("linked_targets"))
         }
     }
 
@@ -523,6 +524,10 @@ mod tests {
 
         async fn fetch_targets(&self, _targets: &[LinkedTarget]) -> Result<RemoteResolution<ReceivedState>, EntityError> {
             Err(unsupported("fetch_targets"))
+        }
+
+        async fn fetch_parts(&self, _targets: &[SplitTarget]) -> Result<TargetAnswers, EntityError> {
+            Err(unsupported("fetch_parts"))
         }
     }
 

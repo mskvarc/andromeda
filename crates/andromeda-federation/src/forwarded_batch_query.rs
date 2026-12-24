@@ -337,6 +337,8 @@ mod tests {
         ForwardedQuery::for_registration(client, by, split, source_page, TemporalAnswer::AsRequested, &names)
             .await
             .expect("narrowing succeeds")
+            .into_queries()
+            .collect()
     }
 
     /// The batch binding's form of the entity query `query_string` narrowed

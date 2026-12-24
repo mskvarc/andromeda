@@ -1,4 +1,4 @@
-//! Turning an unresolved Linked Entity into a response warning.
+//! The clause 6.3.17 warning an unresolved Linked Entity is reported as.
 //!
 //! A join that could not reach one of the entities it was asked for still
 //! answers (clause 4.5.23 leaves the Relationship as a plain URI), so the only
@@ -7,9 +7,11 @@
 //! terms. It knows nothing about headers, and this is where that condition
 //! becomes an IANA warning code.
 //!
-//! Both joins report through it: the entity join of clause 4.5.23 and the same
-//! clause applied to the temporal API. The condition a traversal names carries
-//! no trace of which one it came from, so one mapping answers for both.
+//! Everything that follows a Relationship reports through it: the entity join of
+//! clause 4.5.23, the same clause applied to the temporal API, and the hops of a
+//! `q`, whether a response carries the warning or a Snapshot records it with the
+//! result of its query. The condition carries no trace of which one it came from,
+//! so one mapping answers for all.
 
 use crate::linked_entity_unresolved::LinkedEntityUnresolved;
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};

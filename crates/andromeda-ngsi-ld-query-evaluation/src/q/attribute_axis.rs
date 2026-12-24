@@ -32,7 +32,7 @@ use andromeda_ngsi_ld_query::filter::{
     reading::{
         family_reading::{MultiValueReading, TargetOrigin, ValueKeys, family_reading, hop_families},
         hop::Hop,
-        source_held_targets::SourceHeldTargets,
+        source_held_targets::{NamedTargets, TargetHolders},
         term_reading::TermReading,
         terminal::Terminal,
     },
@@ -115,32 +115,40 @@ fn declaration<'a>(mut object_types: impl Iterator<Item = Cow<'a, str>>) -> Targ
     }
 }
 
-/// Whether an annotated instance of the Relationship `term` ends on names one
-/// of `targets`, once the term's hops are crossed.
+/// Whether an instance of the Relationship `term` ends on that reaches one of
+/// `named` names it, once the term's hops are crossed.
+///
+/// Clause 4.5.23.1: an entity stored here is reached through any Relationship,
+/// one only a context source holds through an annotated one.
 pub(crate) fn names_target<'a, E: QueriedEntity<'a>, L: LinkedEntities<'a>>(
     entity: E,
     hops: &[Hop],
     term: &TermReading,
-    targets: &SourceHeldTargets,
+    named: &NamedTargets,
     linked: L,
 ) -> bool {
     match hops.split_first() {
         None => relationship_instances(entity, term.attribute())
-            .filter(|instance| declaration(instance.metadata(InstanceMetadata::ObjectType)) == TargetDeclaration::Internal)
+            .filter(|instance| match named.holders() {
+                TargetHolders::Sources => declaration(instance.metadata(InstanceMetadata::ObjectType)) == TargetDeclaration::Internal,
+                TargetHolders::StoreAndSources => true,
+            })
             .flat_map(|instance| objects_among(instance.values()))
-            .any(|object| targets.names(object)),
-        Some((hop, further)) => hop_reaches(entity, hop, linked).any(|reached| names_target(reached, further, term, targets, linked)),
+            .any(|object| named.targets().names(object)),
+        Some((hop, further)) => hop_reaches(entity, hop, linked).any(|reached| names_target(reached, further, term, named, linked)),
     }
 }
 
 /// The linked entities one hop reaches from `entity`: those `linked` holds
-/// for the objects of its Relationship, of a type its guard admits.
+/// for the objects of its Relationship it does not pass over, of a type its
+/// guard admits.
 fn hop_reaches<'a, E: QueriedEntity<'a>, L: LinkedEntities<'a>>(entity: E, hop: &Hop, linked: L) -> impl Iterator<Item = L::Entity> {
     relationship_instances(entity, hop.relationship())
         .flat_map(|instance| {
             let declaration = declaration(instance.metadata(InstanceMetadata::ObjectType));
             objects_among(instance.values()).map(move |object| (object, declaration))
         })
+        .filter(|(object, _)| hop.passed_over().is_none_or(|passed_over| !passed_over.names(object)))
         .filter_map(move |(object, declaration)| linked.linked(object, declaration))
         .filter(|reached| admitted_by_guard(*reached, hop.guard_types()))
 }

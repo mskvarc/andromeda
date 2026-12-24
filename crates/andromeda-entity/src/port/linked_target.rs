@@ -1,16 +1,22 @@
-//! An entity a Relationship declares to be held somewhere in the distributed
-//! system (clause 4.5.23.1), and the listing of those a query's hops name.
+//! An entity a Relationship names that a context source may hold, whole or a part
+//! of it (clauses 4.3.6.7 and 4.5.23.1), and the listing of those a query's hops
+//! name.
 
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, identifier::Identifier, uri::Uri};
+use andromeda_ngsi_ld_query::filter::{listed_holders::ListedHolders, reading::source_held_targets::TargetHolders};
 
-/// The target of a Relationship annotated with an `objectType`, which the
-/// store does not hold and a context source may.
+/// The target of a Relationship a context source may be asked for: one the
+/// store does not hold, named by a Relationship annotated with an `objectType`,
+/// or, with split Entities, one it holds a part of.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedTarget {
     /// The entity the Relationship names.
     pub id: Identifier,
-    /// The types the `objectType` declares it of, at least one.
-    pub object_types: Vec<EntityTypeName>,
+    /// The types it is asked for by, at least one: those the store holds of it
+    /// and those the `objectType` declares it of.
+    pub types: Vec<EntityTypeName>,
+    /// Who may hold it.
+    pub holders: TargetHolders,
 }
 
 /// Which targets a page of a listing holds.
@@ -18,8 +24,10 @@ pub struct LinkedTarget {
 pub struct TargetListing<'l> {
     /// The Relationships crossed to reach the targets, outermost first.
     pub chain: &'l [&'l AttributeIri],
-    /// The types no context source is registered for: a target declared of
-    /// these alone is left out.
+    /// Which of the entities named are listed, by who holds them.
+    pub holders: ListedHolders<'l>,
+    /// The types no context source is registered for, or for some entities
+    /// alone: a target of these alone is left out unless `holders` lists it.
     pub uncovered: &'l [EntityTypeName],
     /// The object the page starts at, `None` for the first page.
     pub from: Option<&'l Uri>,

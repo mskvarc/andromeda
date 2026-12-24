@@ -18,9 +18,10 @@ use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, received_st
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     received::{ContextualEntity, ReceivedDocumentError, ReceivedElement, ReceivedEntities},
-    registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
+    registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode, info::RegistrationInfo},
 };
 use chrono::{DateTime, Utc};
+use std::sync::Arc;
 use tracing::{debug, warn};
 
 /// One source's answer of entities, decoded but not yet read into the model.
@@ -29,6 +30,8 @@ pub(crate) struct ReceivedAnswer {
     pub(crate) registration_id: Option<Identifier>,
     /// The registration's forwarding mode.
     pub(crate) mode: ForwardingMode,
+    /// The information blocks of the registration the source was asked by.
+    pub(crate) information: Arc<[RegistrationInfo]>,
     /// The context the answer is spelled in.
     pub(crate) naming: Box<ContextSpec>,
     /// The entities the source answered with, as it wrote them.
@@ -99,6 +102,7 @@ pub(crate) fn received_answer(registration: &ContextSourceRegistration, outcome:
         Some(ReceivedAnswer {
             registration_id: Some(registration.id.clone()),
             mode: registration.access.mode.unwrap_or_default(),
+            information: registration.coverage.information.as_slice().into(),
             naming,
             entities,
             warnings,
@@ -178,6 +182,7 @@ impl FederationService {
         let ReceivedAnswer {
             registration_id,
             mode,
+            information,
             naming,
             entities,
             mut warnings,
@@ -216,6 +221,7 @@ impl FederationService {
         ForwardedEntities {
             registration_id,
             mode,
+            information,
             entities: states,
             warnings,
             linked_map,

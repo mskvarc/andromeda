@@ -15,25 +15,26 @@ workspace = true
 [dependencies]
 andromeda-entity.workspace = true
 andromeda-federation.workspace = true
+andromeda-http-headers.workspace = true
 andromeda-jsonld.workspace = true
 andromeda-ngsi-ld-problem-details.workspace = true
 andromeda-ngsi-ld-query.workspace = true
+andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-request.workspace = true
 andromeda-persistence-failure.workspace = true
 andromeda-registration.workspace = true
 andromeda-temporal.workspace = true
 derive_more = { version = "2.1.1", features = ["display"] }
+thiserror = "2.0.21"
 tracing = "0.1.44"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 andromeda-context-commit.workspace = true
-andromeda-http-headers.workspace = true
 andromeda-ngsi-ld-compaction = { workspace = true, features = ["test-support"] }
 andromeda-ngsi-ld-geometry.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-ngsi-ld-number.workspace = true
-andromeda-ngsi-ld-representation.workspace = true
 http = "1.6.0"
 iri-rs = "4.1.1"
 pretty_assertions = "1.4.1"

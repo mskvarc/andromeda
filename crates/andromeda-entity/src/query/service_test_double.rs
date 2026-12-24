@@ -116,13 +116,13 @@ impl EntityQueryStore for UnusedStore {
         Err(unused("query_ids"))
     }
 
-    async fn unheld_targets(
+    async fn linked_targets(
         &self,
         _target: &ContextTarget,
         _compiled: &CompiledEntityQuery,
         _listing: &TargetListing<'_>,
     ) -> Result<ListedTargets, EntityError> {
-        Err(unused("unheld_targets"))
+        Err(unused("linked_targets"))
     }
 }
 

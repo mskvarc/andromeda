@@ -11,9 +11,9 @@ use crate::{
     FederationService,
     error::FederationError,
     forwarded_names::ForwardedNames,
-    forwarded_query::{ForwardedQuery, client_query::ClientQuery},
+    forwarded_query::{ForwardedQuery, block_queries::BlockQueries, client_query::ClientQuery},
     forwarding_context::BodyPresence,
-    read_fan_out::ForwardedRead,
+    read_fan_out::{ForwardedRead, expand_registration_targets},
     registration_payload::forwarding_decision,
     source_paging::{SourcePage, TemporalAnswer},
     split_entities::SplitEntities,
@@ -51,7 +51,7 @@ pub(crate) struct Narrowing<'a> {
 pub(crate) enum RegistrationQueries {
     /// One query per information block that covers part of the request
     /// (clause 4.3.6.3), each spelled in the registration's forwarding context.
-    Narrowed(Vec<ForwardedQuery>),
+    Narrowed(BlockQueries),
     /// No request can be prepared for the registration, because its admitted
     /// `contextSourceInfo` or `jsonldContext` no longer reads as admitted. The
     /// failure is reported as the registration's own clause 6.3.17 warning, as
@@ -66,8 +66,43 @@ impl RegistrationQueries {
     /// them.
     pub(crate) fn into_reads(self, read: impl Fn(ForwardedQuery) -> Vec<ForwardedRead>) -> Vec<ForwardedRead> {
         match self {
-            RegistrationQueries::Narrowed(queries) => queries.into_iter().flat_map(read).collect(),
+            RegistrationQueries::Narrowed(queries) => queries.into_queries().flat_map(read).collect(),
             RegistrationQueries::Unprepared(error) => vec![ForwardedRead::Get(Err::<Url, FederationError>(error))],
+        }
+    }
+
+    /// Append to `targets` the reads these queries become for the source of
+    /// `registration`, each query turned into its reads by `read`. Each read
+    /// travels beside the registration as the blocks its query was narrowed to
+    /// make it (clause 4.3.6.3), so that its answer says what it was asked for.
+    pub(crate) fn push_targets(
+        self,
+        registration: ContextSourceRegistration,
+        read: impl Fn(&ContextSourceRegistration, ForwardedQuery) -> Vec<ForwardedRead>,
+        targets: &mut Vec<(ContextSourceRegistration, ForwardedRead)>,
+    ) {
+        let queries = match self {
+            RegistrationQueries::Narrowed(queries) => queries.into_block_queries(),
+            RegistrationQueries::Unprepared(error) => {
+                targets.push((registration, ForwardedRead::Get(Err(error))));
+                return;
+            }
+        };
+        let mut queries = queries.into_iter().peekable();
+        let mut registration = Some(registration);
+        while let Some(query) = queries.next() {
+            let asked = if queries.peek().is_some() {
+                registration.clone() // clone: one target for each query, the last of which takes the registration
+            } else {
+                registration.take()
+            };
+            let Some(mut asked) = asked else {
+                return;
+            };
+            let information = query.information(&asked.coverage.information);
+            let reads = read(&asked, query.query);
+            asked.coverage.information = information;
+            expand_registration_targets(asked, reads, targets);
         }
     }
 }

@@ -17,7 +17,7 @@ use andromeda_federation::{
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 /// What every matching Context Source answered, not yet captured.
 pub(crate) struct PendingSources {
@@ -40,6 +40,7 @@ impl PendingSources {
                 (!claimed.is_empty()).then(|| ForwardedEntities {
                     registration_id: answer.registration_id.clone(), // clone: the answer keeps its registration for the entities it still holds
                     mode: answer.mode,
+                    information: Arc::clone(&answer.information),
                     entities: claimed,
                     warnings: Vec::new(),
                     linked_map: None,
@@ -94,7 +95,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, registration::forwarding_mode::ForwardingMode};
     use sonic_rs::json;
-    use std::num::NonZeroU32;
+    use std::{num::NonZeroU32, sync::Arc};
 
     fn entity(id: &str) -> ReceivedState {
         let stored = json!([{"@id": id, "@type": ["https://uri.etsi.org/ngsi-ld/default-context/Vehicle"]}]);
@@ -113,6 +114,7 @@ mod tests {
         ForwardedEntities {
             registration_id: Some("urn:ngsi-ld:ContextSourceRegistration:1".parse().expect("a valid URI")),
             mode: ForwardingMode::Inclusive,
+            information: Arc::default(),
             entities: ids.iter().map(|id| entity(id)).collect(),
             warnings: Vec::new(),
             linked_map: None,

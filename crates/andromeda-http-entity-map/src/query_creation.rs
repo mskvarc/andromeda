@@ -67,12 +67,13 @@ const fn candidate_filters(split: SplitEntities, scope: ExecutionScope) -> Candi
 }
 
 /// Resolve the local membership `window` selects of an entity query (clause
-/// 5.14.4.4), held to the filters `filters` says.
+/// 5.14.4.4), held to the filters `split`, what `splitEntities` resolved to,
+/// leaves to the local candidates.
 async fn local_entity_ids(
     state: &Arc<EntityMapRouteServices>,
     query: &AdmittedEntityQuery,
     window: &PageWindow,
-    filters: CandidateFilters,
+    split: SplitEntities,
     rendering: &CreationRendering<'_>,
 ) -> Result<Vec<Identifier>, ProblemResponse> {
     let uri = rendering.uri;
@@ -80,7 +81,7 @@ async fn local_entity_ids(
         query,
         context: rendering.context,
         language_targeting: state.entity_query.language_targeting(),
-        filters,
+        filters: candidate_filters(split, query.execution_scope()),
         instance_times: InstanceSystemTimes::Unneeded,
         member_datasets: MemberDatasets::Named,
         reached: None,
@@ -89,7 +90,7 @@ async fn local_entity_ids(
     // an entity a context source holds, as the query it is made for answers it.
     let reached = state
         .entity_query
-        .source_held_hops_of(&state.live_target, read)
+        .source_held_hops_of(&state.live_target, read, split)
         .await
         .with_entity_map_instance(uri)?;
     let read = LocalRead {
@@ -126,8 +127,8 @@ async fn create_from_entity_query(
         })
     })
     .with_entity_map_instance(rendering.uri)?;
-    let filters = candidate_filters(state.forwarding.split_entities(query.split_entities), query.execution_scope());
-    let local_ids = local_entity_ids(state, query, window, filters, rendering).await?;
+    let split = state.forwarding.split_entities(query.split_entities);
+    let local_ids = local_entity_ids(state, query, window, split, rendering).await?;
     create_map(
         state,
         MapCreation {

@@ -32,6 +32,7 @@ use crate::{
     forwarded_parameter::ForwardedParameter,
     forwarded_query::{
         block_footprint::{AttrCoverage, BlockSelection, block_attrs, covered_type},
+        block_queries::BlockQueries,
         client_query::{ClientQuery, TemporalTraversal},
         dataset_ids::dataset_ids_parameter,
     },
@@ -49,6 +50,7 @@ use std::num::NonZeroU32;
 use url::form_urlencoded;
 
 pub mod block_footprint;
+pub(crate) mod block_queries;
 pub mod client_query;
 pub(crate) mod dataset_ids;
 pub(crate) mod entity_map_creation;
@@ -91,10 +93,11 @@ impl ForwardedQuery {
         source_page: Option<SourcePage>,
         answer: TemporalAnswer,
         names: &ForwardedNames<'_>,
-    ) -> Result<Vec<ForwardedQuery>, FederationError> {
+    ) -> Result<BlockQueries, FederationError> {
+        let mut queries = BlockQueries::default();
         let datasets = registration.coverage.dataset_overlap(client.forwarded_dataset_ids(split));
         if !datasets.matches() {
-            return Ok(Vec::new());
+            return Ok(queries);
         }
         let forwarding = RegistrationForwarding {
             client,
@@ -105,13 +108,11 @@ impl ForwardedQuery {
             names,
         };
         let selectors = client.selectors();
-        let mut queries: Vec<ForwardedQuery> = Vec::new();
-        for block in registration.coverage.information.iter().filter(|block| answer.is_offered_by(block, client)) {
+        let offered = |(_, block): &(usize, &RegistrationInfo)| answer.is_offered_by(block, client);
+        for (place, block) in registration.coverage.information.iter().enumerate().filter(offered) {
             for selector in selectors.iter() {
-                if let Some(query) = forwarding.for_block(selector, block).await?
-                    && !queries.contains(&query)
-                {
-                    queries.push(query);
+                if let Some(query) = forwarding.for_block(selector, block).await? {
+                    queries.push(query, place);
                 }
             }
         }
@@ -479,6 +480,8 @@ mod tests {
         ForwardedQuery::for_registration(client, registration, split, None, answer, &names)
             .await
             .expect("narrowing succeeds")
+            .into_queries()
+            .collect()
     }
 
     /// Narrow `client` for a durable source page under the core context.
@@ -492,6 +495,8 @@ mod tests {
         ForwardedQuery::for_registration(client, registration, split, Some(page), TemporalAnswer::AsRequested, &names)
             .await
             .expect("narrowing succeeds")
+            .into_queries()
+            .collect()
     }
 
     /// Narrow `client` under an inline `@context` that aliases its terms to unrelated IRIs, so the compact term differs from the IRI's last segment.
@@ -510,6 +515,8 @@ mod tests {
         ForwardedQuery::for_registration(client, registration, split, None, TemporalAnswer::AsRequested, &names)
             .await
             .expect("narrowing succeeds")
+            .into_queries()
+            .collect()
     }
 
     const VEHICLE: &str = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
@@ -1300,7 +1307,9 @@ mod tests {
             &names,
         )
         .await
-        .expect("narrowing succeeds");
+        .expect("narrowing succeeds")
+        .into_queries()
+        .collect::<Vec<_>>();
         pretty_assertions::assert_eq!(forwarded.len(), 1);
         pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::Type), Some("Car"));
         pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::Attrs), Some("velocity"));
@@ -1317,7 +1326,9 @@ mod tests {
             &names,
         )
         .await
-        .expect("narrowing succeeds");
+        .expect("narrowing succeeds")
+        .into_queries()
+        .collect::<Vec<_>>();
         pretty_assertions::assert_eq!(supplied[0].value_of(ForwardedParameter::Type), Some("Car"));
         pretty_assertions::assert_eq!(supplied[0].value_of(ForwardedParameter::Attrs), Some("velocity"));
     }

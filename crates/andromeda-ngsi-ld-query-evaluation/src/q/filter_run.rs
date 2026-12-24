@@ -42,7 +42,7 @@ pub fn term_holds<'a, E: QueriedEntity<'a>, L: LinkedEntities<'a>>(term: &TermRe
         // it holds.
         Test::Exists => addresses_element(entity, term, linked),
         Test::Value(test) => any_target(entity, term, linked, &mut |target| target_passes(test, &target)),
-        Test::Names(targets) => names_target(entity, term.hops(), term, targets, linked),
+        Test::Names(named) => names_target(entity, term.hops(), term, named, linked),
     }
 }
 

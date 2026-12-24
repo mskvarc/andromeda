@@ -10,11 +10,13 @@ use crate::{
     q_predicate::traversal::{LinkedHop, relationship_kinds},
     standing_instant::instant_of,
 };
-use andromeda_postgresql_schema::current::{CurrentAttributes, Entities};
-use andromeda_postgresql_seaquery::literal::int_literal;
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_query::filter::reading::source_held_targets::SourceHeldTargets;
+use andromeda_postgresql_schema::current::{CurrentAttributes, Entities, EntitySearch};
+use andromeda_postgresql_seaquery::{literal::int_literal, pg_array::is_none_of};
 use andromeda_postgresql_stored_form::{entity_sides::holds_standing_state, expiry::unexpired};
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
-use sea_query::{Alias, Expr as SeaExpr, ExprTrait, Func, Query, SelectStatement, SimpleExpr};
+use sea_query::{Alias, Condition, Expr as SeaExpr, ExprTrait, Func, JoinType, Query, SelectStatement, SimpleExpr};
 
 /// The objects the instances of one Relationship name, one row each.
 pub(crate) struct NamedObjects {
@@ -51,8 +53,9 @@ impl LinkedHop {
         NamedObjects { select, object: self.object() }
     }
 
-    /// `SELECT "entity_key"` of the standing entities `named` names.
-    pub(crate) fn entities_named(&self, named: NamedObjects, outer: &EntityRowRefs) -> SelectStatement {
+    /// `SELECT "entity_key"` of the standing entities `named` names that are none
+    /// of `passed_over`.
+    pub(crate) fn entities_named(&self, named: NamedObjects, outer: &EntityRowRefs, passed_over: Option<&SourceHeldTargets>) -> SelectStatement {
         let NamedObjects { mut select, object } = named;
         select.expr(object);
         let mut entities = Query::select();
@@ -61,7 +64,36 @@ impl LinkedHop {
             .from(outer.table(Entities::Table).alias(self.linked()))
             .and_where(holds_standing_state(self.linked(), instant_of(outer.standing())))
             .and_where(SeaExpr::col((self.linked(), Entities::Id)).in_subquery(select));
+        if let Some(passed_over) = passed_over {
+            entities.and_where(is_none_of(
+                SeaExpr::col((self.linked(), Entities::Id)),
+                passed_over.ids().iter().map(Identifier::to_string),
+            ));
+        }
         entities
+    }
+
+    /// Join to `named`, a select of objects, the standing entity each one names
+    /// where the store holds one, and answer the keys of its types, which are
+    /// NULL where it holds none.
+    pub(crate) fn join_standing_types(&self, named: &mut SelectStatement, outer: &EntityRowRefs) -> SimpleExpr {
+        let search = || Alias::new(self.linked_search.as_str());
+        named
+            .join_as(
+                JoinType::LeftJoin,
+                outer.table(Entities::Table),
+                self.linked(),
+                Condition::all()
+                    .add(self.is_named())
+                    .add(holds_standing_state(self.linked(), instant_of(outer.standing()))),
+            )
+            .join_as(
+                JoinType::LeftJoin,
+                outer.table(EntitySearch::Table),
+                search(),
+                SeaExpr::col((search(), EntitySearch::EntityKey)).equals((self.linked(), Entities::EntityKey)),
+            );
+        SeaExpr::col((search(), EntitySearch::EntityTypeNameKeys))
     }
 
     /// `SELECT 1` of the standing entity `object` names, for an `EXISTS`.

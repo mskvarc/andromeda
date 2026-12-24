@@ -1,9 +1,10 @@
 ---
-source: crates/andromeda-postgresql-query/src/q_predicate/unheld_target.rs
+source: crates/andromeda-postgresql-query/src/q_predicate/linked_target.rs
 ---
 SELECT DISTINCT
   "lo2"."value" AS "id",
-  "ca_ln2"."object_type_keys" AS "object_type_keys"
+  "ca_ln2"."object_type_keys" AS "object_type_keys",
+  "ls2"."entity_type_name_keys" AS "entity_type_name_keys"
 FROM
   "current_attributes" AS "ca_ln2"
   JOIN jsonb_array_elements_text(
@@ -14,6 +15,15 @@ FROM
       )
     )
   ) AS "lo2" ON TRUE
+  LEFT JOIN "entities" AS "le2" ON "le2"."id" = "lo2"."value"
+  AND (
+    "le2"."created_at" IS NOT NULL
+    AND (
+      "le2"."expires_at" IS NULL
+      OR "le2"."expires_at" > NOW()
+    )
+  )
+  LEFT JOIN "entity_search" AS "ls2" ON "ls2"."entity_key" = "le2"."entity_key"
 WHERE
   "ca_ln2"."attribute_name_key" = $1
   AND "ca_ln2"."attribute_kind" IN (2, 8)
@@ -59,25 +69,25 @@ WHERE
               "entities"
           )
       )
+      AND "le1"."id" <> ALL ($3)
   )
-  AND "ca_ln2"."object_type_keys" IS NOT NULL
   AND (
-    NOT EXISTS (
-      SELECT
-        1
-      FROM
-        "entities" AS "le2"
-      WHERE
-        "le2"."id" = "lo2"."value"
-        AND (
-          "le2"."created_at" IS NOT NULL
-          AND (
-            "le2"."expires_at" IS NULL
-            OR "le2"."expires_at" > NOW()
-          )
-        )
+    "ca_ln2"."object_type_keys" IS NOT NULL
+    OR "ls2"."entity_type_name_keys" IS NOT NULL
+  )
+  AND (
+    (
+      NOT (
+        "ca_ln2"."object_type_keys" <@ (ARRAY[417, 418]::integer[])
+      )
+    )
+    OR (
+      NOT (
+        "ls2"."entity_type_name_keys" <@ (ARRAY[417, 418]::integer[])
+      )
     )
   )
+  AND "lo2"."value" >= $4
 ORDER BY
   "id" ASC,
   "object_type_keys" ASC
@@ -85,3 +95,5 @@ LIMIT
   11
 1: Int 26
 2: Int 34
+3: Array ARRAY ['urn:ngsi-ld:Room:1','urn:ngsi-ld:Room:2']
+4: String 'urn:ngsi-ld:Floor:7'

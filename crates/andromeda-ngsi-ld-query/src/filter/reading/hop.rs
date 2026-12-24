@@ -1,5 +1,6 @@
 //! One `rel{...}` step of a Query Term.
 
+use crate::filter::reading::source_held_targets::SourceHeldTargets;
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_iri::EntityTypeIri};
 
 /// One clause 4.9 `LinkedEntityRelation` step: the Relationship crossed into
@@ -11,6 +12,10 @@ pub struct Hop {
     /// The expanded types an Entity the hop reaches must carry one of, empty
     /// when the term names none.
     pub(super) guard_types: Vec<EntityTypeIri>,
+    /// The entities the hop does not land on, `None` for none. A filter as
+    /// written passes over none, and is serialised without the member.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) passed_over: Option<SourceHeldTargets>,
 }
 
 impl Hop {
@@ -25,5 +30,12 @@ impl Hop {
     #[must_use]
     pub const fn guard_types(&self) -> &[EntityTypeIri] {
         self.guard_types.as_slice()
+    }
+
+    /// The entities the hop does not land on: each was judged by all its parts
+    /// beside the term that crosses it, `None` when none was.
+    #[must_use]
+    pub const fn passed_over(&self) -> Option<&SourceHeldTargets> {
+        self.passed_over.as_ref()
     }
 }

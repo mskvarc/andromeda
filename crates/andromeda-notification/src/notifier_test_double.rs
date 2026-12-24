@@ -188,7 +188,7 @@ impl EntityQueryStore for NoEntities {
         Ok(Vec::new())
     }
 
-    async fn unheld_targets(
+    async fn linked_targets(
         &self,
         _target: &ContextTarget,
         _compiled: &CompiledEntityQuery,

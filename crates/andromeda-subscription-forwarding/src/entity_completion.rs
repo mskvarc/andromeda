@@ -28,6 +28,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
 use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_ngsi_ld_request::entity::GetEntityParams;
+use std::sync::Arc;
 use tracing::{debug, warn};
 
 impl SubscriptionForwardingService {
@@ -94,6 +95,7 @@ impl SubscriptionForwardingService {
             sources.push(ForwardedEntities {
                 registration_id: None,
                 mode: ForwardingMode::Inclusive,
+                information: Arc::default(),
                 entities: vec![local],
                 warnings: Vec::new(),
                 linked_map: None,

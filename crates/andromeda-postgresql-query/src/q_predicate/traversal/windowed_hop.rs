@@ -37,7 +37,7 @@ use sea_query::{Alias, Asterisk, Condition, Expr as SeaExpr, ExprTrait, JoinType
 impl LinkedHop {
     /// The Relationship's instances inside `window` that name an entity the type
     /// guard and `inner` keep.
-    pub(super) fn windowed_probe(&self, relationship_id: AttributeNameKey, guard: &HopGuard, window: &HistoryWindow, inner: Condition) -> SelectStatement {
+    pub(super) fn windowed_probe(&self, relationship_id: AttributeNameKey, guard: &HopGuard<'_>, window: &HistoryWindow, inner: Condition) -> SelectStatement {
         if let Some(named) = self.every_entity_named(relationship_id, window) {
             let mut probe = self.windowed_objects(relationship_id, window);
             probe.and_where(among(self.object(), self.entities_met(named, guard, window, inner)));
@@ -56,7 +56,7 @@ impl LinkedHop {
     /// entities a union, which a join reads whole, so there each object looks up
     /// its entity in a subquery of its own. That one is kept only where it fails,
     /// since the probe stops at an entity that passes.
-    fn entity_in_turn(&self, mut probe: SelectStatement, guard: &HopGuard, window: &HistoryWindow, inner: Condition) -> SelectStatement {
+    fn entity_in_turn(&self, mut probe: SelectStatement, guard: &HopGuard<'_>, window: &HistoryWindow, inner: Condition) -> SelectStatement {
         let entities = window.evolutions(self.linked());
         match window.queue_beside_linked() {
             PendingEntries::Absent => {
@@ -184,7 +184,7 @@ impl LinkedHop {
     /// read is their history alone, whatever else the branch holds. PostgreSQL
     /// would choose among orders by the statistics of the branch, and one that is
     /// being staged has none.
-    fn entities_met(&self, named: SelectStatement, guard: &HopGuard, window: &HistoryWindow, inner: Condition) -> SelectStatement {
+    fn entities_met(&self, named: SelectStatement, guard: &HopGuard<'_>, window: &HistoryWindow, inner: Condition) -> SelectStatement {
         let entity = self.entity_named(window.evolutions(self.linked()));
         let mut met = Query::select();
         met.column((self.linked(), Entities::Id))

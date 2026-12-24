@@ -1,18 +1,20 @@
-//! The Relationship instances naming an entity a context source holds (clause
-//! 4.5.23.1).
+//! The Relationship instances naming an entity a context source holds, or holds
+//! a part of (clause 4.5.23.1).
 //!
 //! A hop is compiled to a read of the entities the store holds. The entities
 //! context sources hold are judged before the statement is built, and the ones
 //! that hold are named here: an instance of the Relationship meets the test
-//! when its `objectType` declares its objects Internal Linked Entities and one
-//! of them is among those named.
+//! when one of its objects is among those named, and, for an entity the store
+//! holds no part of, when its `objectType` declares its objects Internal Linked
+//! Entities. The hop itself passes over the entities judged by more than the
+//! part stored here.
 //!
 //! The identifiers bind as one array however many there are.
 
 use crate::q_predicate::{instance_row::InstanceRow, traversal::relationship_kinds, value_column::ValueColumn};
 use andromeda_json_literal::json_text::quoted;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_query::filter::reading::source_held_targets::SourceHeldTargets;
+use andromeda_ngsi_ld_query::filter::reading::source_held_targets::{NamedTargets, SourceHeldTargets, TargetHolders};
 use andromeda_postgresql_schema::{
     current::{CurrentAttributes, SubAttribute},
     temporal::AttributeHistory,
@@ -26,27 +28,32 @@ use andromeda_postgresql_seaquery::{
 use andromeda_postgresql_stored_values::value_placement::ValueField;
 use sea_query::{Condition, Expr, ExprTrait, SimpleExpr};
 
-/// Whether the instance is an annotated Relationship or `ListRelationship`
-/// naming one of `targets`.
-pub(crate) fn names_target(targets: &SourceHeldTargets, row: InstanceRow) -> Condition {
-    annotated_relationship(row).add(
+/// Whether the instance is a Relationship or `ListRelationship` that reaches one
+/// of the entities `named` names.
+pub(crate) fn names_target(named: &NamedTargets, row: InstanceRow) -> Condition {
+    reaching_relationship(named.holders(), row).add(
         Condition::any()
-            .add(single_object_among(targets, row))
-            .add(several_objects_naming(targets, row)),
+            .add(single_object_among(named.targets(), row))
+            .add(several_objects_naming(named.targets(), row)),
     )
 }
 
-/// Whether the instance is a Relationship or `ListRelationship` carrying an
-/// `objectType`.
-pub(crate) fn annotated_relationship(row: InstanceRow) -> Condition {
-    let object_types = row.field(
-        CurrentAttributes::ObjectTypeKeys,
-        AttributeHistory::ObjectTypeKeys,
-        SubAttribute::ObjectTypeKeys,
-    );
-    Condition::all()
-        .add(Expr::expr(row.attribute_family()).is_in(relationship_kinds()))
-        .add(object_types.is_not_null())
+/// Whether the instance is a Relationship or `ListRelationship` through which an
+/// entity `holders` hold is reached: any for one stored here, one carrying an
+/// `objectType` for one only context sources hold.
+pub(crate) fn reaching_relationship(holders: TargetHolders, row: InstanceRow) -> Condition {
+    let relationship = Condition::all().add(Expr::expr(row.attribute_family()).is_in(relationship_kinds()));
+    match holders {
+        TargetHolders::Sources => relationship.add(
+            row.field(
+                CurrentAttributes::ObjectTypeKeys,
+                AttributeHistory::ObjectTypeKeys,
+                SubAttribute::ObjectTypeKeys,
+            )
+            .is_not_null(),
+        ),
+        TargetHolders::StoreAndSources => relationship,
+    }
 }
 
 /// Whether the instance's one object is among `targets`.

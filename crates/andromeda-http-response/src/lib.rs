@@ -15,8 +15,6 @@ mod forwarded_write_failure;
 pub mod headers;
 pub mod json_body;
 pub mod link_target;
-mod linked_entity_unresolved;
-pub mod linked_resolution_warning;
 pub mod method_not_allowed;
 pub mod not_acceptable;
 pub mod page_link_targets;

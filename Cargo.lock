@@ -492,6 +492,7 @@ dependencies = [
  "iri-rs",
  "pretty_assertions",
  "sonic-rs",
+ "thiserror 2.0.21",
  "tracing",
 ]
 
@@ -2410,8 +2411,10 @@ dependencies = [
  "andromeda-ngsi-ld-request",
  "andromeda-ngsi-ld-vocabulary",
  "andromeda-persistence-failure",
+ "andromeda-registration",
  "andromeda-retry",
  "andromeda-temporal",
+ "andromeda-tenancy",
  "async-trait",
  "chrono",
  "derive_more",

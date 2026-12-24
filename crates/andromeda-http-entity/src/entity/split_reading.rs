@@ -7,7 +7,9 @@
 //! request's list (clause 5.7.2.5). While no Context Source answered an
 //! entity, the local entities are the aggregated ones, so the store decides
 //! them where it cuts the page and counts the collection, and no clause
-//! 4.5.5.3 merge orders their instances by `modifiedAt`.
+//! 4.5.5.3 merge orders their instances by `modifiedAt`. The entities a hop of
+//! `q` links them to may be split all the same, so the store is told what the
+//! sources hold of those before it reads.
 
 use crate::entity::{EntityResultExt, ProblemResponse, query_forwarding::ForwardedQueryResults};
 use andromeda_context_space::context_target::ContextTarget;
@@ -143,10 +145,7 @@ impl SplitReading {
                 .answer_gathered(target, entities, &deferred, list, local.context, local.language_targeting)
                 .await
                 .with_entity_instance(instance),
-            None => Ok(GatheredAnswer {
-                entities,
-                failures: Vec::new(),
-            }),
+            None => Ok(GatheredAnswer { entities, reached: None }),
         }
     }
 }
@@ -173,7 +172,7 @@ mod tests {
     use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation, parameters::EntityQueryParameters};
     use iri_rs::IriBuf;
     use sonic_rs::json;
-    use std::num::NonZeroU32;
+    use std::{num::NonZeroU32, sync::Arc};
 
     /// A query filtering by `q`, admitted for Query Entities.
     fn filtered() -> AdmittedEntityQuery {
@@ -195,6 +194,7 @@ mod tests {
             primary: vec![ForwardedEntities {
                 registration_id: None,
                 mode: ForwardingMode::Inclusive,
+                information: Arc::default(),
                 entities,
                 warnings: Vec::new(),
                 linked_map: None,
@@ -296,6 +296,7 @@ mod tests {
             auxiliary: vec![ForwardedEntities {
                 registration_id: None,
                 mode: ForwardingMode::Auxiliary,
+                information: Arc::default(),
                 entities,
                 warnings: Vec::new(),
                 linked_map: None,

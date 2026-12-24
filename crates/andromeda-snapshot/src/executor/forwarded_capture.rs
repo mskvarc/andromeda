@@ -84,7 +84,7 @@ mod tests {
     use andromeda_ngsi_ld_representation::attribute_nesting::AttributeNestingLimit;
     use chrono::Utc;
     use sonic_rs::{Value, json};
-    use std::{iter::once, num::NonZeroUsize};
+    use std::{iter::once, num::NonZeroUsize, sync::Arc};
 
     const SPEED: &str = "https://uri.etsi.org/ngsi-ld/default-context/speed";
     const BRAND: &str = "https://uri.etsi.org/ngsi-ld/default-context/brand";
@@ -118,6 +118,7 @@ mod tests {
         vec![ForwardedEntities {
             registration_id: Some("urn:ngsi-ld:ContextSourceRegistration:1".parse().expect("a valid URI")),
             mode: ForwardingMode::Inclusive,
+            information: Arc::default(),
             entities: vec![version(answered)],
             warnings: Vec::new(),
             linked_map: None,

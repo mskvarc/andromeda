@@ -18,7 +18,7 @@ pub mod entity_system_times_reader;
 pub mod entity_types;
 /// Entity expiry candidates.
 pub mod expiry;
-/// An entity a Relationship declares to be held somewhere in the system.
+/// An entity a Relationship names that a context source may hold.
 pub mod linked_target;
 /// The heads of a query page, and the Entities read for them one at a time.
 pub mod page_heads;
@@ -37,6 +37,11 @@ pub mod service_ports;
 pub mod spatial_catch_up_signal;
 /// Typed reads of the store's entity locations, for the spatial index.
 pub mod spatial_snapshot;
+/// What the context sources are asked of a page of split Entities, and which
+/// parts of their answers are the targets' own.
+pub mod split_page;
+/// A split Entity the context sources are asked for their parts of.
+pub mod split_target;
 /// One Entity of a read over many, read back or named as unreadable.
 pub mod stored_entry;
 /// Which targets of a Relationship a context source is registered for.

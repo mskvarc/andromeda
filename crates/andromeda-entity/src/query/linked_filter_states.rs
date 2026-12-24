@@ -9,31 +9,30 @@
 //! then, for a chained hop, the objects the next Relationship names in those
 //! entities, and so on. Each level is one batch read of the store.
 //!
-//! A query also reaches the objects the store does not hold whose Relationship
-//! carries an `objectType` (clause 4.5.23.1), each level one paged query of the
-//! context sources. A subscription is decided while the notifications of others
-//! wait, and a source may take its whole timeout to answer, so its hops end at
-//! the store.
+//! A query over whole Entities also reaches the objects the store does not hold
+//! whose Relationship carries an `objectType` (clause 4.5.23.1), each level one
+//! paged query of the context sources. A subscription is decided while the
+//! notifications of others wait, and a source may take its whole timeout to
+//! answer, so its hops end at the store.
 
 use crate::{
     error::EntityError,
     port::linked_target::LinkedTarget,
-    query::{EntityQueryService, asked_targets::AskedTargets},
+    query::{
+        EntityQueryService,
+        asked_targets::AskedTargets,
+        pending_step::{PendingStep, chains_of, first_steps, named_targets},
+    },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::result_budget::ResultBudgetExceeded;
 use andromeda_linked_retrieval::source::RemoteResolution;
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, queried::linked_states::LinkedStates};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
-use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, identifier::Identifier};
 use andromeda_ngsi_ld_query::{filter::Filter, name_stage::Expanded};
-use andromeda_ngsi_ld_query_evaluation::{
-    q::hop_steps::{hop_chains, hop_steps},
-    queried_entity::{attribute_reading::QueriedEntity, linked_entities::TargetDeclaration},
-};
+use andromeda_ngsi_ld_query_evaluation::queried_entity::attribute_reading::QueriedEntity;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use chrono::{DateTime, Utc};
-use indexmap::IndexMap;
 use std::{borrow::Cow, sync::Arc};
 
 /// The entities the hops of a filter reach.
@@ -53,31 +52,6 @@ enum HopReach {
     Store,
     /// The store, and the context sources for what it does not hold.
     ContextSources,
-}
-
-/// One object still to be read.
-struct PendingStep {
-    /// The entity it names.
-    id: Identifier,
-    /// The types its Relationship declares it of, none without an
-    /// `objectType`.
-    object_types: Vec<EntityTypeName>,
-    /// The chain of Relationships it was reached along, by its place among
-    /// those gathered.
-    chain: usize,
-    /// How many Relationships of the chain have been crossed to reach it.
-    crossed: usize,
-}
-
-impl PendingStep {
-    /// What the Relationship says of the entity it names.
-    const fn declaration(&self) -> TargetDeclaration {
-        if self.object_types.is_empty() {
-            TargetDeclaration::Undeclared
-        } else {
-            TargetDeclaration::Internal
-        }
-    }
 }
 
 impl EntityQueryService {
@@ -139,11 +113,7 @@ impl EntityQueryService {
         reach: HopReach,
         at: DateTime<Utc>,
     ) -> impl Future<Output = Result<GatheredStates, EntityError>> + Send + 's {
-        let pending: Vec<PendingStep> = chains
-            .iter()
-            .enumerate()
-            .flat_map(|(place, chain)| roots.iter().flat_map(move |root| steps_out(*root, chain, place, 0)))
-            .collect();
+        let pending = first_steps(roots, &chains);
         self.gather_linked(target, chains, pending, reach, at)
     }
 
@@ -162,9 +132,7 @@ impl EntityQueryService {
         let mut asked = AskedTargets::default();
         while !pending.is_empty() {
             let linked = &gathered.linked;
-            let mut unread: Vec<Identifier> = pending.iter().map(|step| &step.id).filter(|id| !linked.holds(id)).cloned().collect(); // clone: the batch read takes the identifiers the steps keep
-            unread.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
-            unread.dedup();
+            let unread = unread_among(pending.iter().map(PendingStep::id), linked);
             if !unread.is_empty() {
                 // Clause 4.22: an Entity past its `expiresAt` is invalid, so no
                 // hop lands on it.
@@ -175,7 +143,8 @@ impl EntityQueryService {
                 }
             }
             if asks_sources {
-                let covered = self.covered_targets(unheld_targets(&pending, &gathered.linked)).await?;
+                let unheld = named_targets(pending.iter().filter(|step| !gathered.linked.holds(step.id())), |_| None);
+                let covered = self.covered_targets(unheld).await?;
                 let resolved = self.fetch_targets(&asked.admit(covered), asked.len()).await?;
                 for received in resolved.entities {
                     if !received.state.expired_at(at) {
@@ -185,15 +154,7 @@ impl EntityQueryService {
                 gathered.failures.extend(resolved.failures);
             }
             let linked = &gathered.linked;
-            pending = pending
-                .iter()
-                .filter_map(|step| {
-                    let chain = chains.get(step.chain)?;
-                    let state = linked.reached(&step.id, step.declaration())?;
-                    Some((step, chain, state))
-                })
-                .flat_map(|(step, chain, state)| steps_out(state, chain, step.chain, step.crossed + 1))
-                .collect();
+            pending = pending.iter().flat_map(|step| step.beyond(&chains, linked)).collect();
         }
         Ok(gathered)
     }
@@ -220,62 +181,18 @@ impl EntityQueryService {
                 failures: Vec::new(),
             });
         };
-        let maximum = remote.target_limit();
-        if u32::try_from(asked).map_or(true, |asked| asked > maximum.get()) {
-            return Err(ResultBudgetExceeded::DistinctEntities { maximum }.into());
-        }
+        self.target_limit().admit(asked)?;
         remote.fetch_targets(targets).await
     }
 }
 
-/// The steps the hop across the Relationship of `chain`, the one at `place`, at
-/// `crossed` takes out of `entity`, each object read as the identifier of the entity it
-/// names; an object that is no identifier names none (clause 4.5.3). None when
-/// the chain ends before.
-fn steps_out<'a, E: QueriedEntity<'a>>(entity: E, chain: &[AttributeIri], place: usize, crossed: usize) -> Vec<PendingStep> {
-    let Some(relationship) = chain.get(crossed) else {
-        return Vec::new();
-    };
-    hop_steps(entity, relationship)
-        .filter_map(|step| {
-            Some(PendingStep {
-                id: step.object.parse().ok()?,
-                object_types: step.object_types,
-                chain: place,
-                crossed,
-            })
-        })
-        .collect()
-}
-
-/// The Relationships each hop chain of `filter` crosses, outermost first.
-pub(crate) fn chains_of(filter: &Filter<Expanded>) -> Vec<Vec<AttributeIri>> {
-    hop_chains(filter)
-        .into_iter()
-        .map(|chain| chain.into_iter().cloned().collect()) // clone: the gathering outlives the borrow of the filter
-        .collect()
-}
-
-/// The entities `pending` names through an annotated Relationship that `linked`
-/// does not hold, each once with every type declared of it.
-fn unheld_targets(pending: &[PendingStep], linked: &LinkedStates) -> Vec<LinkedTarget> {
-    let mut unheld: IndexMap<&Identifier, Vec<EntityTypeName>> = IndexMap::new();
-    let declared = pending.iter().filter(|step| step.declaration() == TargetDeclaration::Internal);
-    for step in declared.filter(|step| !linked.holds(&step.id)) {
-        let types = unheld.entry(&step.id).or_default();
-        for object_type in &step.object_types {
-            if !types.contains(object_type) {
-                types.push(object_type.clone()); // clone: the target outlives the step it is read from
-            }
-        }
-    }
-    unheld
-        .into_iter()
-        .map(|(id, object_types)| LinkedTarget {
-            id: id.clone(), // clone: the target outlives the step it is read from
-            object_types,
-        })
-        .collect()
+/// Those of `ids` that `linked` does not hold, each once in the order of their
+/// text, as one batch reads them.
+pub(crate) fn unread_among<'i>(ids: impl Iterator<Item = &'i Identifier>, linked: &LinkedStates) -> Vec<Identifier> {
+    let mut unread: Vec<Identifier> = ids.filter(|id| !linked.holds(id)).cloned().collect(); // clone: the batch read takes the identifiers the caller keeps
+    unread.sort_unstable_by(|left, right| left.as_str().cmp(right.as_str()));
+    unread.dedup();
+    unread
 }
 
 /// The state as it stands at `at`, shared unchanged when no instance of it has
@@ -416,13 +333,13 @@ mod tests {
             Err(unread("query_ids"))
         }
 
-        async fn unheld_targets(
+        async fn linked_targets(
             &self,
             _target: &ContextTarget,
             _compiled: &CompiledEntityQuery,
             _listing: &TargetListing<'_>,
         ) -> Result<ListedTargets, EntityError> {
-            Err(unread("unheld_targets"))
+            Err(unread("linked_targets"))
         }
     }
 

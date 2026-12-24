@@ -3,7 +3,14 @@
 use crate::{entity_state::EntityState, queried::linked_states::LinkedStates};
 use andromeda_ngsi_ld_geometry::{form::GeometryForm, geometry::Geometry, position::Position};
 use andromeda_ngsi_ld_query::{
-    filter::{Filter, language_matching::LanguageMatching, reading::filter_reading::FilterReading},
+    filter::{
+        Filter,
+        language_matching::LanguageMatching,
+        reading::{
+            filter_reading::FilterReading,
+            source_held_targets::{JudgedTargets, NamedTargets, SourceHeldTargets, TargetHolders},
+        },
+    },
     geo::compiled_geo_query::CompiledGeoQuery,
     name_stage::Written,
     namespace_expander::EXAMPLE_NAMESPACE,
@@ -499,4 +506,51 @@ fn a_hop_reads_the_linked_state() {
     assert!(filter_holds(&hop, &vehicle, &commercial));
     assert!(!filter_holds(&hop, &vehicle, &residential));
     assert!(!filter_holds(&hop, &vehicle, NoLinkedEntities));
+}
+
+/// Clause 4.5.23.1: beside a hop, a Relationship reaches one of the entities it
+/// names through an `objectType` where only a source holds it, and through any
+/// instance where a part is stored here. The hop itself lands on none of the
+/// entities it passes over.
+#[test]
+fn a_hop_passes_over_the_entities_judged_beside_it() {
+    let parked = |object_type: Option<&str>| {
+        let mut relationship = json!({"@type": [RELATIONSHIP], "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": "urn:ngsi-ld:OffStreetParking:1"}]});
+        if let Some(object_type) = object_type {
+            relationship["https://uri.etsi.org/ngsi-ld/hasObjectType"] = json!([{"@id": object_type}]);
+        }
+        state(&json!([{"@id": "urn:ngsi-ld:Vehicle:1", "@type": ["https://example.com/Vehicle"], "https://example.com/isParked": [relationship]}]))
+    };
+    let (typed, untyped) = (parked(Some("https://example.com/OffStreetParking")), parked(None));
+    let mut stored = LinkedStates::new();
+    stored.insert(Arc::new(state(&json!([{
+        "@id": "urn:ngsi-ld:OffStreetParking:1",
+        "@type": ["https://example.com/OffStreetParking"],
+        "https://example.com/category": [{"@type": [PROPERTY], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": "commercial"}]}]
+    }]))));
+    let parking = || SourceHeldTargets::new(["urn:ngsi-ld:OffStreetParking:1".parse().expect("an identifier")]);
+    let hop = FilterReading::of(
+        &EXAMPLE_NAMESPACE
+            .expanded("isParked{category}==\"commercial\"".parse::<Filter<Written>>().expect("the Query Term parses"))
+            .expect("the names expand"),
+        LanguageMatching::TagEquality,
+    );
+    let judged = |holders: Option<TargetHolders>| {
+        hop.reaching(&|_, _| JudgedTargets {
+            assembled: parking(),
+            holding: holders
+                .and_then(|holders| parking().map(|parking| NamedTargets::new(parking, holders)))
+                .into_iter()
+                .collect(),
+        })
+    };
+    for (holders, through_typed, through_untyped) in [
+        (None, false, false),
+        (Some(TargetHolders::Sources), true, false),
+        (Some(TargetHolders::StoreAndSources), true, true),
+    ] {
+        assert_eq!(filter_holds(&judged(holders), &typed, &stored), through_typed, "{holders:?}");
+        assert_eq!(filter_holds(&judged(holders), &untyped, &stored), through_untyped, "{holders:?}");
+    }
+    assert!(filter_holds(&hop, &untyped, &stored), "the hop as written lands on the stored part");
 }

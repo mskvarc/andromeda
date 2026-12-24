@@ -16,7 +16,7 @@ use crate::{
     outcome::{ForwardReadOutcome, ForwardedEntities, MatchedSources},
     query_forwarding_error::QueryForwardingError,
     read_binding::{ReadBinding, ReadIntent, read_binding_for},
-    read_fan_out::{ForwardedGetConditions, ForwardedRead, expand_registration_targets, read_outcome},
+    read_fan_out::{ForwardedGetConditions, ForwardedRead, read_outcome},
     registration_narrowing::{Narrowing, get_reads},
     registration_selection::{RegistrationSelection, RegistrationServing},
     request::{CsrModeFilter, ForwardQueryRequest, ForwardRetrieveRequest, QueryDelivery},
@@ -29,6 +29,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode};
 use andromeda_telemetry::federation_ops::{self, FederationOperation};
+use std::sync::Arc;
 
 /// Whether a registration's mode is admitted by a forwarding phase.
 pub(crate) fn mode_admitted(registration: &ContextSourceRegistration, mode_filter: CsrModeFilter) -> bool {
@@ -56,6 +57,7 @@ fn own_loop_outcome() -> ForwardReadOutcome<ForwardedEntities> {
         results: vec![ForwardedEntities {
             registration_id: None,
             mode: ForwardingMode::Inclusive,
+            information: Arc::default(),
             entities: Vec::new(),
             warnings: vec![own_loop_warning()],
             linked_map: None,
@@ -162,11 +164,11 @@ impl FederationService {
                     .split(split)
                     .presence(presence)
                     .build();
-                let reads = self
-                    .registration_queries(&registration, &narrowing)
-                    .await?
-                    .into_reads(|query| query_read(&registration, query, binding));
-                expand_registration_targets(registration, reads, &mut targets);
+                self.registration_queries(&registration, &narrowing).await?.push_targets(
+                    registration,
+                    |registration, query| query_read(registration, query, binding),
+                    &mut targets,
+                );
             }
             if targets.is_empty() {
                 return Ok(ForwardReadOutcome::empty());
@@ -277,14 +279,16 @@ impl FederationService {
                 .presence(BodyPresence::Absent)
                 .build();
             for registration in registrations {
-                let reads = self.registration_queries(&registration, &narrowing).await?.into_reads(|query| {
+                let read = |registration: &ContextSourceRegistration, query: ForwardedQuery| {
                     vec![ForwardedRead::Get(build_retrieve_url(
                         registration.access.endpoint.url(),
                         entity_id,
                         &query.to_query_string(),
                     ))]
-                });
-                expand_registration_targets(registration, reads, &mut targets);
+                };
+                self.registration_queries(&registration, &narrowing)
+                    .await?
+                    .push_targets(registration, read, &mut targets);
             }
             if targets.is_empty() {
                 return Ok(ForwardReadOutcome::empty());

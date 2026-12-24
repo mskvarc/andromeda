@@ -8,6 +8,7 @@ use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
 use sonic_rs::{Value, json};
+use std::sync::Arc;
 use url::Url;
 
 fn attribute_name(raw: &str) -> AttributeName {
@@ -60,6 +61,7 @@ fn collect_warnings_from_results() {
         ForwardedEntities {
             registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
             mode: ForwardingMode::Inclusive,
+            information: Arc::default(),
             entities: Vec::new(),
             warnings: vec![
                 NgsiLdWarning::new(WarnCode::MiscellaneousWarning, "timeout".to_string()),
@@ -70,6 +72,7 @@ fn collect_warnings_from_results() {
         ForwardedEntities {
             registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
             mode: ForwardingMode::Inclusive,
+            information: Arc::default(),
             entities: vec![version("urn:a", &[])],
             warnings: Vec::new(),
             linked_map: None,
@@ -94,6 +97,7 @@ fn merge_query_adds_remote_entities() {
     let remote = vec![ForwardedEntities {
         registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
         mode: ForwardingMode::Inclusive,
+        information: Arc::default(),
         entities: vec![version("urn:b", &[])],
         warnings: Vec::new(),
         linked_map: None,
@@ -147,9 +151,8 @@ fn build_temporal_retrieve_url_with_id() {
 
 #[test]
 fn collect_discovery_warnings_aggregates() {
-    use crate::{discovery_result::collect_discovery_warnings, outcome::ForwardedDiscoveryResult};
+    use crate::discovery_result::{ForwardedDiscoveryResult, collect_discovery_warnings};
     use andromeda_jsonld::context_spec::ContextSpec;
-    use std::sync::Arc;
 
     let results = vec![
         ForwardedDiscoveryResult {
@@ -246,6 +249,7 @@ fn merge_query_auxiliary_supplements_held_entities_and_adds_the_ones_nobody_else
     let remote = vec![ForwardedEntities {
         registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
         mode: ForwardingMode::Auxiliary,
+        information: Arc::default(),
         entities: vec![
             version("urn:a", &[("speed", json!([{"value": 1}])), ("fuel", json!([{"value": 50}]))]),
             version("urn:b", &[("speed", json!([{"value": 80}]))]),
@@ -276,6 +280,7 @@ fn merge_query_an_auxiliary_answer_yields_to_an_inclusive_one_whatever_their_ord
     let answer = |mode, value| ForwardedEntities {
         registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
         mode,
+        information: Arc::default(),
         entities: vec![version("urn:a", &[("speed", json!([{"value": value}])), ("fuel", json!([{"value": value}]))])],
         warnings: Vec::new(),
         linked_map: None,
@@ -294,6 +299,7 @@ fn speed_answer(registration: &str, instance: &Value) -> ForwardedEntities {
     ForwardedEntities {
         registration_id: Some(entity_uri(registration)),
         mode: ForwardingMode::Redirect,
+        information: Arc::default(),
         entities: vec![version("urn:a", &[("speed", json!([instance]))])],
         warnings: Vec::new(),
         linked_map: None,
@@ -340,6 +346,7 @@ fn merge_query_primary_adds_new_entities() {
     let remote = vec![ForwardedEntities {
         registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
         mode: ForwardingMode::Inclusive,
+        information: Arc::default(),
         entities: vec![version("urn:b", &[("speed", json!([{"value": 80}]))])],
         warnings: Vec::new(),
         linked_map: None,
@@ -357,6 +364,7 @@ fn merge_retrieve_merges_remote_instances_onto_the_local_base() {
     let remote = vec![ForwardedEntities {
         registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
         mode: ForwardingMode::Inclusive,
+        information: Arc::default(),
         entities: vec![version(
             "urn:a",
             &[
@@ -383,6 +391,7 @@ fn merge_retrieve_answers_with_an_auxiliary_source_when_nothing_else_holds_the_e
     let remote = vec![ForwardedEntities {
         registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
         mode: ForwardingMode::Auxiliary,
+        information: Arc::default(),
         entities: vec![version("urn:a", &[("speed", json!([{"value": 80}]))])],
         warnings: Vec::new(),
         linked_map: None,
@@ -398,6 +407,7 @@ fn merge_retrieve_an_auxiliary_answer_yields_to_an_inclusive_one_whatever_their_
     let answer = |mode, attributes: &[(&str, Value)]| ForwardedEntities {
         registration_id: Some(entity_uri("urn:ngsi-ld:ContextSourceRegistration:test")),
         mode,
+        information: Arc::default(),
         entities: vec![version("urn:a", attributes)],
         warnings: Vec::new(),
         linked_map: None,

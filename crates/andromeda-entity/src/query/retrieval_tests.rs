@@ -151,13 +151,13 @@ impl EntityQueryStore for RetrievalStore {
         Err(unexpected("query_ids"))
     }
 
-    async fn unheld_targets(
+    async fn linked_targets(
         &self,
         _target: &ContextTarget,
         _compiled: &CompiledEntityQuery,
         _listing: &TargetListing<'_>,
     ) -> Result<ListedTargets, EntityError> {
-        Err(unexpected("unheld_targets"))
+        Err(unexpected("linked_targets"))
     }
 }
 

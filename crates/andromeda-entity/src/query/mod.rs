@@ -4,8 +4,11 @@
 /// The list a query answers its merged Entities by (clauses 4.21, 5.7.2.4
 /// and 5.7.2.5).
 pub mod answer_list;
-/// The targets a request has asked the context sources for.
+/// The whole Entities a request has asked the context sources for.
 pub(crate) mod asked_targets;
+/// The hops of a filter over linked entities held in parts.
+#[cfg(test)]
+mod assembled_hops_tests;
 /// Expanding, once per request, the attribute member names a response carries.
 pub mod attribute_expansion;
 /// Filtering an entity's attributes down to what the client asked for.
@@ -15,7 +18,7 @@ pub mod compilation;
 /// Where the Core reads and notifications read their Linked Entities from
 /// (clause 4.5.23).
 pub mod core_linked_source;
-/// The targets of a hop a context source is registered for.
+/// The whole Entities a hop names that a context source is registered for.
 pub(crate) mod covered_targets;
 /// Narrowing an entity's attribute instances by `datasetId`.
 pub mod dataset_filter;
@@ -26,6 +29,12 @@ pub mod deferred_filters;
 pub mod entity_versions;
 /// Merging locally held entities with those a context source returned.
 pub mod forwarded_merge;
+/// The tenant the tests following the hops of a filter are built on.
+#[cfg(test)]
+pub(crate) mod hop_tenant_test_double;
+/// The split Entities a filter has had the context sources asked for, and the
+/// types they are known by.
+pub(crate) mod known_targets;
 /// Gathering the entity states the hops of an in-memory filter cross into
 /// (clause 4.9).
 pub mod linked_filter_states;
@@ -37,6 +46,8 @@ pub mod notification_join;
 /// Reading one page of an entity query: its heads, then the Entities of the
 /// heads kept.
 pub mod page_read;
+/// The objects the hops of a filter name, each still to be read.
+pub(crate) mod pending_step;
 /// Continuing a page cut from a prefix of the spatial index's candidates
 /// past its last candidate.
 pub(crate) mod prefix_continuation;
@@ -48,6 +59,9 @@ mod prefix_continuation_tests;
 pub mod projection_compilation;
 /// What a clause 4.21 projection leaves of an entity.
 pub mod projection_remainder;
+/// The split linked Entities the hops of a filter have reached, each assembled
+/// from the parts of its holders (clauses 4.3.6.7 and 5.7.2.4).
+pub mod reached_entities;
 /// Resolving a Linked Entity the local store does not hold (clause 4.5.23.1).
 pub mod remote_linked;
 /// The read operations themselves.
@@ -61,8 +75,8 @@ mod retrieval_tests;
 pub(crate) mod service_test_double;
 /// The Attribute names the clause 4.5.4 simplified representation renders.
 pub mod simplified_names;
-/// The entities context sources hold that the hops of a stored query reach
-/// (clause 4.5.23.1).
+/// The entities context sources hold, or hold a part of, that the hops of a
+/// stored query reach (clauses 4.3.6.7 and 4.5.23.1).
 pub mod source_held_hops;
 /// The hops of a filter followed to a context source, from a stored query and
 /// from entities in memory.
@@ -70,6 +84,13 @@ pub mod source_held_hops;
 mod source_held_hops_tests;
 /// Narrowing a geo-query to an identifier set through the spatial index.
 pub mod spatial_prefilter;
+/// Gathering the split Entities the hops of an in-memory filter cross into.
+pub(crate) mod split_filter_states;
+/// Following the hops of a stored query to the split Entities context sources
+/// hold a part of.
+pub(crate) mod split_hops;
+/// Listing the split Entities a hop of a stored query names.
+pub(crate) mod split_listing;
 /// Narrowing a stored state to what a read selected, before compaction.
 pub(crate) mod state_projection;
 /// Answering a page of an entity query one Entity at a time.
@@ -77,6 +98,12 @@ pub mod streamed_page;
 /// A page of an entity query answered one Entity at a time.
 #[cfg(test)]
 mod streamed_page_tests;
+/// What bounds the targets the hops of one filter have the context sources asked
+/// for.
+pub(crate) mod target_limit;
+/// Following the hops of a stored query to the whole Entities context sources
+/// hold.
+pub(crate) mod whole_hops;
 
 use crate::{
     compiled_cache::CompiledQueryCache,

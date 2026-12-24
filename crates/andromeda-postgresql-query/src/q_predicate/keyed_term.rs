@@ -72,7 +72,8 @@ pub enum AccessPath {
     /// the Entity's own attribute or, for a hop, of the linked entity's.
     Fixed,
     /// A path the values choose: a pattern is read as a B-tree range over
-    /// its literal prefix or through its trigrams, and a GIN answers a
+    /// its literal prefix or through its trigrams, a hop finds the entities it
+    /// passes over by a hash of their literal identifiers, and a GIN answers a
     /// sub-attribute equality or an existence only for a literal key.
     ByValue,
 }

@@ -176,6 +176,7 @@ fn hops_to_local(path: &AttributePath<Expanded>) -> (Vec<Hop>, &ValuePath<Expand
                 hops.push(Hop {
                     relationship: relationship.clone(),
                     guard_types: guard_types.clone(), // clone: the reading owns the guard the filter keeps
+                    passed_over: None,
                 });
                 current = inner;
             }

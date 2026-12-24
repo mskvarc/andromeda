@@ -259,7 +259,7 @@ fn own_value(test: &Test, row: InstanceRow, reading: ValueObjectReading) -> Cond
             ComplementScope::AnyKind => ComplementTarget::Probed,
             ComplementScope::StringTarget => ComplementTarget::Where(string_target(row, reading)),
         }),
-        Test::Names(targets) => names_target(targets, row),
+        Test::Names(named) => names_target(named, row),
     }
 }
 
@@ -313,7 +313,14 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::{
-        filter::{Filter, language_matching::LanguageMatching, reading::filter_reading::FilterReading},
+        filter::{
+            Filter,
+            language_matching::LanguageMatching,
+            reading::{
+                filter_reading::FilterReading,
+                source_held_targets::{JudgedTargets, SourceHeldTargets},
+            },
+        },
         name_stage::Written,
         temporal::window::TimeInterval,
     };
@@ -1121,6 +1128,27 @@ mod tests {
     fn an_unguarded_hop_emits_no_type_test() {
         let statement = render(&format!("{}{{{}}}==\"commercial\"", quoted(IS_PARKED_IN), quoted(CATEGORY)));
         assert_statement_snapshot!("projection-an-unguarded-hop-emits-no-type-test", statement);
+    }
+
+    /// Each hop of a chain passes over the entities assembled at its own depth,
+    /// before what the term asks beyond it.
+    #[test]
+    fn nested_hops_pass_over_the_entities_assembled_at_their_own_depth() {
+        let rows = EntityRowRefs::unaliased(None);
+        let q = format!(
+            "{}{{{}{{{}}}}}==\"north\"",
+            quoted("https://example.com/outer"),
+            quoted("https://example.com/inner"),
+            quoted("https://example.com/zone")
+        );
+        let reading = reading_of(&q).reaching(&|_, depth| JudgedTargets {
+            assembled: SourceHeldTargets::new([format!("urn:ngsi-ld:Room:at-{depth}").parse().expect("an identifier")]),
+            holding: Vec::new(),
+        });
+        assert_statement_snapshot!(
+            "projection-nested-hops-pass-over-the-entities-assembled-at-their-own-depth",
+            select_where(compile(&reading, &InstanceScan::Current(&rows), &names()))
+        );
     }
 
     #[test]

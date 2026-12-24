@@ -26,7 +26,7 @@ struct LinkedState {
 /// Who holds a linked entity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Holder {
-    /// This broker's store.
+    /// This broker's store, the whole or a part of it.
     Store,
     /// A context source alone.
     ContextSource,
@@ -57,8 +57,8 @@ impl LinkedStates {
             .map(|linked| &*linked.state)
     }
 
-    /// Hold `state`, which the store holds, under its identifier, replacing any
-    /// state held there.
+    /// Hold `state`, which the store holds or holds a part of, under its
+    /// identifier, replacing any state held there.
     pub fn insert(&mut self, state: Arc<EntityState>) {
         self.hold(state, Holder::Store);
     }

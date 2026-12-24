@@ -74,8 +74,8 @@ impl EntityQueryStore for EntityRepository {
             .map_err(|error| classify(&error))
     }
 
-    async fn unheld_targets(&self, target: &ContextTarget, compiled: &CompiledEntityQuery, listing: &TargetListing<'_>) -> Result<ListedTargets, EntityError> {
-        EntityRepository::unheld_targets(self, target, compiled, listing)
+    async fn linked_targets(&self, target: &ContextTarget, compiled: &CompiledEntityQuery, listing: &TargetListing<'_>) -> Result<ListedTargets, EntityError> {
+        EntityRepository::linked_targets(self, target, compiled, listing)
             .await
             .map_err(|error| classify(&error))
     }

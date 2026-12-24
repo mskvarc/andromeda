@@ -11,15 +11,11 @@
 
 use crate::{
     error::EntityError,
-    query::{
-        EntityQueryService,
-        answer_list::AnswerList,
-        linked_filter_states::{GatheredStates, chains_of},
-    },
+    query::{EntityQueryService, answer_list::AnswerList, pending_step::chains_of, reached_entities::ReachedEntities},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
-use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState};
+use andromeda_ngsi_ld_entity::{document::EntityDocument, entity_state::EntityState, queried::linked_states::LinkedStates};
 use andromeda_ngsi_ld_query::{
     entity_filters::EntityFilters,
     filter::{
@@ -42,9 +38,18 @@ use chrono::Utc;
 pub struct GatheredAnswer<T> {
     /// The entities, in the order they came.
     pub entities: Vec<T>,
+    /// The linked Entities the hops of `q` were decided on, `None` where the
+    /// filters follow none.
+    pub reached: Option<ReachedEntities>,
+}
+
+impl<T> GatheredAnswer<T> {
     /// What the context sources asked for the entities a hop of `q` reaches
     /// left unanswered.
-    pub failures: Vec<LinkedResolutionFailure>,
+    #[must_use]
+    pub fn failures(&self) -> &[LinkedResolutionFailure] {
+        self.reached.as_ref().map_or(&[], ReachedEntities::failures)
+    }
 }
 
 impl EntityQueryService {
@@ -67,10 +72,10 @@ impl EntityQueryService {
         context: &ContextSpec,
         language_targeting: LanguageTargeting,
     ) -> Result<GatheredAnswer<T>, EntityError> {
-        let GatheredAnswer { entities, failures } = self.retain_matching(target, entities, deferred, context, language_targeting).await?;
+        let GatheredAnswer { entities, reached } = self.retain_matching(target, entities, deferred, context, language_targeting).await?;
         Ok(GatheredAnswer {
             entities: list.answered(entities, Utc::now()),
-            failures,
+            reached,
         })
     }
 
@@ -82,10 +87,10 @@ impl EntityQueryService {
     /// once here, over the merged result. The merged entities are already in
     /// the model, so the filters, expanded under `context`, are evaluated over
     /// the document each one is. The entities a `rel{…}` hop of `q` crosses
-    /// into (clause 4.9) are read from `target` as they stand now, or from the
-    /// context sources where it holds none (clause 4.5.23.1), and its
-    /// target languages select keys under `language_targeting`, the level the
-    /// request runs under.
+    /// into (clause 4.9) are assembled as they are, from the part `target` holds
+    /// now and those of the context sources (clause 4.3.6.7), and its target
+    /// languages select keys under `language_targeting`, the level the request
+    /// runs under.
     ///
     /// # Errors
     ///
@@ -124,27 +129,29 @@ impl EntityQueryService {
                 (entity, document)
             })
             .collect();
-        let GatheredStates { linked, failures } = self.linked_states_of(target, &documents, filters).await?;
+        let reached = self.reached_from(target, &documents, filters).await?;
+        let unlinked = LinkedStates::new();
+        let linked = reached.as_ref().map_or(&unlinked, ReachedEntities::linked);
         let entities = documents
             .into_iter()
-            .filter(|(_, document)| entity_filters_admit(filters, document, &linked))
+            .filter(|(_, document)| entity_filters_admit(filters, document, linked))
             .map(|(entity, _)| entity)
             .collect();
-        Ok(GatheredAnswer { entities, failures })
+        Ok(GatheredAnswer { entities, reached })
     }
 
     /// The entities the `rel{…}` hops of the `q` of `filters` cross into from
-    /// the merged `documents`, none when it takes no hop.
+    /// the merged `documents`, `None` when it takes no hop.
     ///
     /// They are read from the documents the other filters leave: one that fails a
     /// conjunct without a hop, the geoquery or the scope query is in no answer,
     /// so what it links to is asked of nobody.
-    async fn linked_states_of<T: Sync>(
+    async fn reached_from<T: Sync>(
         &self,
         target: &ContextTarget,
         documents: &[(T, EntityDocument)],
         filters: EntityFilters<'_>,
-    ) -> Result<GatheredStates, EntityError> {
+    ) -> Result<Option<ReachedEntities>, EntityError> {
         match filters.q.filter(|q| q.filter().contains_linked_hop()) {
             Some(q) => {
                 let own = q.without_hops();
@@ -154,9 +161,9 @@ impl EntityQueryService {
                     .map(|(_, document)| document)
                     .filter(|document| entity_filters_admit(open, *document, NoLinkedEntities))
                     .collect();
-                self.distributed_linked_states(target, &roots, chains_of(q.filter()), Utc::now()).await
+                self.assembled_linked_states(target, &roots, chains_of(q.filter()), Utc::now()).await.map(Some)
             }
-            None => Ok(GatheredStates::default()),
+            None => Ok(None),
         }
     }
 }

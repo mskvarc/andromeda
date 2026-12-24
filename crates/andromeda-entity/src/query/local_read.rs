@@ -33,8 +33,9 @@ pub struct LocalRead<'q> {
     /// The datasets a member the projection keeps an entity by is looked for
     /// in.
     pub member_datasets: MemberDatasets,
-    /// What the hops of the query's `q` reach at context sources, `None` when
-    /// they were not asked.
+    /// What the hops of the query's `q` reach at context sources, further parts
+    /// of the entities stored here included where Entities are split, `None`
+    /// when they were not asked.
     pub reached: Option<&'q SourceHeldHops>,
 }
 

@@ -1,0 +1,67 @@
+---
+source: crates/andromeda-postgresql-query/src/q_predicate/linked_target.rs
+---
+SELECT DISTINCT
+  "lo1"."value" AS "id",
+  "ca_ln1"."object_type_keys" AS "object_type_keys",
+  "ls1"."entity_type_name_keys" AS "entity_type_name_keys"
+FROM
+  "current_attributes" AS "ca_ln1"
+  JOIN jsonb_array_elements_text(
+    COALESCE(
+      "ca_ln1"."value_object",
+      jsonb_build_array(
+        COALESCE("ca_ln1"."value_uri", "ca_ln1"."value_long_uri")
+      )
+    )
+  ) AS "lo1" ON TRUE
+  LEFT JOIN "entities" AS "le1" ON "le1"."id" = "lo1"."value"
+  AND (
+    "le1"."created_at" IS NOT NULL
+    AND (
+      "le1"."expires_at" IS NULL
+      OR "le1"."expires_at" > NOW()
+    )
+  )
+  LEFT JOIN "entity_search" AS "ls1" ON "ls1"."entity_key" = "le1"."entity_key"
+WHERE
+  "ca_ln1"."attribute_name_key" = $1
+  AND "ca_ln1"."attribute_kind" IN (2, 8)
+  AND (
+    "ca_ln1"."expires_at" IS NULL
+    OR "ca_ln1"."expires_at" > NOW()
+  )
+  AND "ca_ln1"."entity_key" IN (
+    SELECT
+      "entities"."entity_key" AS "entity_key"
+    FROM
+      "entities"
+  )
+  AND (
+    "ca_ln1"."object_type_keys" IS NOT NULL
+    OR "ls1"."entity_type_name_keys" IS NOT NULL
+  )
+  AND (
+    (
+      NOT (
+        "ca_ln1"."object_type_keys" <@ (ARRAY[417]::integer[])
+      )
+    )
+    OR (
+      NOT (
+        "ls1"."entity_type_name_keys" <@ (ARRAY[417]::integer[])
+      )
+    )
+    OR "lo1"."value" = ANY($2)
+    OR ("lo1"."value" ~ $3)
+  )
+  AND "lo1"."value" >= $4
+ORDER BY
+  "id" ASC,
+  "object_type_keys" ASC
+LIMIT
+  11
+1: Int 34
+2: Array ARRAY ['urn:ngsi-ld:Room:7','urn:ngsi-ld:Room:9']
+3: String '^urn:ngsi-ld:Hall:'
+4: String 'urn:ngsi-ld:Room:5'

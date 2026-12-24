@@ -9,10 +9,13 @@ use crate::{error::FederationError, federation_invariant::FederationInvariant, f
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     registration::info::RegistrationInfo,
-    registration_matching::entity_specification::{EntitySpecification, TypeConstraint},
+    registration_matching::{
+        entity_specification::{EntitySpecification, TypeConstraint},
+        registered_entities::{named_types, registered_ids},
+    },
 };
 use andromeda_ngsi_ld_query::{name_stage::Written, pattern::Pattern, type_selection::TypeSelection};
-use std::slice;
+use std::iter;
 
 /// The entity selection one block contributes to a forwarded request: the
 /// identifiers, id pattern and type it narrows the client's selection to, or
@@ -155,11 +158,7 @@ pub(super) async fn block_attrs(
 
 /// The identifiers among `ids` this block covers, or `None` when it covers none.
 fn covered_ids(ids: &[Identifier], block: &RegistrationInfo) -> Option<Vec<Identifier>> {
-    let covered = ids
-        .iter()
-        .filter(|id| EntitySpecification::of_entity(&[], id).matches_entity_axis(block))
-        .cloned()
-        .collect::<Vec<_>>();
+    let covered: Vec<Identifier> = registered_ids(block, ids.iter()).cloned().collect();
     (!covered.is_empty()).then_some(covered)
 }
 
@@ -229,12 +228,7 @@ pub(super) async fn covered_type(
             .as_str()
             .parse::<EntityTypeName>()
             .map_err(|error| FederationError::from(FederationInvariant::ForwardedName(error)))?;
-        let specification = EntitySpecification {
-            types: TypeConstraint::OneOf(slice::from_ref(&leaf)),
-            ids: &[],
-            id_pattern: None,
-        };
-        if specification.matches_entity_axis(block) {
+        if named_types(block, iter::once(&leaf)).next().is_some() {
             covered.push(TypeSelection::single(names.entity_type(name).await?));
         }
     }

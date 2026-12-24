@@ -1,6 +1,6 @@
 //! One Query Term with every clause 4.9 decision taken.
 
-use crate::filter::reading::{hop::Hop, operand::Operand, source_held_targets::SourceHeldTargets, terminal::Terminal, value_test::ValueTest};
+use crate::filter::reading::{hop::Hop, operand::Operand, source_held_targets::NamedTargets, terminal::Terminal, value_test::ValueTest};
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, attribute_name::AttributeName};
 
 /// One Query Term, decided. Only lowering builds one, so every reading of a
@@ -33,11 +33,11 @@ pub enum Test {
     Exists,
     /// That the target value passes a comparison.
     Value(ValueTest),
-    /// That the instance is a Relationship or a `ListRelationship` annotated
-    /// with an `objectType` and names one of these entities, which a context
-    /// source holds (clause 4.5.23.1). No Query Term spells it: the broker puts
-    /// it beside a hop it judged for the store.
-    Names(SourceHeldTargets),
+    /// That the instance is a Relationship or a `ListRelationship` that reaches
+    /// one of these entities, which a context source holds or holds a part of
+    /// (clause 4.5.23.1). No Query Term spells it: the broker puts it beside a
+    /// hop it judged for the store.
+    Names(NamedTargets),
 }
 
 impl TermReading {

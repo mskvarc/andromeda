@@ -1,5 +1,5 @@
-//! Listing the entities a query's Relationships name that the store does not
-//! hold (clause 4.5.23.1).
+//! Listing the entities a query's Relationships name that context sources may be
+//! asked for (clauses 4.3.6.7 and 4.5.23.1).
 
 use crate::{
     entity::{repo::EntityRepository, stored_entity_error::StoredEntityError},
@@ -13,19 +13,31 @@ use andromeda_ngsi_ld_lexicon::{
     identifier::{Identifier, IdentifierParseError},
     uri::Uri,
 };
-use andromeda_ngsi_ld_query::entity::compiled::CompiledEntityQuery;
-use andromeda_postgresql_context_query::unheld_targets::build_unheld_targets;
+use andromeda_ngsi_ld_query::{
+    entity::compiled::CompiledEntityQuery,
+    filter::{listed_holders::ListedHolders, reading::source_held_targets::TargetHolders},
+};
+use andromeda_postgresql_context_query::linked_targets::build_linked_targets;
 use andromeda_postgresql_pool::pool_share::PoolLane;
-use andromeda_postgresql_query::q_predicate::unheld_target::{TARGET_ID_COLUMN, TargetPage};
-use andromeda_postgresql_schema::current::CurrentAttributes;
+use andromeda_postgresql_query::q_predicate::linked_target::{TARGET_ID_COLUMN, TargetPage};
+use andromeda_postgresql_schema::current::{CurrentAttributes, EntitySearch};
 use andromeda_postgresql_stored_values::{attribute_name_key::AttributeNameKey, entity_type_name_key::EntityTypeNameKey};
 use indexmap::IndexMap;
 use sea_query::Iden;
-use sqlx::Row;
+use sqlx::{Row, postgres::PgRow};
 use std::collections::HashMap;
 
 /// How many declarations of targets one statement reads.
 const LISTED_ROWS: u32 = 10_000;
+
+/// One target as the rows of a listing name it.
+struct ListedTarget {
+    /// The keys of its types: those the store holds of it, then those the
+    /// Relationships declare.
+    types: Vec<EntityTypeNameKey>,
+    /// Who holds it.
+    holders: TargetHolders,
+}
 
 impl EntityRepository {
     /// The page of targets `listing` names, read from the entities `compiled`
@@ -41,7 +53,7 @@ impl EntityRepository {
     /// Returns [`ContextStoreError`] when a name cannot be resolved through the
     /// dictionaries, when the statement fails, or when a target does not read
     /// back as a URI.
-    pub async fn unheld_targets(
+    pub async fn linked_targets(
         &self,
         target: &ContextTarget,
         compiled: &CompiledEntityQuery,
@@ -64,11 +76,12 @@ impl EntityRepository {
             .map(EntityTypeNameKey::get)
             .collect();
         let page = TargetPage {
+            holders: listing.holders,
             uncovered: &uncovered,
             from: listing.from.map(Uri::as_str),
             at_most: LISTED_ROWS + 1,
         };
-        let Some(statement) = build_unheld_targets(target, compiled, &chain, page, &names)? else {
+        let Some(statement) = build_linked_targets(target, compiled, &chain, page, &names)? else {
             return Ok(ListedTargets::default());
         };
         let rows = self.fetch_on(PoolLane::Reads, &statement).await?;
@@ -77,32 +90,49 @@ impl EntityRepository {
             Some(last) => Some(last.try_get(TARGET_ID_COLUMN)?),
             None => None,
         };
-        let mut declared: IndexMap<Identifier, Vec<EntityTypeNameKey>> = IndexMap::with_capacity(rows.len());
+        let mut listed: IndexMap<Identifier, ListedTarget> = IndexMap::with_capacity(rows.len());
         for row in &rows {
             let object: &str = row.try_get(TARGET_ID_COLUMN)?;
             let Some(id) = named_entity(object)?.filter(|_| Some(object) != left) else {
                 continue;
             };
-            let types = declared.entry(id).or_default();
-            let keys: Vec<i32> = row.try_get(CurrentAttributes::ObjectTypeKeys.to_string().as_str())?;
-            for key in keys.into_iter().map(EntityTypeNameKey::from) {
-                if !types.contains(&key) {
-                    types.push(key);
+            let stored = stored_types(row, listing.holders)?;
+            let declared: Option<Vec<i32>> = row.try_get(CurrentAttributes::ObjectTypeKeys.to_string().as_str())?;
+            let target = listed.entry(id).or_insert_with(|| ListedTarget {
+                types: Vec::new(),
+                holders: match stored {
+                    Some(_) => TargetHolders::StoreAndSources,
+                    None => TargetHolders::Sources,
+                },
+            });
+            for key in stored.into_iter().chain(declared).flatten().map(EntityTypeNameKey::from) {
+                if !target.types.contains(&key) {
+                    target.types.push(key);
                 }
             }
         }
-        let mut wanted: Vec<EntityTypeNameKey> = declared.values().flatten().copied().collect();
+        let mut wanted: Vec<EntityTypeNameKey> = listed.values().flat_map(|target| &target.types).copied().collect();
         wanted.sort_unstable_by_key(|key| key.get());
         wanted.dedup();
         let type_names: HashMap<EntityTypeNameKey, EntityTypeName> = self.entity_type_names.names_of(&wanted).await?;
-        let targets = declared.into_iter().map(|(id, types)| LinkedTarget {
+        let targets = listed.into_iter().map(|(id, target)| LinkedTarget {
             id,
-            object_types: types.iter().filter_map(|key| type_names.get(key)).cloned().collect(), // clone: several targets are declared of one type
+            types: target.types.iter().filter_map(|key| type_names.get(key)).cloned().collect(), // clone: several targets are of one type
+            holders: target.holders,
         });
         Ok(ListedTargets {
             targets: targets.collect(),
             continues_from: left.map(stored_object).transpose()?,
         })
+    }
+}
+
+/// The keys of the types the store holds of the target of `row`, `None` for one
+/// it does not hold. A listing of the targets only sources hold selects none.
+fn stored_types(row: &PgRow, holders: ListedHolders<'_>) -> Result<Option<Vec<i32>>, ContextStoreError> {
+    match holders {
+        ListedHolders::SourcesAlone => Ok(None),
+        ListedHolders::EveryHolder { .. } => Ok(row.try_get(EntitySearch::EntityTypeNameKeys.to_string().as_str())?),
     }
 }
 
@@ -133,7 +163,7 @@ fn named_entity(object: &str) -> Result<Option<Identifier>, ContextStoreError> {
 
 #[cfg(test)]
 mod tests {
-    use crate::entity::unheld_targets::named_entity;
+    use crate::entity::linked_targets::named_entity;
     use andromeda_ngsi_ld_lexicon::identifier_length::IDENTIFIER_BYTE_LIMIT;
 
     #[test]

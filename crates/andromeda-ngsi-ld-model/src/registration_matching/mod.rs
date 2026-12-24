@@ -14,4 +14,5 @@
 
 pub mod entity_specification;
 pub mod match_specification;
+pub mod registered_entities;
 pub mod selector_reduction;

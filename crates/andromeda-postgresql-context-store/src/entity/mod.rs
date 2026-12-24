@@ -22,6 +22,9 @@ pub mod fused_page;
 pub mod identity_row_lock;
 /// One Entity a create or update statement wrote, and when it committed.
 pub mod landed_entity;
+/// Listing the entities a query's Relationships name that context sources may
+/// be asked for.
+mod linked_targets;
 /// One Entity a transaction locked before its writes, and the version its
 /// current state stands at.
 pub mod locked_entity;
@@ -55,9 +58,6 @@ pub mod stored_head;
 pub mod streamed_entities;
 /// The clause 4.5.1 invariant that every stored entity carries at least one type.
 pub mod types_present;
-/// Listing the entities a query's Relationships name that the store does not
-/// hold.
-mod unheld_targets;
 /// An Entity a read over many reached that does not read back.
 pub(crate) mod unreadable_entity;
 /// The statements that write the three current-state entity relations.

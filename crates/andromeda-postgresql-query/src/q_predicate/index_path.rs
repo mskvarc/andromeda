@@ -21,7 +21,7 @@ use andromeda_ngsi_ld_query::{
     filter::reading::{
         operand::Operand,
         scalar_test::ScalarTest,
-        source_held_targets::SourceHeldTargets,
+        source_held_targets::NamedTargets,
         term_reading::{TermReading, Test},
         terminal::Terminal,
         value_test::Polarity,
@@ -47,7 +47,7 @@ pub(crate) struct TermRead {
 pub(crate) enum IndexPath<'t> {
     /// Inward from the linked entities the inner term keeps, across the term's
     /// one hop.
-    Inward(&'t ResolvedHop),
+    Inward(&'t ResolvedHop<'t>),
     /// The carriers of the attribute's name, each probed for a standing
     /// instance.
     Carriers(AttributeNameKey),
@@ -61,9 +61,9 @@ pub(crate) enum IndexPath<'t> {
     Ordering(AttributeNameKey, &'t ScalarTest),
     /// The attribute's rows whose String target matches the pattern.
     Pattern(AttributeNameKey, &'t Pattern),
-    /// The annotated instances of the Relationship naming one of the entities a
-    /// context source holds.
-    Targets(AttributeNameKey, &'t SourceHeldTargets),
+    /// The instances of the Relationship that reach one of the entities judged
+    /// by what context sources hold of them.
+    Targets(AttributeNameKey, &'t NamedTargets),
 }
 
 impl<'t> IndexPath<'t> {
@@ -125,11 +125,14 @@ impl<'t> IndexPath<'t> {
     /// Whether the path stays the same whatever is bound to `term`, the term
     /// it was found for: a B-tree over the compared column, an own value's
     /// or, across a hop, the linked entity's, where an equality with several
-    /// operands reads one such B-tree per operand.
+    /// operands reads one such B-tree per operand. A hop that passes over
+    /// entities compares each linked entity with every one of these, which only a
+    /// plan holding their identifiers looks up by a hash.
     pub(crate) fn access(self, term: &ResolvedTerm<'_>) -> AccessPath {
         match self {
             IndexPath::OwnValueEquality(..) | IndexPath::Ordering(..) => AccessPath::Fixed,
             IndexPath::Carriers(_) | IndexPath::SubAttributeEquality(_) | IndexPath::Pattern(..) | IndexPath::Targets(..) => AccessPath::ByValue,
+            IndexPath::Inward(hop) if hop.guard().passed_over().is_some() => AccessPath::ByValue,
             IndexPath::Inward(_) => match IndexPath::at_attribute(term) {
                 Some(inner) => inner.access(term),
                 None if several_own_values(term) => AccessPath::Fixed,

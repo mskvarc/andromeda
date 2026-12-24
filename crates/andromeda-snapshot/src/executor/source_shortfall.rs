@@ -16,8 +16,10 @@
 //! failure and is left out. A source that answers 404 is not abnormal and
 //! carries no warning.
 
+use andromeda_failure_classification::linked_resolution_warning::with_linked_resolution_warnings;
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_problem_details::problem_detail::{ProblemClassification, ProblemDetail};
+use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use indexmap::IndexSet;
 use thiserror::Error;
 
@@ -35,6 +37,12 @@ impl SourceShortfall {
     pub(super) fn record<'w>(&mut self, warnings: impl IntoIterator<Item = &'w NgsiLdWarning>) {
         self.warnings
             .extend(warnings.into_iter().filter(|warning| reports_failure(warning.code())).cloned());
+    }
+
+    /// Record the linked Entities a hop of the query's `q` could not be followed
+    /// to at a source, as the warnings Query Entities answers with.
+    pub(super) fn record_unresolved(&mut self, unresolved: &[LinkedResolutionFailure]) {
+        self.record(&with_linked_resolution_warnings(Vec::new(), unresolved));
     }
 
     /// The problem the query's execution result carries, `None` when no
@@ -74,6 +82,7 @@ mod tests {
     use crate::executor::source_shortfall::SourceShortfall;
     use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
     use andromeda_ngsi_ld_problem_details::{problem_detail::ProblemClassification, status_member::StatusMember};
+    use andromeda_ngsi_ld_representation::linked_resolution_failure::{LinkedResolutionFailure, LinkedResolutionFailureKind};
     use pretty_assertions::assert_eq;
 
     fn failed(code: WarnCode, registration: u32) -> NgsiLdWarning {
@@ -104,6 +113,30 @@ mod tests {
         let problem = shortfall.problem().expect("a problem");
         assert_eq!(problem.classification(), ProblemClassification::BadGateway);
         assert_eq!(problem.status_member(), StatusMember::Omitted);
+    }
+
+    /// A source asked for the entities a hop of `q` names is one the query was
+    /// answered without. Data it served from a cache is not (Table 6.3.17-1).
+    #[test]
+    fn a_linked_entity_a_source_left_unresolved_is_a_failed_source() {
+        let id = "urn:ngsi-ld:Room:1".parse().expect("an identifier");
+        let mut shortfall = SourceShortfall::default();
+        shortfall.record_unresolved(&[LinkedResolutionFailure {
+            kind: LinkedResolutionFailureKind::StaleData,
+            ..LinkedResolutionFailure::unreachable(&id, &"cached")
+        }]);
+        assert_eq!(shortfall.problem(), None);
+        shortfall.record_unresolved(&[LinkedResolutionFailure::unreachable(&id, &"no response")]);
+        assert_eq!(
+            shortfall.problem().map(|problem| problem.detail().to_owned()),
+            Some(
+                concat!(
+                    "the query was answered without the context sources that failed: ",
+                    r#"199 - "linked entity urn:ngsi-ld:Room:1 could not be resolved: no response""#,
+                )
+                .to_owned()
+            )
+        );
     }
 
     #[test]

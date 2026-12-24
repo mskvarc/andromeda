@@ -16,6 +16,7 @@
 mod entity;
 mod filter_targets;
 mod resolution_failure;
+mod split_targets;
 mod temporal;
 mod traversal_parameters;
 

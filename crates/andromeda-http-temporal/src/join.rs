@@ -9,8 +9,8 @@
 //! None of the handlers decides anything about Linked Entities itself.
 
 use crate::history_read::TemporalHistoryRead;
+use andromeda_failure_classification::linked_resolution_warning::with_linked_resolution_warnings;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
-use andromeda_http_response::linked_resolution_warning::with_linked_resolution_warnings;
 use andromeda_linked_retrieval::plan::JoinPlan;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_body::TemporalBody;

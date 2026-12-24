@@ -149,6 +149,7 @@ pub mod keyed_term;
 pub mod keyed_value_equality;
 pub mod language_map;
 pub mod language_term;
+pub mod linked_target;
 #[cfg(test)]
 mod lowered_filter;
 pub mod member_jsonpath;
@@ -168,7 +169,6 @@ pub mod structured_target;
 pub mod sub_attribute;
 pub mod traversal;
 pub mod typed_column;
-pub mod unheld_target;
 pub mod value_column;
 pub mod value_object_guard;
 pub mod value_object_member;

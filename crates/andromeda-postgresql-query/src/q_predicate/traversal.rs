@@ -39,15 +39,20 @@ mod windowed_hop;
 
 use crate::{
     entity_row_refs::EntityRowRefs,
-    q_predicate::{instance_scan::InstanceScan, resolved_filter::HopGuard},
+    q_predicate::{
+        instance_scan::InstanceScan,
+        resolved_filter::{HopGuard, TypeGuard},
+    },
     standing_instant::instant_of,
 };
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::filter::reading::family_reading::hop_families;
 use andromeda_postgresql_schema::current::{CurrentAttributes, Entities, EntitySearch};
 use andromeda_postgresql_seaquery::{
     jsonb::{jsonb_array_elements_text, jsonb_build_array},
     literal::int_literal,
     operator::array_contains_key,
+    pg_array::is_none_of,
     pg_operator::PgBinaryOperator,
 };
 use andromeda_postgresql_stored_form::{entity_sides::holds_standing_state, expiry::unexpired};
@@ -119,7 +124,7 @@ impl LinkedHop {
     ///
     /// A deleted Relationship needs no exclusion: `current_attributes` holds no
     /// tombstone row, and the history probe excludes deletions itself.
-    pub(crate) fn probe(&self, relationship_id: AttributeNameKey, guard: &HopGuard, outer: &InstanceScan<'_>, inner: Condition) -> Condition {
+    pub(crate) fn probe(&self, relationship_id: AttributeNameKey, guard: &HopGuard<'_>, outer: &InstanceScan<'_>, inner: Condition) -> Condition {
         match outer {
             InstanceScan::Current(rows) | InstanceScan::Walked(rows) => {
                 let probe = self.current_objects(relationship_id, rows);
@@ -153,7 +158,7 @@ impl LinkedHop {
     pub(crate) fn linking_branches(
         &self,
         relationship_id: AttributeNameKey,
-        guard: &HopGuard,
+        guard: &HopGuard<'_>,
         outer: &EntityRowRefs,
         inner: Condition,
     ) -> [SelectStatement; 2] {
@@ -173,7 +178,7 @@ impl LinkedHop {
     fn linking_branch(
         &self,
         relationship_id: AttributeNameKey,
-        guard: &HopGuard,
+        guard: &HopGuard<'_>,
         outer: &EntityRowRefs,
         inner: Condition,
         names_linked: SimpleExpr,
@@ -197,9 +202,9 @@ impl LinkedHop {
     }
 
     /// One probe over the Relationship's instances, completed with the type
-    /// guard, read from `guarded`, and the inner predicate on the entity each
-    /// instance names.
-    fn completed(&self, mut probe: SelectStatement, guard: &HopGuard, guarded: GuardedRow<'_>, inner: Condition) -> SelectStatement {
+    /// guard, read from `guarded`, the entities the hop passes over, and the
+    /// inner predicate on the entity each instance names.
+    fn completed(&self, mut probe: SelectStatement, guard: &HopGuard<'_>, guarded: GuardedRow<'_>, inner: Condition) -> SelectStatement {
         let linked = || Alias::new(self.linked_entity.as_str());
         // One identity row serves both APIs, so a hop over current state keeps
         // the linked entity only where it holds a current state that has not
@@ -216,9 +221,9 @@ impl LinkedHop {
         // the attribute-name test to match any entity in the tenant that carries it.
         // The guard is the only reader of the linked entity's search row, so the
         // row is joined only when there is one.
-        match guard {
-            HopGuard::AnyEntity => {}
-            HopGuard::OneOf(types) => {
+        match guard.types() {
+            TypeGuard::AnyType => {}
+            TypeGuard::OneOf(types) => {
                 let entity_type_name_keys = match guarded {
                     GuardedRow::Search(outer) => {
                         let search = || Alias::new(self.linked_search.as_str());
@@ -234,6 +239,12 @@ impl LinkedHop {
                 };
                 probe.and_where(type_guard(types, &entity_type_name_keys));
             }
+        }
+        if let Some(passed_over) = guard.passed_over() {
+            probe.and_where(is_none_of(
+                SeaExpr::col((linked(), Entities::Id)),
+                passed_over.ids().iter().map(Identifier::to_string),
+            ));
         }
         // The inner predicate is added as its own condition for the same reason,
         // before any future compilation of it renders a top-level `OR`.
@@ -366,7 +377,12 @@ fn type_guard(types: &[EntityTypeNameKey], entity_type_name_keys: &SimpleExpr) -
 mod tests {
     use crate::{
         history_source::{HistoryBranch, HistoryOf},
-        q_predicate::{history_window::HistoryWindow, instance_scan::InstanceScan, resolved_filter::HopGuard, traversal::LinkedHop},
+        q_predicate::{
+            history_window::HistoryWindow,
+            instance_scan::InstanceScan,
+            resolved_filter::{HopGuard, TypeGuard},
+            traversal::LinkedHop,
+        },
     };
     use andromeda_ngsi_ld_lexicon::{time::date_time::NgsiLdDateTime, time_prop::TimeProp};
     use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
@@ -387,7 +403,12 @@ mod tests {
             .interval(TimeInterval::After(start))
             .build();
         let inner = Condition::all().add(Expr::col((Alias::new("le1"), Alias::new("entity_key"))).eq(5));
-        let probe = LinkedHop::at_depth(1).probe(AttributeNameKey::from(4), &HopGuard::AnyEntity, &InstanceScan::History(&window), inner);
+        let probe = LinkedHop::at_depth(1).probe(
+            AttributeNameKey::from(4),
+            &HopGuard::new(TypeGuard::AnyType, None),
+            &InstanceScan::History(&window),
+            inner,
+        );
         let statement = Query::select().expr(Expr::val(1)).cond_where(probe).to_owned();
         assert_statement_snapshot!("traversal-a-windowed-hop-probes-the-window", statement);
     }
@@ -406,7 +427,7 @@ mod tests {
             .build();
         let probe = LinkedHop::at_depth(1).probe(
             AttributeNameKey::from(4),
-            &HopGuard::OneOf(vec![EntityTypeNameKey::from(3)]),
+            &HopGuard::new(TypeGuard::OneOf(vec![EntityTypeNameKey::from(3)]), None),
             &InstanceScan::History(&window),
             Condition::all(),
         );
@@ -428,7 +449,7 @@ mod tests {
             .build();
         let probe = LinkedHop::at_depth(1).probe(
             AttributeNameKey::from(4),
-            &HopGuard::AnyEntity,
+            &HopGuard::new(TypeGuard::AnyType, None),
             &InstanceScan::History(&window),
             Condition::all(),
         );

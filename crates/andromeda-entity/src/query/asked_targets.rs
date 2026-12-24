@@ -1,4 +1,5 @@
-//! The targets a request has asked the context sources for (clause 4.5.23.1).
+//! The whole Entities a request has asked the context sources for (clause
+//! 4.5.23.1).
 //!
 //! Several hops may name one entity, and it is asked for once. A registration
 //! is matched by the type of what is asked for (clause 5.12), so a Relationship
@@ -20,9 +21,9 @@ impl AskedTargets {
             .filter(|target| {
                 let types = self.0.entry(target.id.clone()).or_default(); // clone: the target is handed to the sources
                 let known = types.len();
-                for object_type in &target.object_types {
-                    if !types.contains(object_type) {
-                        types.push(object_type.clone()); // clone: the target is handed to the sources
+                for entity_type in &target.types {
+                    if !types.contains(entity_type) {
+                        types.push(entity_type.clone()); // clone: the target is handed to the sources
                     }
                 }
                 types.len() > known
@@ -39,11 +40,13 @@ impl AskedTargets {
 #[cfg(test)]
 mod tests {
     use crate::{port::linked_target::LinkedTarget, query::asked_targets::AskedTargets};
+    use andromeda_ngsi_ld_query::filter::reading::source_held_targets::TargetHolders;
 
-    fn target(id: &str, object_type: &str) -> LinkedTarget {
+    fn target(id: &str, entity_type: &str) -> LinkedTarget {
         LinkedTarget {
             id: id.parse().expect("an identifier"),
-            object_types: vec![format!("https://example.com/{object_type}").parse().expect("a type")],
+            types: vec![format!("https://example.com/{entity_type}").parse().expect("a type")],
+            holders: TargetHolders::Sources,
         }
     }
 

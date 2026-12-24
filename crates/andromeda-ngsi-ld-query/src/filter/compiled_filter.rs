@@ -14,7 +14,7 @@ use crate::{
     filter::{
         Filter,
         language_matching::LanguageMatching,
-        reading::{filter_reading::FilterReading, source_held_targets::SourceHeldTargets, term_reading::TermReading},
+        reading::{filter_reading::FilterReading, source_held_targets::JudgedTargets, term_reading::TermReading},
     },
     name_stage::Expanded,
 };
@@ -40,15 +40,16 @@ impl CompiledFilter {
         }
     }
 
-    /// The filter whose hops also name the entities context sources hold, as
-    /// `held` gives them for a term and the depth of a hop
-    /// ([`FilterReading::reaching`]). The expanded filter is the one written:
-    /// what a source holds is known to the execution alone.
+    /// The filter whose hops also name the entities context sources hold, and
+    /// pass over those assembled from a stored part, as `judged` gives them for
+    /// a term and the depth of a hop ([`FilterReading::reaching`]). The
+    /// expanded filter is the one written: what a source holds is known to the
+    /// execution alone.
     #[must_use]
-    pub fn reaching(&self, held: &impl Fn(&TermReading, usize) -> Option<SourceHeldTargets>) -> CompiledFilter {
+    pub fn reaching(&self, judged: &impl Fn(&TermReading, usize) -> JudgedTargets) -> CompiledFilter {
         CompiledFilter {
             filter: self.filter.clone(), // clone: the compilation is shared by every page of the query
-            reading: self.reading.reaching(held),
+            reading: self.reading.reaching(judged),
         }
     }
 
