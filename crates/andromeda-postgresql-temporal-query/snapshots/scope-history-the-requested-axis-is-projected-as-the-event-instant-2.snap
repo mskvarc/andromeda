@@ -283,5 +283,6 @@ ORDER BY
   "sh"."modified_at" ASC,
   "sh"."recorded_at" ASC,
   "sh"."write_id" ASC,
+  "sh"."observed_at" ASC,
   "sh"."write_ordinal" ASC
 1: String 'urn:ngsi-ld:Vehicle:B9211'

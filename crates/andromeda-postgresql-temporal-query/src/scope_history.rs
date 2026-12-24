@@ -71,7 +71,8 @@ pub fn scope_is_selected(compiled: &CompiledTemporalQuery) -> bool {
 /// 4.5.7 makes the temporal representation of a Property "an Array of JSON-LD
 /// objects, each one representing an instance of the referred Property [...]
 /// at a particular point in time", so the instant separates the events and
-/// the write identity alone does not.
+/// the write identity alone does not. The events of one write share their
+/// `createdAt` and `modifiedAt`, so its rows come by their `observedAt` first.
 ///
 /// `lastN` does not bound this statement. Clause 5.7.4.4 defines it over "a
 /// number, n, of Attribute instances", and clause 4.5.6 names the Scope beside
@@ -129,6 +130,7 @@ pub(crate) fn order_scope_events(select: &mut SelectStatement, axis: ScopeHistor
         .order_by((ScopeEvent, axis), Order::Asc)
         .order_by((ScopeEvent, ScopeHistory::RecordedAt), Order::Asc)
         .order_by((ScopeEvent, ScopeHistory::WriteId), Order::Asc)
+        .order_by((ScopeEvent, ScopeHistory::ObservedAt), Order::Asc)
         .order_by((ScopeEvent, ScopeHistory::WriteOrdinal), Order::Asc);
 }
 

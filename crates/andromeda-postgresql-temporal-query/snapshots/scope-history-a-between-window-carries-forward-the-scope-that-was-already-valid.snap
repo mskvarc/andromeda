@@ -548,6 +548,7 @@ ORDER BY
   "sh"."observed_at" ASC,
   "sh"."recorded_at" ASC,
   "sh"."write_id" ASC,
+  "sh"."observed_at" ASC,
   "sh"."write_ordinal" ASC
 1: String 'urn:ngsi-ld:Vehicle:B9211'
 2: ChronoDateTimeUtc '2018-08-01 13:00:00.000000 +00:00'

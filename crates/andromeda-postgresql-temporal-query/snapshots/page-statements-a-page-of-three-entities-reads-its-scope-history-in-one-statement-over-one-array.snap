@@ -77,6 +77,7 @@ ORDER BY
   "sh"."created_at" ASC,
   "sh"."recorded_at" ASC,
   "sh"."write_id" ASC,
+  "sh"."observed_at" ASC,
   "sh"."write_ordinal" ASC
 1: Array ARRAY ['urn:ngsi-ld:Bin:1','urn:ngsi-ld:Bin:2','urn:ngsi-ld:Bin:3']
 2: Int 1

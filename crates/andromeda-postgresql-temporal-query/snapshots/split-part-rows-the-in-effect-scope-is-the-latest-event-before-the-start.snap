@@ -85,6 +85,7 @@ ORDER BY
   "sh"."observed_at" ASC,
   "sh"."recorded_at" ASC,
   "sh"."write_id" ASC,
+  "sh"."observed_at" ASC,
   "sh"."write_ordinal" ASC
 1: ChronoDateTimeUtc '2020-08-01 12:00:00.000000 +00:00'
 2: Int 1

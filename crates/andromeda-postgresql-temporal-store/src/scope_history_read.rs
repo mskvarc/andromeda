@@ -52,16 +52,28 @@ struct StoredScopeRow {
     value: ScopeHistoryValue,
 }
 
+impl StoredScopeRow {
+    /// Whether the two rows are of the one instance a write stated. A removal is
+    /// none with a path: clause 4.18 admits the NGSI-LD Null "only in case of
+    /// deleted scopes", so it is no Scope of an array.
+    fn is_of_one_event_with(&self, other: &StoredScopeRow) -> bool {
+        let event = |row: &StoredScopeRow| (row.identity.write_id, row.event_at, row.axes.observed_at, row.value.kind());
+        event(self) == event(other)
+    }
+}
+
 /// Decode the scope statement's rows into the reified scope instances the
 /// temporal representation carries.
 ///
 /// The statement orders the rows so that the rows of one event arrive together
 /// and in write order, so folding is over consecutive runs rather than over a
-/// map. The run is keyed by the write the rows belong to *and* the instant they
-/// share on the requested axis: clause 4.18 renders the several Scopes of one
-/// write as one instance holding an array, while clause 4.5.7 lets that same
-/// write state several instances, "each one representing an instance of the
-/// referred Property [...] at a particular point in time".
+/// map. The run is keyed by the write the rows belong to *and* the instants they
+/// share, on the requested axis and on `observedAt`: clause 4.18 renders the
+/// several Scopes of one write as one instance holding an array, while clause
+/// 4.5.7 lets that same write state several instances, "each one representing an
+/// instance of the referred Property [...] at a particular point in time". Those
+/// have one `createdAt` and one `modifiedAt`, so on either of these the
+/// `observedAt` alone tells them apart.
 ///
 /// # Errors
 ///
@@ -81,10 +93,7 @@ pub(crate) fn decode_scope_history(rows: &[PgRow]) -> Result<Vec<TemporalHistory
     let mut events: Vec<TemporalHistoryObservation> = Vec::new();
     let mut event: Vec<&StoredScopeRow> = Vec::new();
     for row in &decoded {
-        if event
-            .first()
-            .is_some_and(|first| first.identity.write_id != row.identity.write_id || first.event_at != row.event_at)
-        {
+        if event.first().is_some_and(|first| !first.is_of_one_event_with(row)) {
             events.push(fold_event(&event, &scope_attribute)?);
             event.clear();
         }
@@ -134,14 +143,13 @@ fn fold_event(event: &[&StoredScopeRow], scope_attribute: &AttributeName) -> Res
     })
 }
 
-/// The value one write's rows amount to.
+/// The value one event's rows amount to.
 ///
 /// Clause 4.18: "The value of scope is represented as a JSON array in case
 /// there is more than one Scope", so a single Scope is the bare path and
-/// several are the array of them, in the order the write recorded them. A
-/// removal is its own row and never shares a write with a path (clause 4.18
-/// admits the NGSI-LD Null "only in case of deleted scopes"), so a write whose
-/// first row is a removal is a removal.
+/// several are the array of them, in the order the write recorded them. The
+/// rows of an event are all paths or all removals, so one whose first row is a
+/// removal is a removal.
 fn scope_value(write: &[&StoredScopeRow]) -> Result<TemporalValue, TemporalStoreError> {
     let mut paths = Vec::with_capacity(write.len());
     for row in write {
@@ -266,6 +274,26 @@ mod tests {
             folded.row.value,
             TemporalValue::Scopes(vec![scope_path("/Madrid/Centro"), scope_path("/Company123/UnitA")])
         );
+    }
+
+    /// Clause 4.5.7: a write may state the Scope at several points in time. They
+    /// share the instant the write was accepted at, and stay the instances they are
+    /// on `createdAt` and `modifiedAt` too.
+    #[test]
+    fn scopes_of_one_write_observed_apart_and_a_removal_are_events_of_their_own() {
+        let first = stored(0, path("/Madrid/Centro"));
+        let beside = stored(1, path("/Company123/UnitA"));
+        let mut later = stored(2, path("/Madrid/Retiro"));
+        later.axes.observed_at = Some(instant(1_533_124_800));
+        let removal = stored(
+            3,
+            ScopeHistoryValue::Tombstone {
+                deleted_at: instant(1_533_121_200),
+            },
+        );
+        assert!(first.is_of_one_event_with(&beside));
+        assert!(!first.is_of_one_event_with(&later));
+        assert!(!first.is_of_one_event_with(&removal));
     }
 
     /// Clause 4.18 reserves the NGSI-LD Null for a deleted scope, which the
