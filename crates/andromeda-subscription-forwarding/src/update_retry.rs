@@ -13,7 +13,8 @@ pub const UPDATE_RETRY: BackoffSchedule = BackoffSchedule::new(Duration::from_se
 
 /// How often, and how far apart, the source a registration stopped naming is
 /// asked to delete a copy: four times within about a minute. Nothing can ask it
-/// later, since its address is not kept.
+/// later, since its address is not kept, and the source the registration names
+/// now is asked in its place.
 pub const LEFT_COPY_RETRY: RetryPolicy = RetryPolicy {
     attempts: NonZeroU32::MIN.saturating_add(3),
     schedule: BackoffSchedule::new(Duration::from_secs(5), Duration::from_secs(30), Growth::Doubling),

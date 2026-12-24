@@ -14,7 +14,12 @@ SELECT
   CURRENT_TIMESTAMP + (make_interval(secs => $3)),
   CURRENT_TIMESTAMP + (make_interval(secs => $4))
 ON CONFLICT
-  ("remote_subscription_id") DO NOTHING
+  ("remote_subscription_id")
+DO UPDATE SET
+  "may_arrive_until" = GREATEST(
+    "withdrawn_subscription_copies"."may_arrive_until",
+    "excluded"."may_arrive_until"
+  )
 1: String 'urn:ngsi-ld:ContextSourceRegistration:b'
 2: String 'urn:ngsi-ld:Subscription:remote'
 3: Double 60

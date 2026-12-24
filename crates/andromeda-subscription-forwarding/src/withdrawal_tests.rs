@@ -3,6 +3,7 @@
 //! in-memory doubles.
 
 use crate::reassembly_harness::{ReassemblyScene, SceneSpec, copy_subscription, identifier, scripted_answers::Switched, subscribing_source::SubscribingSource};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use enumset::EnumSet;
 use sonic_rs::json;
@@ -14,12 +15,17 @@ const SOURCE: &str = "urn:ngsi-ld:ContextSourceRegistration:withdrawn";
 /// A scene whose copy at `source` is replaced by an update, since the source
 /// advertises no update.
 async fn scene(source: &SubscribingSource) -> ReassemblyScene {
+    scene_holding(source, copy_subscription()).await
+}
+
+/// The scene of [`scene`], its copy carrying the identifier `copy` at `source`.
+async fn scene_holding(source: &SubscribingSource, copy: Identifier) -> ReassemblyScene {
     ReassemblyScene::start(SceneSpec {
         subscription_members: json!({}),
         registrations: vec![source.stored()],
         copies: vec![ForwardedCopy {
             registration: identifier(SOURCE),
-            remote_subscription: copy_subscription(),
+            remote_subscription: copy,
         }],
         held_members: EnumSet::empty(),
         ..SceneSpec::default()
@@ -91,22 +97,31 @@ async fn a_source_that_refuses_every_deletion_is_given_no_further_copy_until_its
 
 /// A removed registration names the source for the last time, so its copies are
 /// deleted there at once. One the source does not delete can be asked for no
-/// more, and is forgotten with its route by the background pass.
+/// more, and is forgotten with its route by the background pass, or at once when
+/// the source assigned its identifier.
 #[tokio::test]
 async fn the_copies_of_a_removed_registration_lose_their_routes_whatever_the_source_answers() {
-    for (status, left) in [(204, 0), (404, 0), (503, 1), (405, 1)] {
+    let minted = identifier("urn:ngsi-ld:Subscription:forwarded-3b1f8d52-6c47-4e9a-a1d3-5f209b7ce648");
+    for (copy, status, left) in [
+        (minted.clone(), 204, 0),
+        (minted.clone(), 404, 0),
+        (minted.clone(), 503, 1),
+        (minted, 405, 1),
+        (copy_subscription(), 204, 0),
+        (copy_subscription(), 503, 0),
+    ] {
         let source = source_deleting(Switched::to(ResponseTemplate::new(status))).await;
-        let scene = scene(&source).await;
+        let scene = scene_holding(&source, copy.clone()).await;
 
         scene.remove_registration(&source.stored()).await.expect("the registration is removed");
-        pretty_assertions::assert_eq!(source.deleted().await.len(), 1, "{status}");
-        pretty_assertions::assert_eq!(scene.maps().withdrawn_copies().len(), left, "{status}");
+        pretty_assertions::assert_eq!(source.deleted().await.len(), 1, "{copy} {status}");
+        pretty_assertions::assert_eq!(scene.maps().withdrawn_copies().len(), left, "{copy} {status}");
 
         scene.maps().make_due();
         scene.settle_overdue().await.expect("the pass runs");
-        pretty_assertions::assert_eq!(source.deleted().await.len(), 1, "{status}");
-        pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), Vec::new(), "{status}");
-        pretty_assertions::assert_eq!(scene.router().unregistered(), vec![copy_subscription()], "{status}");
+        pretty_assertions::assert_eq!(source.deleted().await.len(), 1, "{copy} {status}");
+        pretty_assertions::assert_eq!(scene.maps().withdrawn_copies(), Vec::new(), "{copy} {status}");
+        pretty_assertions::assert_eq!(scene.router().unregistered(), vec![copy], "{status}");
     }
 }
 

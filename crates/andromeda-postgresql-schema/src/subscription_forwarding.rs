@@ -186,12 +186,14 @@ pub enum WithdrawnSubscriptionCopies {
     RemoteSubscriptionId,
     /// The registration whose source holds the copy.
     RegistrationId,
-    /// How often the source failed to delete the copy.
+    /// How often the source failed to delete the copy. A deletion that only waited
+    /// is not counted.
     Postponements,
     /// When the copy's deletion is next due, NULL while its source takes none.
     WithdrawalDueAt,
     /// Until when what was sent under the copy's identifier may still reach the
-    /// source, NULL when nothing was on its way.
+    /// source: the end of the lease of its claim, and a minute after the withdrawal
+    /// at most for a claim that was put off. NULL when nothing was on its way.
     MayArriveUntil,
 }
 

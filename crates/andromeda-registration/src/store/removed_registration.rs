@@ -22,7 +22,8 @@ pub struct RemovedRegistration {
     /// recorded under the registration, its record removed with it, every one
     /// on its way there to take the place of another, and every one withdrawn
     /// before. Each is owed its deletion, so its identifier is forgotten even
-    /// when nobody acts on this.
+    /// when nobody acts on this. One under an identifier the source assigned is
+    /// not, and is named here for the last time.
     pub forwarded: Vec<Identifier>,
 }
 

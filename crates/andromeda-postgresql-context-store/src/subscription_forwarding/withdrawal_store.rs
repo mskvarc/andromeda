@@ -4,19 +4,22 @@ use crate::{
     store_fault::persistence_error,
     subscription_forwarding::{
         claim_statements::settle_claim_statement,
-        copy_identifiers::{CopySelection, forget_copies_statement, forget_copy_statement, hold_copies_statement},
+        copy_identifiers::{CopySelection, RegistrationSelection, forget_copies_statement, forget_copy_statement, hold_copies_statement},
         repo::{SubscriptionForwardingRepository, committed, execute},
-        stored_copy::forwarded_copy,
+        stored_copy::{forwarded_copy, uri},
         withdrawal_statements::{
             await_arrival_statement,
+            defer_withdrawal_statement,
             forget_orphan_statement,
             forget_withdrawal_statement,
             outstanding_deletion_statement,
             owe_claimed_statement,
             owe_withdrawal_statement,
             owe_withdrawals_statement,
+            owed_withdrawal_statement,
             postpone_withdrawal_statement,
             suspend_withdrawal_statement,
+            withdrawn_at_statement,
         },
     },
 };
@@ -26,7 +29,7 @@ use andromeda_postgresql_seaquery::statement::Statement;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use andromeda_subscription_forwarding::{
     error::SubscriptionForwardingError,
-    withdrawal_ledger::{CopyAbsence, CopyArrival, SourceDeletions, WithdrawalLedger},
+    withdrawal_ledger::{CopyAbsence, CopyArrival, SourceDeletions, WithdrawalLedger, WithdrawalStanding},
 };
 use futures::future::BoxFuture;
 
@@ -175,6 +178,58 @@ impl WithdrawalLedger for SubscriptionForwardingRepository {
                 _ => CopyAbsence::Final,
             })
         })
+    }
+
+    fn owed_at<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        registration: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Vec<Identifier>, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let statement = &withdrawn_at_statement(RegistrationSelection::One(registration));
+            let owed: Vec<(String, String)> = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_as().fetch_all(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            owed.iter().map(|(_, remote)| uri(remote)).collect()
+        })
+    }
+
+    fn standing_of_withdrawal<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        copy: &'life1 ForwardedCopy,
+    ) -> BoxFuture<'async_trait, Result<WithdrawalStanding, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move {
+            let statement = &owed_withdrawal_statement(copy);
+            let owed = read_idle(self.pool(), |mut connection| async move {
+                statement.to_query_scalar::<bool>().fetch_one(&mut *connection).await
+            })
+            .await
+            .map_err(|error| persistence_error::<SubscriptionForwardingError>(error))?;
+            Ok(if owed { WithdrawalStanding::Owed } else { WithdrawalStanding::Settled })
+        })
+    }
+
+    fn defer_withdrawal<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        remote: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait,
+    {
+        Box::pin(async move { self.run(&defer_withdrawal_statement(remote)).await.map(drop) })
     }
 
     fn postpone_withdrawal<'life0, 'life1, 'async_trait>(

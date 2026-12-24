@@ -26,8 +26,11 @@ pub trait RegistrationRemovalHook: Send + Sync + 'static {
     fn removed(self: Arc<Self>, removed: RemovedRegistration) -> BoxFuture<'static, ()>;
 
     /// An update has the registration name another context source; tear down the
-    /// copies it left at the one `left` names, as
-    /// [`RegistrationRemovalHook::removed`] does, and place those the update
-    /// recorded for the source it names now.
+    /// copies it left at the one `left` names, and place those the update recorded
+    /// for the source it names now. That one is asked for a deletion the source
+    /// before does not confirm, since it can be the same broker under another name,
+    /// but for none under an identifier the source before assigned. Whoever updated
+    /// the registration waits only as long as the hook has it wait, and not for the
+    /// later attempts at the source before.
     fn moved(self: Arc<Self>, left: RemovedRegistration) -> BoxFuture<'static, ()>;
 }

@@ -8,6 +8,9 @@
 //! under a forwarded copy's identifier is re-assembled and delivered to the
 //! local subscriber under the local subscription's identifier.
 
+/// What becomes of a copy its source assigned an identifier of its own.
+#[cfg(test)]
+mod assigned_identifier_tests;
 /// The filters a copy carries to its source, and which broker decides them.
 pub mod carried_filters;
 /// The companion context source registration subscription of a local subscription.
@@ -56,6 +59,9 @@ pub mod inbound;
 /// What a source whose registration starts to match is given.
 #[cfg(test)]
 mod late_placement_tests;
+/// The copies a source is still asked to delete that its registration names no
+/// more.
+mod left_copies;
 /// The lifecycle of a local subscription as the distributed side follows it.
 mod lifecycle_hook;
 /// The lifecycle steps of one local subscription, run one after the other.
@@ -65,6 +71,8 @@ mod lifecycle_step_tests;
 pub mod mapping;
 /// The identifier this broker mints for a subscription it hands to a peer.
 mod minted_subscription_id;
+/// Deleting the copies held at a context source its registration names no more.
+mod moved_registration;
 /// What a step does when a change overtakes it or the one before it ended early.
 #[cfg(test)]
 mod moved_registration_tests;
@@ -146,6 +154,11 @@ pub mod step_runner;
 /// What becomes of a copy at a source that cannot be reached or changed.
 #[cfg(test)]
 mod unreached_source_tests;
+/// What becomes of a copy a step sent and nothing records any more.
+mod unrecorded_copy;
+/// What becomes of a copy whose registration is changed while it is sent.
+#[cfg(test)]
+mod unrecorded_copy_tests;
 /// When what failed is tried again.
 pub mod update_retry;
 /// The copies owed their deletion at a source.
@@ -182,7 +195,7 @@ andromeda_architecture_checks::dependency_boundary! {
         "andromeda-subscription",
         "andromeda-tenancy",
     ],
-    allow_workspace_dev_dependencies: ["andromeda-configuration", "andromeda-context-commit", "andromeda-retry"],
+    allow_workspace_dev_dependencies: ["andromeda-configuration", "andromeda-context-commit"],
     allow_production_dependencies: [],
 }
 

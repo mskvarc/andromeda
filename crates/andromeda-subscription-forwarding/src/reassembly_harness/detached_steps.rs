@@ -39,9 +39,13 @@ impl DetachedSteps {
     /// End every step where it stands, and wait until none runs.
     pub(crate) async fn stop(&self) {
         self.stopped.store(true, Ordering::SeqCst);
-        let started = self.started.lock().expect("the steps are never poisoned").clone();
-        started.iter().for_each(AbortHandle::abort);
-        while !started.iter().all(AbortHandle::is_finished) {
+        self.started.lock().expect("the steps are never poisoned").iter().for_each(AbortHandle::abort);
+        self.ended().await;
+    }
+
+    /// Wait until no step runs, those another step started among them.
+    pub(crate) async fn ended(&self) {
+        while !self.started.lock().expect("the steps are never poisoned").iter().all(AbortHandle::is_finished) {
             yield_now().await;
         }
     }

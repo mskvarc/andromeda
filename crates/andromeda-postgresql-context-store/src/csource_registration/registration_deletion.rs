@@ -8,7 +8,9 @@
 //! reads every copy owed one there, and removes the information rows and the
 //! registration row, with which the records of the copies go, all in one
 //! transaction, returning what it removed. So each copy stays named until its
-//! route is forgotten, whether or not anybody asks the source for its deletion.
+//! route is forgotten, whether or not anybody asks the source for its deletion. A
+//! copy under an identifier its source assigned is named by what the deletion
+//! returns alone, since no other source may ever be asked about it.
 //!
 //! A copy recorded before the lock is among the copies it owes. Recording one
 //! locks the registration's row against a change, so a copy recorded meanwhile
@@ -27,7 +29,7 @@ use crate::{
     subscription_forwarding::{
         copy_identifiers::RegistrationSelection,
         owed_changes::{OwingChange, owe},
-        withdrawal_statements::withdrawn_at_statement,
+        withdrawal_statements::{forget_assigned_withdrawals_statement, withdrawn_at_statement},
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -46,12 +48,12 @@ use chrono::{DateTime, Utc};
 use sea_query::{Condition, Expr as SeaExpr, ExprTrait, LockType, Order, Query, SelectStatement};
 use sqlx::PgConnection;
 
-/// A copy owed its deletion, beside the registration it was held at.
-pub(super) struct HeldCopy {
+/// A copy to delete, beside the registration it was held at.
+struct HeldCopy {
     /// The registration whose context source may hold the copy.
     held_at: Identifier,
     /// The identifier the copy carries there.
-    pub(super) remote: Identifier,
+    remote: Identifier,
 }
 
 /// Parse a stored identifier back into a URI.
@@ -59,15 +61,26 @@ fn uri(raw: &str) -> Result<Identifier, RegistrationError> {
     raw.parse::<Identifier>().map_err(|error| RegistrationError::from(undecodable(&error)))
 }
 
-/// Every copy owed its deletion at `registrations`, read in the transaction open
-/// on `connection`.
-pub(super) async fn withdrawn_copies(connection: &mut PgConnection, registrations: RegistrationSelection<'_>) -> Result<Vec<HeldCopy>, RegistrationError> {
-    let rows: Vec<(String, String)> = withdrawn_at_statement(registrations)
+/// Every copy owed its deletion at `registrations`, each of which the transaction
+/// open on `connection` removes or has name another context source.
+///
+/// The deletion of one that carries an identifier its source assigned is owed no
+/// more: the source the registration names next, once it is created again or as
+/// updated, may hold a subscription of its own under it. This answer is the last
+/// that names such a copy.
+async fn last_copies_at(connection: &mut PgConnection, registrations: RegistrationSelection<'_>) -> Result<Vec<HeldCopy>, RegistrationError> {
+    let assigned: Vec<(String, String)> = forget_assigned_withdrawals_statement(registrations)
         .to_query_as()
         .fetch_all(&mut *connection)
         .await
         .map_err(|error| persistence_error::<RegistrationError>(error))?;
-    rows.iter()
+    let owed: Vec<(String, String)> = withdrawn_at_statement(registrations)
+        .to_query_as()
+        .fetch_all(&mut *connection)
+        .await
+        .map_err(|error| persistence_error::<RegistrationError>(error))?;
+    owed.iter()
+        .chain(&assigned)
         .map(|(held_at, remote)| {
             Ok(HeldCopy {
                 held_at: uri(held_at)?,
@@ -77,11 +90,19 @@ pub(super) async fn withdrawn_copies(connection: &mut PgConnection, registration
         .collect()
 }
 
+/// The identifier of every copy left at the context source `registration` named
+/// before the transaction open on `connection` had it name another.
+pub(super) async fn copies_left_at(connection: &mut PgConnection, registration: &Identifier) -> Result<Vec<Identifier>, RegistrationError> {
+    let copies = last_copies_at(connection, RegistrationSelection::One(registration)).await?;
+    Ok(copies.into_iter().map(|copy| copy.remote).collect())
+}
+
 /// Owe every copy recorded at a registration `registrations` reads its deletion
-/// in the transaction open on `connection`, and read every copy owed one there.
+/// in the transaction open on `connection`, and read every copy its source is to
+/// be asked about.
 async fn withdraw_copies(connection: &mut PgConnection, registrations: &SelectStatement) -> Result<Vec<HeldCopy>, RegistrationError> {
     owe::<RegistrationError>(connection, &ContextTarget::Live, OwingChange::RegistrationsDeleted(registrations)).await?;
-    withdrawn_copies(connection, RegistrationSelection::Each(registrations)).await
+    last_copies_at(connection, RegistrationSelection::Each(registrations)).await
 }
 
 /// The identifier of every registration `selected` selects.

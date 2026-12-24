@@ -2,9 +2,9 @@
 
 use crate::{
     error::SubscriptionForwardingError,
-    reassembly_harness::forwarding_maps::{CopyRecord, ForwardingMaps, Rows, Withdrawal, due_again, identifiers_of},
+    reassembly_harness::forwarding_maps::{CopyRecord, ForwardingMaps, HeldClaim, OwedReads, Rows, Withdrawal, due_again, identifiers_of},
     update_retry::UPDATE_RETRY,
-    withdrawal_ledger::{CopyAbsence, CopyArrival, SourceDeletions, WithdrawalLedger},
+    withdrawal_ledger::{CopyAbsence, CopyArrival, SourceDeletions, WithdrawalLedger, WithdrawalStanding},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
@@ -24,6 +24,16 @@ impl Withdrawal {
     }
 }
 
+/// Until when what was sent under `claim` may still reach its source: until its
+/// lease ends, which putting the claim off moves to the next attempt.
+fn arrival_bound(claim: &HeldClaim) -> Instant {
+    if claim.postponements > 0 {
+        claim.lease_until.min(Instant::now() + UPDATE_RETRY.first())
+    } else {
+        claim.lease_until
+    }
+}
+
 /// The deletions owed for `record` when it leaves the mappings: of the recorded
 /// copy and of the one claimed to replace it, the claimed one being the one that
 /// may be on its way.
@@ -33,12 +43,21 @@ pub(super) fn withdrawals_of(record: &CopyRecord) -> Vec<Withdrawal> {
         .into_iter()
         .map(|copy| {
             let is_claimed = claimed.is_some_and(|claim| *claim.replacement.as_ref().unwrap_or(&record.remote) == copy.remote_subscription);
-            Withdrawal::of(copy, claimed.filter(|_| is_claimed).map(|claim| claim.lease_until))
+            Withdrawal::of(copy, claimed.filter(|_| is_claimed).map(arrival_bound))
         })
         .collect()
 }
 
 impl ForwardingMaps {
+    /// Make every deletion owed due now, whether or not the copy may still be on its
+    /// way.
+    pub(crate) fn make_deletions_due(&self) {
+        let now = Instant::now();
+        for withdrawal in &mut self.rows().withdrawals {
+            withdrawal.due = Some(now);
+        }
+    }
+
     /// Take the copies `leaving` picks from the mappings and owe each its
     /// deletion.
     fn withdraw(&self, leaving: impl Fn(&CopyRecord) -> bool) -> Vec<ForwardedCopy> {
@@ -92,8 +111,9 @@ impl WithdrawalLedger for ForwardingMaps {
             CopyArrival::OpenFor(lease) => Some(Instant::now() + lease),
         };
         let mut rows = self.rows();
-        if !rows.withdrawals.iter().any(|withdrawal| withdrawal.copy == *copy) {
-            rows.withdrawals.push(Withdrawal::of(copy.clone(), may_arrive_until));
+        match rows.withdrawals.iter_mut().find(|withdrawal| withdrawal.copy == *copy) {
+            Some(owed) => owed.may_arrive_until = owed.may_arrive_until.max(may_arrive_until),
+            None => rows.withdrawals.push(Withdrawal::of(copy.clone(), may_arrive_until)),
         }
         drop(rows);
         Ok(())
@@ -113,8 +133,7 @@ impl WithdrawalLedger for ForwardingMaps {
             .filter(|withdrawal| withdrawal.copy.remote_subscription == *remote)
             .find_map(|withdrawal| {
                 let arrived_by = withdrawal.may_arrive_until.filter(|until| *until > now)?;
-                withdrawal.due = Some(due_again(withdrawal.postponements).max(arrived_by));
-                withdrawal.postponements += 1;
+                withdrawal.due = Some(arrived_by);
                 Some(CopyAbsence::Open)
             })
             .unwrap_or(CopyAbsence::Final))
@@ -133,6 +152,36 @@ impl WithdrawalLedger for ForwardingMaps {
         withdrawals.retain(|withdrawal| !is_named(withdrawal));
         drop(rows);
         Ok(CopyAbsence::Final)
+    }
+
+    async fn owed_at(&self, registration: &Identifier) -> Result<Vec<Identifier>, SubscriptionForwardingError> {
+        let rows = self.rows();
+        if rows.owed_reads == OwedReads::Refused {
+            return Err(SubscriptionForwardingError::StoreUnavailable);
+        }
+        Ok(rows
+            .withdrawals
+            .iter()
+            .filter(|withdrawal| withdrawal.copy.registration == *registration)
+            .map(|withdrawal| withdrawal.copy.remote_subscription.clone())
+            .collect())
+    }
+
+    async fn standing_of_withdrawal(&self, copy: &ForwardedCopy) -> Result<WithdrawalStanding, SubscriptionForwardingError> {
+        Ok(if self.rows().withdrawals.iter().any(|withdrawal| withdrawal.copy == *copy) {
+            WithdrawalStanding::Owed
+        } else {
+            WithdrawalStanding::Settled
+        })
+    }
+
+    async fn defer_withdrawal(&self, remote: &Identifier) -> Result<(), SubscriptionForwardingError> {
+        self.rows()
+            .withdrawals
+            .iter_mut()
+            .filter(|withdrawal| withdrawal.copy.remote_subscription == *remote)
+            .for_each(|withdrawal| withdrawal.due = Some(Instant::now() + UPDATE_RETRY.first()));
+        Ok(())
     }
 
     async fn postpone_withdrawal(&self, remote: &Identifier) -> Result<(), SubscriptionForwardingError> {

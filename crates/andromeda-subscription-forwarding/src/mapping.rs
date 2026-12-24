@@ -56,6 +56,19 @@ pub struct RecordedCopy {
     pub refused_since: Option<DateTime<Utc>>,
 }
 
+impl RecordedCopy {
+    /// Whether the source may hold this copy under `identifier`, as the recorded one
+    /// or as the one claimed to take its place.
+    #[must_use]
+    pub fn is_named(&self, identifier: &Identifier) -> bool {
+        self.remote == *identifier
+            || match &self.claim {
+                Some(OpenClaim::Replacement(replacement)) => replacement == identifier,
+                Some(OpenClaim::Recorded) | None => false,
+            }
+    }
+}
+
 /// The copy a notification arrived under.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotifyingCopy {

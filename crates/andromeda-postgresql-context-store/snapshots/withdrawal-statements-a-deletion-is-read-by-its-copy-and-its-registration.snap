@@ -1,0 +1,15 @@
+---
+source: crates/andromeda-postgresql-context-store/src/subscription_forwarding/withdrawal_statements.rs
+---
+SELECT
+  EXISTS (
+    SELECT
+      1
+    FROM
+      "withdrawn_subscription_copies"
+    WHERE
+      "remote_subscription_id" = $1
+      AND "registration_id" = $2
+  )
+1: String 'urn:ngsi-ld:Subscription:remote'
+2: String 'urn:ngsi-ld:ContextSourceRegistration:b'

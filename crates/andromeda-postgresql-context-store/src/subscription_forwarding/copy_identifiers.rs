@@ -4,16 +4,18 @@
 //! A source may hold a copy the mappings record and one claimed to take its
 //! place.
 
-use crate::subscription_store::surrogate_key::subscription_key_of;
+use crate::{subscription_forwarding::redirect_statements::after_the_step, subscription_store::surrogate_key::subscription_key_of};
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, ngsi_ld_urn::SubscriptionId};
-use andromeda_postgresql_schema::subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptions};
-use andromeda_postgresql_seaquery::catalog_function::random_uuid;
+use andromeda_postgresql_schema::subscription_forwarding::{ForwardedSubscriptionPlacements, ForwardedSubscriptions, WithdrawnSubscriptionCopies};
+use andromeda_postgresql_seaquery::{catalog_function::random_uuid, literal::int_literal};
 use sea_query::{
     Alias,
+    CaseStatement,
     Condition,
     DeleteStatement,
     Expr,
     ExprTrait,
+    Func,
     Iden,
     JoinType,
     Keyword,
@@ -79,16 +81,36 @@ fn selected<C: Iden + Copy + 'static>(copies: CopySelection<'_>, local: C, regis
     }
 }
 
+/// Until when what was sent under a claim whose lease ends at `lease` may still
+/// reach its source, NULL where no claim is joined.
+///
+/// The lease of a claim that was never put off outlasts its request. Putting one
+/// off moves the end of its lease to the next attempt, up to an hour ahead, with no
+/// request under way until then. What the last one left on its way, and one sent
+/// meanwhile, is taken to arrive within the shortest time between two attempts.
+fn arrival_bound(lease: SimpleExpr, postponements: SimpleExpr) -> SimpleExpr {
+    CaseStatement::new()
+        .case(postponements.gt(int_literal(0)), Func::least([lease.clone(), after_the_step()])) // clone: both arms read the lease
+        .finally(lease)
+        .into()
+}
+
 /// The registration and remote identifier of every copy `copies` names, the
 /// ones claimed to take another's place among them, each once under every
-/// identifier its source may hold it. Beside each stands the end of the lease it
-/// is claimed under, NULL for one that is not: until then what was sent under the
-/// claim may still reach the source.
+/// identifier its source may hold it. Beside each stands until when what was sent
+/// under its claim may still reach the source, NULL for one that is not claimed.
 pub(crate) fn identifiers_statement(copies: CopySelection<'_>) -> SelectStatement {
+    let may_arrive_until = WithdrawnSubscriptionCopies::MayArriveUntil;
     let replacements = Query::select()
         .column(ForwardedSubscriptionPlacements::RegistrationId)
         .column(ForwardedSubscriptionPlacements::ReplacementSubscriptionId)
-        .column(ForwardedSubscriptionPlacements::LeaseUntil)
+        .expr_as(
+            arrival_bound(
+                Expr::col(ForwardedSubscriptionPlacements::LeaseUntil),
+                Expr::col(ForwardedSubscriptionPlacements::Postponements),
+            ),
+            may_arrive_until,
+        )
         .from(ForwardedSubscriptionPlacements::Table)
         .cond_where(selected(
             copies,
@@ -117,7 +139,13 @@ pub(crate) fn identifiers_statement(copies: CopySelection<'_>) -> SelectStatemen
     Query::select()
         .column((copy.clone(), ForwardedSubscriptions::RegistrationId))
         .column((copy.clone(), ForwardedSubscriptions::RemoteSubscriptionId))
-        .column((claim.clone(), ForwardedSubscriptionPlacements::LeaseUntil))
+        .expr_as(
+            arrival_bound(
+                Expr::col((claim.clone(), ForwardedSubscriptionPlacements::LeaseUntil)),
+                Expr::col((claim.clone(), ForwardedSubscriptionPlacements::Postponements)),
+            ),
+            may_arrive_until,
+        )
         .from_subquery(recorded, copy)
         .join_as(JoinType::LeftJoin, ForwardedSubscriptionPlacements::Table, claim, is_its_claim)
         .union(UnionType::All, replacements)

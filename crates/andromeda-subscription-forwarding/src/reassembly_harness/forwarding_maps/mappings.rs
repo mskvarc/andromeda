@@ -97,7 +97,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
             .find(|copy| copy.claim.as_ref().is_some_and(|claim| claim.replacement.as_ref() == Some(remote_subscription)))
             .map(named(NotifyingRecord::Claimed));
         Ok(recorded.or(replacing).or_else(|| {
-            (*remote_subscription == self.copy).then(|| NotifyingCopy {
+            (self.unlisted_copy.as_ref() == Some(remote_subscription)).then(|| NotifyingCopy {
                 local: self.local.clone(),
                 sender: self.sender.clone(),
                 record: NotifyingRecord::Settled,
@@ -110,7 +110,7 @@ impl SubscriptionForwardingStore for ForwardingMaps {
         let recorded = rows.copies.iter().find(|copy| copy.remote == *remote_subscription);
         Ok(recorded
             .map(CopyRecord::standing)
-            .or_else(|| (*remote_subscription == self.copy).then_some(CopyStanding::UpToDate)))
+            .or_else(|| (self.unlisted_copy.as_ref() == Some(remote_subscription)).then_some(CopyStanding::UpToDate)))
     }
 
     async fn claim_forwarded(

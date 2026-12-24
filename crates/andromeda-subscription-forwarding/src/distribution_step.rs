@@ -30,7 +30,7 @@ use andromeda_subscription::{compilation::compile_csource_subscription, error::S
 use chrono::{DateTime, Utc};
 use futures::{FutureExt, StreamExt, stream};
 use indexmap::IndexSet;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tracing::{debug, warn};
 
 /// Registrations read per round trip while the copies of a subscription that
@@ -68,11 +68,11 @@ impl SubscriptionForwardingService {
     /// the missing copies, which leaves the companion owed. A copy that fails
     /// does not keep the others from being brought up to date, and the first
     /// such failure is returned.
-    pub(crate) async fn follow_subscription(&self, local: &Identifier) -> Result<(), SubscriptionForwardingError> {
+    pub(crate) async fn follow_subscription(self: &Arc<Self>, local: &Identifier) -> Result<(), SubscriptionForwardingError> {
         match self.distribute(local, self.placement_lease).boxed().await? {
             Distribution::Mirrored { rule, recorded } => self.bring_copies(local, &recorded, &rule).await,
             Distribution::Withdrawn(copies) => {
-                self.delete_at_sources(local, &copies).await;
+                self.delete_at_sources(&copies).await;
                 Ok(())
             }
             Distribution::Gone => Ok(()),
@@ -331,7 +331,12 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// Returns the first failure, once every copy was tried.
-    pub(crate) async fn bring_copies(&self, local: &Identifier, registrations: &[Identifier], rule: &CopyRule) -> Result<(), SubscriptionForwardingError> {
+    pub(crate) async fn bring_copies(
+        self: &Arc<Self>,
+        local: &Identifier,
+        registrations: &[Identifier],
+        rule: &CopyRule,
+    ) -> Result<(), SubscriptionForwardingError> {
         let steps: Vec<_> = registrations
             .iter()
             .map(|registration| {

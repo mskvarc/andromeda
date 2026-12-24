@@ -12,13 +12,21 @@ SELECT
   "copies"."registration_id",
   "copies"."remote_subscription_id",
   CURRENT_TIMESTAMP + (make_interval(secs => $1)),
-  "copies"."lease_until"
+  "copies"."may_arrive_until"
 FROM
   (
     SELECT
       "recorded"."registration_id",
       "recorded"."remote_subscription_id",
-      "c"."lease_until"
+      (
+        CASE
+          WHEN ("c"."postponements" > (0)) THEN LEAST(
+            "c"."lease_until",
+            CURRENT_TIMESTAMP + (make_interval(secs => $2))
+          )
+          ELSE "c"."lease_until"
+        END
+      ) AS "may_arrive_until"
     FROM
       (
         SELECT
@@ -28,7 +36,7 @@ FROM
         FROM
           "forwarded_subscriptions"
         WHERE
-          "local_subscription_key" = $2
+          "local_subscription_key" = $3
       ) AS "recorded"
       LEFT JOIN "forwarded_subscription_placements" AS "c" ON "c"."local_subscription_key" = "recorded"."local_subscription_key"
       AND "c"."registration_id" = "recorded"."registration_id"
@@ -38,11 +46,19 @@ FROM
       SELECT
         "registration_id",
         "replacement_subscription_id",
-        "lease_until"
+        (
+          CASE
+            WHEN ("postponements" > (0)) THEN LEAST(
+              "lease_until",
+              CURRENT_TIMESTAMP + (make_interval(secs => $4))
+            )
+            ELSE "lease_until"
+          END
+        ) AS "may_arrive_until"
       FROM
         "forwarded_subscription_placements"
       WHERE
-        "local_subscription_key" = $3
+        "local_subscription_key" = $5
         AND "replacement_subscription_id" IS NOT NULL
     )
   ) AS "copies"
@@ -52,5 +68,7 @@ RETURNING
   "registration_id",
   "remote_subscription_id"
 1: Double 60
-2: BigInt 7
+2: Double 60
 3: BigInt 7
+4: Double 60
+5: BigInt 7

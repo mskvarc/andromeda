@@ -57,15 +57,6 @@ pub enum CopyStanding {
     Outdated,
 }
 
-/// Whether a companion or copy an attempt was put off for was owed anything.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OwedTarget {
-    /// It was, and is due again later.
-    Something,
-    /// It was owed nothing. It may have been withdrawn or settled meanwhile.
-    Nothing,
-}
-
 /// The ledger of the companions and copies owed an update.
 pub trait RedirectLedger: Send + Sync + 'static {
     /// Adopt `terms` as the ones this tenant's companions and copies are placed
@@ -153,12 +144,12 @@ pub trait RedirectLedger: Send + Sync + 'static {
     /// Make the update `target` of `local` is owed, and the claim of its
     /// placement, due again as
     /// [`UPDATE_RETRY`](crate::update_retry::UPDATE_RETRY) spaces the attempts.
-    /// A target that owes nothing is left as it is, and the answer says so.
+    /// A target that owes nothing is left as it is.
     fn postpone<'life0, 'life1, 'life2, 'async_trait>(
         &'life0 self,
         local: &'life1 Identifier,
         target: &'life2 RedirectTarget,
-    ) -> BoxFuture<'async_trait, Result<OwedTarget, SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
@@ -172,7 +163,7 @@ pub trait RedirectLedger: Send + Sync + 'static {
         &'life0 self,
         local: &'life1 Identifier,
         registration: &'life2 Identifier,
-    ) -> BoxFuture<'async_trait, Result<OwedTarget, SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

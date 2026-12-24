@@ -31,6 +31,7 @@ use crate::{
         detached_steps::DetachedSteps,
         forwarding_maps::ForwardingMaps,
         held_entities::HeldEntities,
+        held_moment::HeldMoment,
         inert_ports::{AcceptingEndpoints, NoLocalTypes, offline_engine},
         recording_router::RecordingRouter,
         recording_subscriptions::RecordingSubscriptions,
@@ -70,7 +71,6 @@ use andromeda_registration::{
     removal_hook::RegistrationRemovalHook,
     store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting, removed_registration::RemovedRegistration},
 };
-use andromeda_retry::immediate_retry_delay::ImmediateRetryDelay;
 use andromeda_subscription::{
     csource::CsrSubscriptionVariant,
     error::SubscriptionError,
@@ -169,6 +169,8 @@ pub(crate) struct ReassemblyScene {
     router: Arc<RecordingRouter>,
     /// The registrations, which a test can change or make unreadable.
     registrations: Arc<ScriptedRegistrations>,
+    /// The waits between the attempts at the source a registration named before.
+    left_copy_waits: Arc<HeldMoment>,
     /// The loopback receiver the local subscription's endpoint names.
     receiver: MockServer,
     /// The endpoint of the local subscription, which the receiver serves.
@@ -301,6 +303,7 @@ impl ReassemblyScene {
         let federation = federation_over(&store, split_default.unwrap_or(SplitEntitiesDefault::Complete));
         let entity_query = entity_query_over(held);
         let steps = Arc::new(DetachedSteps::new(patience.unwrap_or(LONGER_THAN_ANY_TEST)));
+        let left_copy_waits = Arc::new(HeldMoment::default());
         let service = SubscriptionForwardingService::builder()
             .live_target(ContextTarget::Live)
             .receiver(ReceiverEndpoint::from_advertised(&Url::parse("http://broker.example:1056").expect("a valid origin")).expect("a hierarchical origin"))
@@ -311,7 +314,7 @@ impl ReassemblyScene {
             .mappings(maps.clone())
             .redirects(maps.clone())
             .withdrawals(maps.clone())
-            .left_copy_delay(Arc::new(ImmediateRetryDelay))
+            .left_copy_delay(left_copy_waits.clone())
             .worklist(maps.clone())
             .comparisons(maps.clone())
             .router(router.clone())
@@ -331,6 +334,7 @@ impl ReassemblyScene {
             maps,
             router,
             registrations: store,
+            left_copy_waits,
             receiver,
             endpoint,
             returned: 0,
@@ -386,6 +390,12 @@ impl ReassemblyScene {
     /// The registrations the tenant holds.
     pub(crate) fn registrations(&self) -> &ScriptedRegistrations {
         &self.registrations
+    }
+
+    /// The waits between the attempts at the source a registration named before,
+    /// for a test to hold.
+    pub(crate) fn left_copy_waits(&self) -> &HeldMoment {
+        &self.left_copy_waits
     }
 
     /// The companion the mappings link to the local subscription.
@@ -453,13 +463,13 @@ impl ReassemblyScene {
 
     /// Delete `registration` as its deletion does: the records of the copies at
     /// its source go with it, each is owed its own deletion, and the service is
-    /// told what was removed.
+    /// told what was removed and what was owed its deletion there before.
     pub(crate) async fn remove_registration(&self, registration: &ContextSourceRegistration) -> Result<(), SubscriptionForwardingError> {
-        let withdrawn = self.maps.withdraw_copy(&local_subscription(), &registration.id).await?;
+        self.maps.withdraw_copy(&local_subscription(), &registration.id).await?;
         self.registrations.remove(&registration.id);
         let removed = RemovedRegistration {
             registration: registration.clone(),
-            forwarded: withdrawn.into_iter().map(|copy| copy.remote_subscription).collect(),
+            forwarded: self.maps.last_copies_at(&registration.id),
         };
         (Arc::clone(&self.service) as Arc<dyn RegistrationRemovalHook>).removed(removed).await;
         Ok(())
@@ -469,12 +479,45 @@ impl ReassemblyScene {
     /// does: each copy is owed its deletion at the source before and claimed anew,
     /// and the service is told what was left there.
     pub(crate) async fn move_registration(&self, before: &ContextSourceRegistration, after: ContextSourceRegistration) {
+        self.move_registration_with(before, after, async {}).await;
+    }
+
+    /// Do as [`ReassemblyScene::move_registration`], the service being told once
+    /// `between` ran.
+    pub(crate) async fn move_registration_with(&self, before: &ContextSourceRegistration, after: ContextSourceRegistration, between: impl Future<Output = ()>) {
         let left = RemovedRegistration {
             registration: before.clone(),
             forwarded: self.maps.move_registration(&before.id),
         };
         self.registrations.replace(after);
+        between.await;
         (Arc::clone(&self.service) as Arc<dyn RegistrationRemovalHook>).moved(left).await;
+    }
+
+    /// What has the registration of `after` name its source, as the transaction of
+    /// its update does, before the service is told of it.
+    pub(crate) fn moving_to(&self, after: ContextSourceRegistration) -> impl Fn() + Send + Sync + 'static {
+        let (maps, registrations) = (Arc::clone(&self.maps), Arc::clone(&self.registrations));
+        move || {
+            maps.move_registration(&after.id);
+            registrations.replace(after.clone());
+        }
+    }
+
+    /// What removes `registration`, as the transaction of its deletion does, before the
+    /// service is told of it.
+    pub(crate) fn removing(&self, registration: &Identifier) -> impl Fn() + Send + Sync + 'static {
+        let (maps, registrations) = (Arc::clone(&self.maps), Arc::clone(&self.registrations));
+        let registration = registration.clone();
+        move || {
+            maps.forget(&registration);
+            registrations.remove(&registration);
+        }
+    }
+
+    /// Delete `copy`, which the pass read as owed its deletion some time ago.
+    pub(crate) async fn delete_read_earlier(&self, copy: &ForwardedCopy) -> Result<(), SubscriptionForwardingError> {
+        self.service.delete_owed(copy, CopySender::BackgroundPass).await.map(drop)
     }
 
     /// Run one pass while a step holds the copy at `registration`.
@@ -506,6 +549,45 @@ impl ReassemblyScene {
     /// the tenant does.
     pub(crate) async fn stop(&self) {
         self.steps.stop().await;
+    }
+
+    /// Wait until every step has ended, those nobody waited for among them.
+    pub(crate) async fn steps_ended(&self) {
+        self.steps.ended().await;
+    }
+
+    /// Stop the process and start it again: every step ends where it stands, and
+    /// a service that knows nothing but what the store holds takes the place of the
+    /// one there was.
+    pub(crate) async fn restart(&mut self) {
+        self.stop().await;
+        self.steps = Arc::new(DetachedSteps::new(LONGER_THAN_ANY_TEST));
+        let before = &self.service;
+        self.service = Arc::new(
+            SubscriptionForwardingService::builder()
+                .live_target(ContextTarget::Live)
+                .receiver(before.receiver.clone())
+                .tenant(TenantRef::UnnamedDefault)
+                .lookup(before.lookup.clone())
+                .accounting(before.accounting.clone())
+                .csource_subscriptions(before.csource_subscriptions.clone())
+                .mappings(before.mappings.clone())
+                .redirects(before.redirects.clone())
+                .withdrawals(before.withdrawals.clone())
+                .left_copy_delay(before.left_copy_delay.clone())
+                .worklist(before.worklist.clone())
+                .comparisons(before.comparisons.clone())
+                .router(before.router.clone())
+                .directory(before.directory.clone())
+                .routing(before.routing.clone())
+                .federation(before.federation.clone())
+                .entity_query(before.entity_query.clone())
+                .transport(before.transport.clone())
+                .engine(offline_engine())
+                .placement_lease(PLACEMENT_LEASE)
+                .steps(self.steps.clone())
+                .build(),
+        );
     }
 
     /// Tell the service the expiry sweep transitioned the local subscription.

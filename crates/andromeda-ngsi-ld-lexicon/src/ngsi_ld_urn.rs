@@ -257,10 +257,11 @@ impl SubscriptionId {
     ///
     /// The marker sits inside the one local id (`forwarded-<uuid>`) rather than
     /// in a segment of its own, so the identifier keeps the single colon-free
-    /// local id every broker-minted identifier has. The broker recognises the
-    /// copies it forwarded by its route and mapping records, never by parsing
-    /// this marker; the marker only tells a human reading a peer's subscription
-    /// list where the subscription came from.
+    /// local id every broker-minted identifier has. The broker finds the
+    /// subscription a copy stands for by its route and mapping records, never by
+    /// parsing this marker. The marker tells a human reading a peer's subscription
+    /// list where the subscription came from, and the broker whether the peer kept
+    /// the identifier or assigned another.
     ///
     /// # Errors
     ///
@@ -271,7 +272,8 @@ impl SubscriptionId {
 
     /// What every identifier [`SubscriptionId::mint_forwarded`] mints begins
     /// with, a random version 4 UUID in its hyphenated form following it: for a
-    /// store that mints one for each of many rows in one statement.
+    /// store that mints one for each of many rows in one statement, and to tell a
+    /// minted identifier from one a peer assigned.
     #[must_use]
     pub fn forwarded_prefix() -> String {
         format!("urn:ngsi-ld:{}:{FORWARDED_SUBSCRIPTION_MARKER}", SubscriptionId::KIND)

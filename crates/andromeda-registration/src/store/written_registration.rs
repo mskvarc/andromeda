@@ -16,7 +16,9 @@ pub struct WrittenRegistration {
     pub registration: ContextSourceRegistration,
     /// The identifier each copy of a local subscription (clause 5.8.1.4) carries
     /// at the context source the registration named before, when the write has it
-    /// name another. Each is owed its deletion there. Empty for every other
+    /// name another, and every one still owed its deletion from before. One under an
+    /// identifier that source assigned is named here for the last time, and the
+    /// others stay owed their deletion under the registration. Empty for every other
     /// write.
     pub left_behind: Vec<Identifier>,
 }

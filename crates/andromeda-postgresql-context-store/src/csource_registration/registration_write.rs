@@ -15,7 +15,7 @@ use crate::{
         information_write::{prepare_information, replace_registration_information},
         local_presence::local_presence,
         registration_columns::{RegistrationFields, registration_columns},
-        registration_deletion::withdrawn_copies,
+        registration_deletion::copies_left_at,
         registration_hold::{HeldFor, hold},
         registration_lookup::overlap_select,
         registration_read::{registrations_on, written},
@@ -23,10 +23,7 @@ use crate::{
         registration_store::{PostgresRegistrationStore, create_error},
     },
     store_fault::persistence_error,
-    subscription_forwarding::{
-        copy_identifiers::RegistrationSelection,
-        owed_changes::{OwingChange, owe},
-    },
+    subscription_forwarding::owed_changes::{OwingChange, owe},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
@@ -257,8 +254,7 @@ async fn update(
         }
         CopyRelevance::Moved => {
             owe::<RegistrationError>(&mut transaction, &ContextTarget::Live, OwingChange::RegistrationMoved(id)).await?;
-            let copies = withdrawn_copies(&mut transaction, RegistrationSelection::One(id)).await?;
-            copies.into_iter().map(|copy| copy.remote).collect()
+            copies_left_at(&mut transaction, id).await?
         }
         CopyRelevance::Irrelevant => Vec::new(),
     };

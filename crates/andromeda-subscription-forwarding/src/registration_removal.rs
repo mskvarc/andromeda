@@ -1,6 +1,5 @@
 //! Tearing down the reduced copies held at the context source a registration
-//! named until it was removed (clauses 5.8.1.4 and 5.9.4) or named another
-//! (clause 5.9.3).
+//! named until it was removed (clauses 5.8.1.4 and 5.9.4).
 //!
 //! The store removes the records of a registration's copies together with the
 //! registration, owes each copy its deletion, and returns the identifier of each
@@ -14,123 +13,112 @@
 //! no registration to ask it through and forgets the copy, or deletes it when a
 //! registration was created again under the same identifier.
 //!
-//! An update that names another endpoint or tenant hands over the registration
-//! as it was with the identifiers its copies had. Each copy has another
-//! identifier by then and is owed its placement at the source the registration
-//! names now, which the source it leaves is not waited for. That one is asked
-//! again for what it did not delete as
-//! [`LEFT_COPY_RETRY`](crate::update_retry::LEFT_COPY_RETRY) says, by a step of its
-//! own that nobody waits for. Its address is not kept, so a copy it still holds
-//! after that, or when the tenant is unloaded meanwhile, is forgotten.
+//! That one may name another source, which can hold a subscription of its own
+//! under an identifier the source before assigned to its copy (clause 5.2.12). So
+//! no deletion is owed for a copy under such an identifier once its registration is
+//! removed. Its source is asked for it once, here, and it is forgotten whatever the
+//! answer is.
+//!
+//! An update that names another source leaves copies at the one before as well,
+//! which [`moved_registration`](crate::moved_registration) sees to.
 
 use crate::{
     copy_sender::CopySender,
     copy_withdrawal::{WithdrawalFate, withdrawal_fate},
     error::SubscriptionForwardingError,
+    left_copies::{LateArrival, LeftCopy},
+    minted_subscription_id::IdentifierOrigin,
     service::SubscriptionForwardingService,
     step_runner::step_of,
-    update_retry::LEFT_COPY_RETRY,
-    withdrawal_ledger::CopyAbsence,
 };
 use andromeda_federation::subscription::SubscriptionForward;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_registration::{removal_hook::RegistrationRemovalHook, store::removed_registration::RemovedRegistration};
-use futures::{
-    FutureExt,
-    StreamExt,
-    future::{BoxFuture, join},
-    stream,
-};
+use futures::{FutureExt, StreamExt, future::BoxFuture, stream};
 use std::{future::ready, sync::Arc};
-use thiserror::Error;
 use tracing::warn;
 
 /// What the source a registration named says of a copy it was asked to delete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LastDeletion {
-    /// It holds the copy no more.
-    Settled,
+pub(crate) enum LastDeletion {
+    /// It deleted the copy.
+    Confirmed,
+    /// It answered that it holds none.
+    Absent,
+    /// It is never asked to delete one.
+    Unasked,
     /// It may still hold it.
     Open,
 }
 
-/// Why the source a registration named before is asked again.
-#[derive(Debug, Clone, Copy, Error)]
-#[error("the source may still hold a copy")]
-struct StillHeld;
-
 impl SubscriptionForwardingService {
     /// Delete each copy `removed` names at the source of its registration,
-    /// whatever becomes of the others, answering the ones the source may still
-    /// hold.
-    async fn delete_at_removed(&self, removed: &RemovedRegistration) -> Vec<Identifier> {
+    /// whatever becomes of the others.
+    async fn delete_at_removed(&self, removed: &RemovedRegistration) {
         let RemovedRegistration { registration, forwarded } = removed;
         let deletions: Vec<_> = forwarded
             .iter()
-            .map(|remote| self.delete_last(registration, remote).map(move |outcome| (remote, outcome)).boxed())
+            .map(|remote| self.delete_removed(registration, remote).map(move |outcome| (remote, outcome)).boxed())
             .collect();
         stream::iter(deletions)
             .buffer_unordered(self.federation.forwarding_concurrency().get())
-            .filter_map(|(remote, outcome)| {
-                ready(match outcome {
-                    Ok(LastDeletion::Settled) => None,
-                    Ok(LastDeletion::Open) => Some(remote.clone()), // clone: the answer outlives the borrowed list
-                    Err(error) => {
-                        warn!(%remote, registration = %registration.id, %error, "a subscription copy at a removed registration's source could not be forgotten");
-                        Some(remote.clone()) // clone: the answer outlives the borrowed list
-                    }
-                })
+            .for_each(|(remote, outcome)| {
+                if let Err(error) = outcome {
+                    warn!(%remote, registration = %registration.id, %error, "a subscription copy at a removed registration's source could not be forgotten");
+                }
+                ready(())
             })
-            .collect()
-            .await
-    }
-
-    /// Ask the source `left` names again for the copies it did not delete, until
-    /// it has or [`LEFT_COPY_RETRY`] is spent, and forget those.
-    async fn delete_left(&self, mut left: RemovedRegistration) -> Result<(), SubscriptionForwardingError> {
-        let mut run = LEFT_COPY_RETRY.start(self.left_copy_delay.as_ref());
-        // The attempt that left these is the first of the run.
-        let mut outcome = Err(StillHeld);
-        while run.settle(outcome, |_, _| true).await.is_continue() {
-            // Put off, so the background pass does not ask the source the registration
-            // names now for what it never held.
-            for remote in &left.forwarded {
-                self.withdrawals.postpone_withdrawal(remote).await?;
-            }
-            left.forwarded = self.delete_at_removed(&left).await;
-            outcome = if left.forwarded.is_empty() { Ok(()) } else { Err(StillHeld) };
-        }
-        for remote in &left.forwarded {
-            warn!(%remote, registration = %left.registration.id, "the source a registration named before did not delete a subscription copy; it is forgotten");
-            self.forget_withdrawn(remote).await?;
-        }
-        Ok(())
+            .await;
     }
 
     /// Delete the copy `remote` at the source of the removed `registration`, and
-    /// forget it when the source holds it no more.
-    async fn delete_last(&self, registration: &ContextSourceRegistration, remote: &Identifier) -> Result<LastDeletion, SubscriptionForwardingError> {
+    /// forget it when that source holds it no more.
+    async fn delete_removed(&self, registration: &ContextSourceRegistration, remote: &Identifier) -> Result<(), SubscriptionForwardingError> {
+        match IdentifierOrigin::of(remote) {
+            IdentifierOrigin::Assigned => return self.delete_unowed(registration, remote).await,
+            IdentifierOrigin::Minted => {}
+        }
+        match self.delete_last(registration, remote).await {
+            LastDeletion::Confirmed => self.forget_withdrawn(remote).await,
+            LastDeletion::Absent => self.forget_absent(remote).await,
+            LastDeletion::Unasked => self.forget_unless_left(remote).await,
+            LastDeletion::Open => Ok(()),
+        }
+    }
+
+    /// Delete the copy `remote`, whose source assigned it that identifier, at that
+    /// source, which `before` names and no registration may name any more. Nothing
+    /// is owed for it, since another source would be asked, so it is asked for once
+    /// and its route goes whatever the answer is.
+    ///
+    /// # Errors
+    ///
+    /// Propagates the failure to forget the route, once the source was asked.
+    async fn delete_unowed(&self, before: &ContextSourceRegistration, remote: &Identifier) -> Result<(), SubscriptionForwardingError> {
+        // Before the source is waited for, since another one may come to assign the
+        // same identifier meanwhile.
+        let forgotten = self.forget_route(remote).await;
+        self.delete_last(before, remote).await;
+        forgotten
+    }
+
+    /// Ask the source `registration` names, which nobody can ask later, to delete
+    /// the copy `remote`.
+    pub(crate) async fn delete_last(&self, registration: &ContextSourceRegistration, remote: &Identifier) -> LastDeletion {
         let forwarded = self
             .federation
             .forward_subscription(registration, SubscriptionForward::Delete { remote_id: remote }, CopySender::Step.deadline())
             .await;
         let Some(failure) = forwarded.failure() else {
-            self.forget_withdrawn(remote).await?;
-            return Ok(LastDeletion::Settled);
+            return LastDeletion::Confirmed;
         };
         match withdrawal_fate(&failure) {
-            WithdrawalFate::Absent => Ok(match self.forget_absent(remote).await? {
-                CopyAbsence::Final => LastDeletion::Settled,
-                CopyAbsence::Open => LastDeletion::Open,
-            }),
-            WithdrawalFate::Unasked => {
-                self.forget_withdrawn(remote).await?;
-                Ok(LastDeletion::Settled)
-            }
+            WithdrawalFate::Absent => LastDeletion::Absent,
+            WithdrawalFate::Unasked => LastDeletion::Unasked,
             WithdrawalFate::Refused | WithdrawalFate::Open => {
                 warn!(%remote, registration = %registration.id, %failure, "forwarded subscription copy could not be deleted at the source its registration named");
-                Ok(LastDeletion::Open)
+                LastDeletion::Open
             }
         }
     }
@@ -138,25 +126,17 @@ impl SubscriptionForwardingService {
 
 impl RegistrationRemovalHook for SubscriptionForwardingService {
     fn moved(self: Arc<Self>, left: RemovedRegistration) -> BoxFuture<'static, ()> {
+        let RemovedRegistration {
+            registration: before,
+            forwarded,
+        } = left;
+        let copies: Vec<LeftCopy> = forwarded
+            .into_iter()
+            .map(|remote| self.left_copies.take(remote, LateArrival::AsRecorded))
+            .collect();
         Box::pin(async move {
             let steps = Arc::clone(&self.steps);
-            steps
-                .run(step_of(async move {
-                    // The source left may be down, which is no reason to keep the other
-                    // one waiting.
-                    let (placed, held) = join(self.visit_registration(&left.registration.id), self.delete_at_removed(&left)).await;
-                    if !held.is_empty() {
-                        let RemovedRegistration { registration, .. } = left;
-                        let still = RemovedRegistration { registration, forwarded: held };
-                        let steps = Arc::clone(&self.steps);
-                        let again = step_of(async move { self.delete_left(still).await });
-                        // Started and not waited for, which would keep whoever changed
-                        // the registration waiting as well.
-                        let _started = steps.run(again).now_or_never();
-                    }
-                    placed
-                }))
-                .await;
+            steps.run(step_of(self.follow_move(before, copies))).await;
         })
     }
 

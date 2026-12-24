@@ -14,6 +14,17 @@
 //! the copy afterwards. So that answer ends nothing before the lease the copy was
 //! claimed under has run out, which is longer than a request can take.
 //!
+//! A deletion is owed at the registration the copy was placed through. When that
+//! names another source, the debt stays, and what the source before does not
+//! confirm is asked of the one it names now, which may be the same broker under
+//! another name. That holds for the identifiers this broker minted alone. One the
+//! source before assigned can name a subscription of the other one's own, so no
+//! deletion is owed for it from the change on.
+//!
+//! What a source fails to delete says that it may be given no further copy. A
+//! deletion that only waits, for a copy to arrive or for another source to be
+//! asked, says nothing of it and is not counted.
+//!
 //! A source that offers the deletion and refuses the method takes none until its
 //! registration changes. What it holds stays recorded without an instant its
 //! deletion is due at, so nothing wakes the tenant for it and the source is
@@ -51,6 +62,16 @@ pub enum SourceDeletions {
     Confirmed,
     /// The source did not delete a copy it was asked to, or takes no deletion.
     Outstanding,
+}
+
+/// Whether a copy is still owed its deletion at its registration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WithdrawalStanding {
+    /// It is.
+    Owed,
+    /// It was deleted or forgotten, or its registration names a source that knows
+    /// nothing of its identifier.
+    Settled,
 }
 
 /// The ledger of the copies owed their deletion.
@@ -97,7 +118,8 @@ pub trait WithdrawalLedger: Send + Sync + 'static {
         Self: 'async_trait;
 
     /// Owe `copy`, which nothing records, its deletion. `arrival` says whether it
-    /// may still be on its way.
+    /// may still be on its way. A copy that is owed it already is taken to be on its
+    /// way until the later of the two instants.
     fn owe_withdrawal<'life0, 'life1, 'async_trait>(
         &'life0 self,
         copy: &'life1 ForwardedCopy,
@@ -116,8 +138,8 @@ pub trait WithdrawalLedger: Send + Sync + 'static {
         Self: 'async_trait;
 
     /// Put off the deletion `remote` is owed, whose source answered that it holds
-    /// none, while a request may still bring the copy there, and answer whether
-    /// one may.
+    /// none, until no request can bring the copy there any more, and answer whether
+    /// one still may. The source failed nothing, so no attempt is counted.
     fn await_arrival<'life0, 'life1, 'async_trait>(
         &'life0 self,
         remote: &'life1 Identifier,
@@ -135,6 +157,37 @@ pub trait WithdrawalLedger: Send + Sync + 'static {
         &'life0 self,
         remote: &'life1 Identifier,
     ) -> BoxFuture<'async_trait, Result<CopyAbsence, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// The copies owed their deletion at `registration`, whether or not it is due.
+    fn owed_at<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        registration: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<Vec<Identifier>, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Whether `copy` is still owed its deletion at its registration.
+    fn standing_of_withdrawal<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        copy: &'life1 ForwardedCopy,
+    ) -> BoxFuture<'async_trait, Result<WithdrawalStanding, SubscriptionForwardingError>>
+    where
+        'life0: 'async_trait,
+        'life1: 'async_trait,
+        Self: 'async_trait;
+
+    /// Put off the deletion `remote` is owed, which nobody was asked for, without
+    /// counting an attempt.
+    fn defer_withdrawal<'life0, 'life1, 'async_trait>(
+        &'life0 self,
+        remote: &'life1 Identifier,
+    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

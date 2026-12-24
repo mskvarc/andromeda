@@ -7,7 +7,7 @@
 use crate::{
     companion_comparison::ComparisonStart,
     copy_members::CopyMember,
-    minted_subscription_id::mint_subscription_id,
+    minted_subscription_id::{IdentifierOrigin, mint_subscription_id},
     placement_terms::PlacementTerms,
     reassembly_harness::forwarding_maps::withdrawals::withdrawals_of,
     redirect_ledger::{CopyStanding, DebtKey, RedirectTarget},
@@ -128,6 +128,16 @@ enum CompanionLinks {
     Refused,
 }
 
+/// Whether the store reads the deletions owed at a registration.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum OwedReads {
+    /// It does.
+    #[default]
+    Answered,
+    /// Every read fails.
+    Refused,
+}
+
 /// Whether the store holds the local subscription.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum LocalStanding {
@@ -145,6 +155,8 @@ struct Rows {
     local: LocalStanding,
     /// Whether a companion can be linked.
     links: CompanionLinks,
+    /// Whether the deletions owed at a registration can be read.
+    owed_reads: OwedReads,
     /// The companion, once one is linked.
     companion: Option<Identifier>,
     /// The update the companion is owed, or its creation.
@@ -199,6 +211,15 @@ impl Rows {
         self.companion_debt = Some(self.new_debt(due));
     }
 
+    /// Have every deletion owed at `registration` due at `due`, as if none had been
+    /// tried.
+    fn reopen_withdrawals(&mut self, registration: &Identifier, due: Instant) {
+        for withdrawal in self.withdrawals.iter_mut().filter(|withdrawal| withdrawal.copy.registration == *registration) {
+            withdrawal.due = Some(due);
+            withdrawal.postponements = 0;
+        }
+    }
+
     /// The copy recorded at `registration`.
     fn copy_mut(&mut self, registration: &Identifier) -> Option<&mut CopyRecord> {
         self.copies.iter_mut().find(|copy| copy.registration == *registration)
@@ -227,9 +248,9 @@ pub(crate) struct ForwardingMaps {
     pub(crate) local: Identifier,
     /// The registration of the source that sends the notifications.
     pub(crate) sender: Identifier,
-    /// The identifier its notifications are posted under when no record names
-    /// another copy by it.
-    pub(crate) copy: Identifier,
+    /// The identifier its notifications are posted under, when no copy a test names
+    /// is recorded by it: the copy is then only read, and never forgotten.
+    unlisted_copy: Option<Identifier>,
     /// The rows.
     rows: Mutex<Rows>,
     /// The copies claimed before they were sent, in the order they were.
@@ -251,7 +272,7 @@ impl ForwardingMaps {
         ForwardingMaps {
             local,
             sender,
-            copy,
+            unlisted_copy: (!copies.iter().any(|listed| listed.remote_subscription == copy)).then_some(copy),
             rows: Mutex::new(Rows {
                 companion: Some(companion),
                 copies: copies
@@ -330,19 +351,18 @@ impl ForwardingMaps {
             claim.postponements = 0;
             claim.refused_since = None;
         }
-        for withdrawal in rows.withdrawals.iter_mut().filter(|withdrawal| withdrawal.copy.registration == *registration) {
-            withdrawal.due = Some(due);
-            withdrawal.postponements = 0;
-        }
+        rows.reopen_withdrawals(registration, due);
     }
 
     /// Record what the transaction of an update that has `registration` name
     /// another source does: each copy is owed its deletion at the one before and
     /// claimed anew, due at once, under an identifier of its own. Answers the
-    /// identifiers left behind.
+    /// identifiers left behind, those owed their deletion from before among them.
+    /// One the source before assigned is owed nothing any more.
     pub(crate) fn move_registration(&self, registration: &Identifier) -> Vec<Identifier> {
         let now = Instant::now();
         let mut rows = self.rows();
+        rows.reopen_withdrawals(registration, now + UPDATE_RETRY.first());
         let mut left = Vec::new();
         if let Some(copy) = rows.copy_mut(registration) {
             left = withdrawals_of(copy);
@@ -356,9 +376,27 @@ impl ForwardingMaps {
                 refused_since: None,
             });
         }
-        rows.withdrawals.extend(left.iter().cloned());
+        rows.withdrawals.extend(left);
         drop(rows);
-        left.into_iter().map(|withdrawal| withdrawal.copy.remote_subscription).collect()
+        self.last_copies_at(registration)
+    }
+
+    /// The copies owed their deletion at `registration`, which is removed or came to
+    /// name another source. One its source assigned an identifier is owed nothing
+    /// any more.
+    pub(crate) fn last_copies_at(&self, registration: &Identifier) -> Vec<Identifier> {
+        let mut rows = self.rows();
+        let named = rows
+            .withdrawals
+            .iter()
+            .filter(|withdrawal| withdrawal.copy.registration == *registration)
+            .map(|withdrawal| withdrawal.copy.remote_subscription.clone())
+            .collect();
+        rows.withdrawals.retain(|withdrawal| {
+            withdrawal.copy.registration != *registration || IdentifierOrigin::of(&withdrawal.copy.remote_subscription) == IdentifierOrigin::Minted
+        });
+        drop(rows);
+        named
     }
 
     /// Forget the copy at `registration` with everything it owes, as its deletion
@@ -480,6 +518,11 @@ impl ForwardingMaps {
     /// Fail every link of a companion from now on.
     pub(crate) fn refuse_links(&self) {
         self.rows().links = CompanionLinks::Refused;
+    }
+
+    /// Fail every read of the deletions owed at a registration from now on.
+    pub(crate) fn refuse_owed_reads(&self) {
+        self.rows().owed_reads = OwedReads::Refused;
     }
 
     /// The debt of `target`.

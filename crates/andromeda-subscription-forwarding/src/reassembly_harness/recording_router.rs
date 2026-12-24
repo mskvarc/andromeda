@@ -7,9 +7,12 @@ use crate::{error::SubscriptionForwardingError, mapping::ForwardedSubscriptionRo
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
-use std::sync::{
-    Mutex,
-    atomic::{AtomicBool, Ordering},
+use std::{
+    collections::HashSet,
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio::sync::Notify;
 
@@ -20,6 +23,8 @@ pub(crate) struct RecordingRouter {
     registered: Mutex<Vec<Identifier>>,
     /// The identifiers forgotten, in the order they were.
     unregistered: Mutex<Vec<Identifier>>,
+    /// The identifiers routed and not forgotten since.
+    standing: Mutex<HashSet<Identifier>>,
     /// Whether routing waits until it is let go on.
     held: AtomicBool,
     /// Wakes the routings waiting once they are let go on.
@@ -35,6 +40,11 @@ impl RecordingRouter {
     /// The identifiers forgotten, in the order they were.
     pub(crate) fn unregistered(&self) -> Vec<Identifier> {
         self.unregistered.lock().expect("the forgotten routes are never poisoned").clone()
+    }
+
+    /// Whether `minted` was routed and not forgotten since.
+    pub(crate) fn routes(&self, minted: &Identifier) -> bool {
+        self.standing.lock().expect("the routes are never poisoned").contains(minted)
     }
 
     /// Hold every routing from now on, before it records its identifier.
@@ -69,6 +79,7 @@ impl ForwardedSubscriptionRouter for RecordingRouter {
     async fn register(&self, minted: &Identifier, _tenant: &TenantRef) -> Result<(), SubscriptionForwardingError> {
         self.while_held().await;
         self.registered.lock().expect("the routes are never poisoned").push(minted.clone());
+        self.standing.lock().expect("the routes are never poisoned").insert(minted.clone());
         Ok(())
     }
 
@@ -78,6 +89,7 @@ impl ForwardedSubscriptionRouter for RecordingRouter {
 
     async fn unregister(&self, minted: &Identifier) -> Result<(), SubscriptionForwardingError> {
         self.unregistered.lock().expect("the forgotten routes are never poisoned").push(minted.clone());
+        self.standing.lock().expect("the routes are never poisoned").remove(minted);
         Ok(())
     }
 }

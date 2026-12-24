@@ -278,12 +278,15 @@ create table withdrawn_subscription_copies (
     -- no deletion, until a member of the registration changes that says what
     -- its source holds or how it is reached.
     withdrawal_due_at timestamptz,
-    -- The end of the lease the copy was claimed under when it was withdrawn.
-    -- What was sent under the claim may reach the source until then, so its
-    -- answer that it holds none ends nothing before. NULL when no claim was
-    -- open.
+    -- Until when what was sent under the copy's claim may reach the source, so
+    -- its answer that it holds none ends nothing before. The end of the lease
+    -- when the copy was withdrawn, and a minute after that at most for a claim
+    -- that was put off, whose lease ends at the next attempt. A send that ends
+    -- without an answer after that moves it a lease ahead. NULL when no claim
+    -- was open.
     may_arrive_until timestamptz,
     -- How often the source failed to delete the copy, up to the longest delay.
+    -- A deletion that only waited is not counted.
     postponements smallint not null default 0,
     -- The identifier the copy carries at the context source.
     remote_subscription_id text compression lz4 collate "C" not null,

@@ -35,6 +35,7 @@ use andromeda_federation::{
     subscription_forward_failure::SubscriptionForwardFailure,
 };
 use http::StatusCode;
+use std::sync::Arc;
 use tracing::{debug, warn};
 
 /// What a source made of an update of the copy it holds.
@@ -125,7 +126,12 @@ impl SubscriptionForwardingService {
     /// Propagates the failure to process the subscription's `@context`, to
     /// reduce the subscription and to read or write the ledgers, the mappings
     /// and the routes.
-    pub(crate) async fn update_copy(&self, at: &CopySituation<'_>, copy: &RecordedCopy, debt: DebtKey) -> Result<SourceVerdict, SubscriptionForwardingError> {
+    pub(crate) async fn update_copy(
+        self: &Arc<Self>,
+        at: &CopySituation<'_>,
+        copy: &RecordedCopy,
+        debt: DebtKey,
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let CopySituation {
             subscription, registration, ..
         } = at;
@@ -154,7 +160,7 @@ impl SubscriptionForwardingService {
             }
             CopyUpdate::Withheld(failure) => {
                 warn!(subscription = %subscription.id, registration = %registration.id, %failure, "the update of a reduced subscription copy got no verdict from the source; it is sent again later");
-                self.postpone_copy(&subscription.id, registration).await?;
+                self.postpone_copy(at, copy).await?;
                 Ok(SourceVerdict::Withheld)
             }
         }
@@ -242,7 +248,7 @@ impl SubscriptionForwardingService {
     /// and while the source has yet to delete one it was asked to. The copy then
     /// stays owed the update, and `otherwise` says when the next attempt is.
     async fn replace_copy(
-        &self,
+        self: &Arc<Self>,
         at: &CopySituation<'_>,
         copy: &RecordedCopy,
         debt: DebtKey,
@@ -261,14 +267,14 @@ impl SubscriptionForwardingService {
             match otherwise {
                 WithoutReplacement::Suspended => self.redirects.suspend(&subscription.id, &registration.id, debt).await?,
                 WithoutReplacement::Retried => {
-                    self.postpone_copy(&subscription.id, registration).await?;
+                    self.postpone_copy(at, copy).await?;
                 }
             }
             return Ok(SourceVerdict::Ruled);
         }
         if replaced == ReplacedCopy::Held && self.withdrawals.deletions_at(&registration.id).await? == SourceDeletions::Outstanding {
             debug!(subscription = %subscription.id, registration = %registration.id, "the source has yet to delete a copy; it is given no further one");
-            self.postpone_copy(&subscription.id, registration).await?;
+            self.postpone_copy(at, copy).await?;
             return Ok(SourceVerdict::Ruled);
         }
         let replacement = mint_subscription_id()?;

@@ -41,32 +41,23 @@ use andromeda_subscription_forwarding::{
     copy_members::CopyMember,
     error::SubscriptionForwardingError,
     placement_terms::PlacementTerms,
-    redirect_ledger::{DebtKey, OwedTarget, RedirectLedger, RedirectTarget},
+    redirect_ledger::{DebtKey, RedirectLedger, RedirectTarget},
 };
 use enumset::EnumSet;
 use futures::future::BoxFuture;
 use sea_query::UpdateStatement;
 
-/// Whether a target was owed anything, by how many of its rows a statement wrote.
-const fn owed_target(rows: u64) -> OwedTarget {
-    match rows {
-        0 => OwedTarget::Nothing,
-        _ => OwedTarget::Something,
-    }
-}
-
 impl SubscriptionForwardingRepository {
     /// Put off the update the copy of `local` at `registration` is owed, and the
     /// claim of its placement as `claim` does.
-    async fn postpone_copy(&self, local: &Identifier, registration: &Identifier, claim: &UpdateStatement) -> Result<OwedTarget, SubscriptionForwardingError> {
+    async fn postpone_copy(&self, local: &Identifier, registration: &Identifier, claim: &UpdateStatement) -> Result<(), SubscriptionForwardingError> {
         // One transaction, so the two rows of one copy are never due at different
         // attempts. The debt goes first, as in the settlement of a placement, so
         // neither waits for a row the other holds.
         let mut transaction = self.begin().await?;
-        let owed = execute(&mut transaction, &postpone_copy_statement(local, registration)).await?;
-        let claimed = execute(&mut transaction, claim).await?;
-        committed(transaction).await?;
-        Ok(owed_target(owed + claimed))
+        execute(&mut transaction, &postpone_copy_statement(local, registration)).await?;
+        execute(&mut transaction, claim).await?;
+        committed(transaction).await
     }
 }
 
@@ -247,7 +238,7 @@ impl RedirectLedger for SubscriptionForwardingRepository {
         &'life0 self,
         local: &'life1 Identifier,
         target: &'life2 RedirectTarget,
-    ) -> BoxFuture<'async_trait, Result<OwedTarget, SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
@@ -256,7 +247,7 @@ impl RedirectLedger for SubscriptionForwardingRepository {
     {
         Box::pin(async move {
             match target {
-                RedirectTarget::Companion => self.run(&postpone_companion_statement(local)).await.map(owed_target),
+                RedirectTarget::Companion => self.run(&postpone_companion_statement(local)).await.map(drop),
                 RedirectTarget::CopyAt(registration) => self.postpone_copy(local, registration, &postpone_claim_statement(local, registration)).await,
             }
         })
@@ -266,7 +257,7 @@ impl RedirectLedger for SubscriptionForwardingRepository {
         &'life0 self,
         local: &'life1 Identifier,
         registration: &'life2 Identifier,
-    ) -> BoxFuture<'async_trait, Result<OwedTarget, SubscriptionForwardingError>>
+    ) -> BoxFuture<'async_trait, Result<(), SubscriptionForwardingError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

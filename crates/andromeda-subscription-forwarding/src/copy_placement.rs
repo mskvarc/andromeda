@@ -5,18 +5,16 @@
 use crate::{
     carried_filters::CarriedFilters,
     copy_members::given_members,
-    copy_sender::CopySender,
     copy_step::CopySituation,
     error::SubscriptionForwardingError,
     forwarded_claim::{ForwardedClaim, HeldCopy, OpenClaim, PlacementRecord, SettledPlacement},
     mapping::RecordedCopy,
     minted_subscription_id::mint_subscription_id,
-    redirect_ledger::{OwedTarget, RedirectTarget},
+    redirect_ledger::RedirectTarget,
     reduced_copy::ReducedSubscription,
     service::SubscriptionForwardingService,
     source_verdict::SourceVerdict,
     update_retry::REFUSAL_PATIENCE,
-    withdrawal_ledger::CopyArrival,
 };
 use andromeda_federation::{
     answer_verdict::AnswerVerdict,
@@ -25,11 +23,9 @@ use andromeda_federation::{
     subscription_forward_failure::SubscriptionForwardFailure,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use chrono::{DateTime, Utc};
 use http::StatusCode;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tracing::{debug, warn};
 
 /// Which copy a claim is for.
@@ -136,7 +132,12 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// As [`SubscriptionForwardingService::send_claimed`].
-    pub(crate) async fn resend(&self, at: &CopySituation<'_>, copy: &RecordedCopy, claim: &OpenClaim) -> Result<SourceVerdict, SubscriptionForwardingError> {
+    pub(crate) async fn resend(
+        self: &Arc<Self>,
+        at: &CopySituation<'_>,
+        copy: &RecordedCopy,
+        claim: &OpenClaim,
+    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let CopySituation {
             subscription,
             registration,
@@ -165,7 +166,7 @@ impl SubscriptionForwardingService {
     /// Propagates the mapping-store and router failures, and the failure to
     /// process the subscription's `@context` and to reduce the subscription.
     pub(crate) async fn send_claimed(
-        &self,
+        self: &Arc<Self>,
         at: &CopySituation<'_>,
         copy: &RecordedCopy,
         claimed: &Identifier,
@@ -224,46 +225,22 @@ impl SubscriptionForwardingService {
             ClaimFate::Release => {
                 warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy was not accepted by the source");
                 let verdict = self.end_claim(at, claimed).await?;
-                self.postpone_copy(&subscription.id, registration).await?;
+                self.postpone_copy(at, copy).await?;
                 Ok(verdict)
             }
             ClaimFate::Stand => {
                 warn!(subscription = %subscription.id, registration = %registration.id, %failure, "reduced subscription copy got no verdict from the source and stays claimed; it is sent again later");
-                let owed = self.postpone_copy(&subscription.id, registration).await?;
-                self.keep_track(&subscription.id, registration, claimed, owed).await?;
+                self.postpone_copy(at, copy).await?;
+                self.keep_track(at, claimed).await?;
                 Ok(SourceVerdict::Withheld)
             }
             ClaimFate::StandRefused => {
                 warn!(subscription = %subscription.id, registration = %registration.id, %failure, "the source refused its reduced subscription copy for a reason that can pass; it is sent again later");
-                let owed = self.redirects.postpone_refused(&subscription.id, &registration.id).await?;
-                self.keep_track(&subscription.id, registration, claimed, owed).await?;
-                Ok(SourceVerdict::Withheld)
-            }
-        }
-    }
-
-    /// Owe the deletion of the copy `claimed`, which was sent to `registration`'s
-    /// source and may still arrive there, when `owed` says that nothing is owed
-    /// `local` there any more and the copy is recorded no more either. It was
-    /// withdrawn while it was sent, and its deletion may have come first. A copy a
-    /// notification settled meanwhile owes nothing and is recorded.
-    async fn keep_track(
-        &self,
-        local: &Identifier,
-        registration: &ContextSourceRegistration,
-        claimed: &Identifier,
-        owed: OwedTarget,
-    ) -> Result<(), SubscriptionForwardingError> {
-        match owed {
-            OwedTarget::Something => Ok(()),
-            OwedTarget::Nothing => {
-                let recorded = self.mappings.copy_at(local, &registration.id).await?;
-                if recorded.is_some_and(|copy| copy.remote == *claimed) {
-                    return Ok(());
+                if self.standing_record(at, copy).await?.is_some() {
+                    self.redirects.postpone_refused(&subscription.id, &registration.id).await?;
                 }
-                self.withdrawals
-                    .owe_withdrawal(&unrecorded(registration, claimed), CopyArrival::OpenFor(self.placement_lease))
-                    .await
+                self.keep_track(at, claimed).await?;
+                Ok(SourceVerdict::Withheld)
             }
         }
     }
@@ -284,14 +261,25 @@ impl SubscriptionForwardingService {
         }
     }
 
-    /// Space the next attempt at the copy of `local` at `registration`.
+    /// Space the next attempt at `copy`, which the step of `at` read, unless another
+    /// one was recorded in its place meanwhile. That one was not attempted yet.
     ///
     /// # Errors
     ///
-    /// Propagates the redirect ledger's failure.
-    pub(crate) async fn postpone_copy(&self, local: &Identifier, registration: &ContextSourceRegistration) -> Result<OwedTarget, SubscriptionForwardingError> {
-        let copy = RedirectTarget::CopyAt(registration.id.clone()); // clone: the ledger names a copy by an owned target
-        self.redirects.postpone(local, &copy).await
+    /// Propagates the mapping store's and the redirect ledger's failures.
+    pub(crate) async fn postpone_copy(&self, at: &CopySituation<'_>, copy: &RecordedCopy) -> Result<(), SubscriptionForwardingError> {
+        if self.standing_record(at, copy).await?.is_none() {
+            return Ok(());
+        }
+        let target = RedirectTarget::CopyAt(at.registration.id.clone()); // clone: the ledger names a copy by an owned target
+        self.redirects.postpone(&at.subscription.id, &target).await
+    }
+
+    /// The record of `copy`, which the step of `at` read, as it stands now, `None`
+    /// once it was withdrawn or another copy took its place.
+    async fn standing_record(&self, at: &CopySituation<'_>, copy: &RecordedCopy) -> Result<Option<RecordedCopy>, SubscriptionForwardingError> {
+        let recorded = self.mappings.copy_at(&at.subscription.id, &at.registration.id).await?;
+        Ok(recorded.filter(|recorded| recorded.remote == copy.remote))
     }
 
     /// Settle the placement the source of `at` accepted, and delete the copy it
@@ -301,7 +289,7 @@ impl SubscriptionForwardingService {
     /// 5.2.12), so it is routed as well. A source that accepted a copy nothing
     /// records any more is asked to delete it.
     async fn settle_placement(
-        &self,
+        self: &Arc<Self>,
         at: &CopySituation<'_>,
         copy: &RecordedCopy,
         settled: SettledPlacement,
@@ -328,26 +316,5 @@ impl SubscriptionForwardingService {
                 self.withdraw_unrecorded(registration, assigned, *sender).await
             }
         }
-    }
-
-    /// Delete the copy `remote`, which no mapping names, at `registration`'s
-    /// source.
-    async fn withdraw_unrecorded(
-        &self,
-        registration: &ContextSourceRegistration,
-        remote: &Identifier,
-        sender: CopySender,
-    ) -> Result<SourceVerdict, SubscriptionForwardingError> {
-        self.withdrawals.owe_withdrawal(&unrecorded(registration, remote), CopyArrival::Settled).await?;
-        self.delete_withdrawn(registration, remote, sender).await
-    }
-}
-
-/// The copy `remote` at `registration`, which no mapping names, for the ledger of
-/// the withdrawn ones.
-fn unrecorded(registration: &ContextSourceRegistration, remote: &Identifier) -> ForwardedCopy {
-    ForwardedCopy {
-        registration: registration.id.clone(), // clone: a copy owns the registration it names
-        remote_subscription: remote.clone(),
     }
 }

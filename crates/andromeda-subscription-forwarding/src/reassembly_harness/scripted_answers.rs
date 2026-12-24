@@ -21,10 +21,21 @@ pub(crate) struct InTurn {
 impl InTurn {
     /// `first` answered once, then `last` to every request after it.
     pub(crate) fn new(first: ResponseTemplate, last: ResponseTemplate) -> InTurn {
+        InTurn::of([first], last)
+    }
+
+    /// Each of `answers` in turn, then `last` to every request after them.
+    pub(crate) fn of(answers: impl IntoIterator<Item = ResponseTemplate>, last: ResponseTemplate) -> InTurn {
         InTurn {
-            answers: Mutex::new(VecDeque::from([first])),
+            answers: Mutex::new(answers.into_iter().collect()),
             last,
         }
+    }
+
+    /// `statuses` in turn, the last of them to every request after that.
+    pub(crate) fn of_statuses(statuses: &[u16]) -> InTurn {
+        let (last, first) = statuses.split_last().expect("a status to answer");
+        InTurn::of(first.iter().copied().map(ResponseTemplate::new), ResponseTemplate::new(*last))
     }
 }
 
@@ -62,6 +73,19 @@ impl Switched {
 impl Respond for Switched {
     fn respond(&self, _request: &Request) -> ResponseTemplate {
         self.current.lock().expect("the answer is never poisoned").clone()
+    }
+}
+
+/// Answers 404 to every request about the subscription `missing`, and 204 to any
+/// other.
+pub(crate) struct HoldingAllBut {
+    /// The identifier of the subscription the source does not hold.
+    pub(crate) missing: &'static str,
+}
+
+impl Respond for HoldingAllBut {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        ResponseTemplate::new(if request.url.path().ends_with(self.missing) { 404 } else { 204 })
     }
 }
 

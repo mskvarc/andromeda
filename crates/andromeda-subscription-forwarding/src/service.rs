@@ -2,6 +2,7 @@
 
 use crate::{
     companion_comparison::CompanionComparison,
+    left_copies::LeftCopies,
     mapping::{ForwardedSubscriptionRouter, SubscriptionForwardingStore},
     receiver::ReceiverEndpoint,
     redirect_ledger::RedirectLedger,
@@ -80,6 +81,9 @@ pub struct SubscriptionForwardingService {
     /// still holds.
     #[builder(default = Arc::new(TokioRetryDelay))]
     pub(crate) left_copy_delay: Arc<dyn RetryDelay>,
+    /// The copies those attempts are made for.
+    #[builder(default = Arc::new(LeftCopies::default()), setter(skip))]
+    pub(crate) left_copies: Arc<LeftCopies>,
     /// Where the last pass stopped on its way over the sources.
     #[builder(default = WalkPosition::default(), setter(skip))]
     pub(crate) walk_position: WalkPosition,

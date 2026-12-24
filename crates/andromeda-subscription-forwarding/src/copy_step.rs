@@ -35,7 +35,7 @@ use andromeda_http_headers::via::Via;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{notification::CsrTriggerReason, registration::ContextSourceRegistration, subscription::Subscription};
 use chrono::Utc;
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tracing::debug;
 
 /// What a step does about one copy.
@@ -242,7 +242,7 @@ impl SubscriptionForwardingService {
     /// write the copy, and to read or write the mappings, the ledgers and the
     /// routes. What the source answered is no error: it is recorded.
     pub(crate) async fn bring_copy(
-        &self,
+        self: &Arc<Self>,
         local: &Identifier,
         registration: &Identifier,
         rule: &CopyRule,

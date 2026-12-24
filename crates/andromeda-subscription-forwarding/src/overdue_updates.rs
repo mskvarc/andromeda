@@ -44,7 +44,10 @@ use crate::{
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_subscription::forwarding_hook::ForwardedCopy;
 use futures::FutureExt;
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 use tracing::warn;
 
 /// How much is read at once of what a tenant's companions, or one source, are
@@ -101,7 +104,7 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// Propagates the ledgers' failure to read what is due.
-    pub async fn settle_overdue(&self) -> Result<(), SubscriptionForwardingError> {
+    pub async fn settle_overdue(self: &Arc<Self>) -> Result<(), SubscriptionForwardingError> {
         let began = Instant::now();
         self.settle_companions(began + COMPANION_TIME).await?;
         let until = began + PASS_TIME;
@@ -179,7 +182,7 @@ impl SubscriptionForwardingService {
     }
 
     /// Visit the sources something is due at, as `walk` says.
-    async fn visit_sources(&self, walk: &SourceWalk<'_>) -> Result<(), SubscriptionForwardingError> {
+    async fn visit_sources(self: &Arc<Self>, walk: &SourceWalk<'_>) -> Result<(), SubscriptionForwardingError> {
         walk.run(
             |after| async move { self.worklist.next_source(after.as_ref()).await }.boxed(),
             |registration| async move { self.visit(&registration, walk.until).await }.boxed(),
@@ -193,13 +196,13 @@ impl SubscriptionForwardingService {
     /// # Errors
     ///
     /// Propagates the ledgers' failure to read what is due.
-    pub(crate) async fn visit_registration(&self, registration: &Identifier) -> Result<(), SubscriptionForwardingError> {
+    pub(crate) async fn visit_registration(self: &Arc<Self>, registration: &Identifier) -> Result<(), SubscriptionForwardingError> {
         self.visit(registration, Instant::now() + SOURCE_TIME).await.map(drop)
     }
 
     /// Send the source of `registration` what it is owed, one after the other,
     /// for [`SOURCE_TIME`] and not beyond `until`.
-    async fn visit(&self, registration: &Identifier, until: Instant) -> Result<VisitEnd, SubscriptionForwardingError> {
+    async fn visit(self: &Arc<Self>, registration: &Identifier, until: Instant) -> Result<VisitEnd, SubscriptionForwardingError> {
         let until = until.min(Instant::now() + SOURCE_TIME);
         loop {
             let due = self.worklist.due_at(registration, OVERDUE_PAGE).await?;
@@ -222,7 +225,7 @@ impl SubscriptionForwardingService {
     /// Settle `work`, which is due at the source of `registration`, or make it
     /// due again later. One that failed counts as withheld, since what kept it
     /// from being settled may keep the rest.
-    async fn settle(&self, registration: &Identifier, work: DueWork) -> SourceVerdict {
+    async fn settle(self: &Arc<Self>, registration: &Identifier, work: DueWork) -> SourceVerdict {
         match work {
             DueWork::Copy(local) => match self.settle_owed_copy(&local, registration).await {
                 Ok(verdict) => verdict,
@@ -246,7 +249,7 @@ impl SubscriptionForwardingService {
     /// companion gives, the companion being brought up to date first when it is
     /// behind. Where that withdraws the copies of `local`, the one at
     /// `registration` is deleted at once.
-    async fn settle_owed_copy(&self, local: &Identifier, registration: &Identifier) -> Result<SourceVerdict, SubscriptionForwardingError> {
+    async fn settle_owed_copy(self: &Arc<Self>, local: &Identifier, registration: &Identifier) -> Result<SourceVerdict, SubscriptionForwardingError> {
         let rule = match self.standing_rule(local).await? {
             Some(rule) => rule,
             None => match self.distribute(local, DUE_AT_ONCE).boxed().await? {
@@ -265,9 +268,18 @@ impl SubscriptionForwardingService {
     }
 
     /// Delete the withdrawn `copy` at its source, or make its deletion due again
-    /// later.
+    /// later. One a run still asks another source about is only put off, since that
+    /// source may be the one that holds it.
     async fn settle_withdrawal(&self, copy: &ForwardedCopy) -> SourceVerdict {
-        match self.delete_owed(copy, CopySender::BackgroundPass).await {
+        let settled = if self.left_copies.is_held(&copy.remote_subscription) {
+            self.withdrawals
+                .defer_withdrawal(&copy.remote_subscription)
+                .await
+                .map(|()| SourceVerdict::Ruled)
+        } else {
+            self.delete_owed(copy, CopySender::BackgroundPass).await
+        };
+        match settled {
             Ok(verdict) => verdict,
             Err(error) => {
                 warn!(registration = %copy.registration, remote = %copy.remote_subscription, %error, "a withdrawn subscription copy could not be deleted");

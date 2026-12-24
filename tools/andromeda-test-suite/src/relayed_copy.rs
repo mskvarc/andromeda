@@ -8,6 +8,7 @@ use crate::{
     config::SuiteConfig,
     context_source::ContextSource,
     context_source_property::property_value,
+    core_context::core_context,
     forwarded_body,
     namespace::Namespace,
     source_answer,
@@ -21,7 +22,7 @@ use iri_rs::{Iri, iri};
 use mediatype::MediaType;
 use ngsi_ld::{
     client::{ClientError, ReqwestError},
-    model::{Context, Entity, EntityTypeName, Lossless, Output},
+    model::{APPLICATION_LD_JSON, Context, Entity, EntityTypeName, Lossless, Output},
     query::{EntitySelector, builders::SelectorTypeBuilder},
     registration::{CSourceRegistration, EntityInfo, OperationGroup, RegistrationInfo, RegistrationMode},
     subscription::{Notification, NotificationId, SubscriptionId},
@@ -268,6 +269,32 @@ fn assemble(notification_id: &str, copy_id: &SubscriptionId, data: &str, context
 pub async fn relay(broker: &BrokerClient, media_type: &MediaType<'_>, body: &str) -> Result<StdResult<Response<Bytes>, ClientError<ReqwestError>>> {
     let request = content_type(andromeda_request_to(broker, Method::POST, "notifications")?, media_type)?.body(Bytes::copy_from_slice(body.as_bytes()));
     Ok(broker.send_unchecked(request).await)
+}
+
+/// Posts the notification the source sends for the copy `copy_id` once a `Vehicle` of the test changed, the notification
+/// and the `Vehicle` carrying the number `number` and the `Vehicle` the `speed` given, and answers with the response as
+/// received.
+///
+/// A 200 says that the broker takes the source for the holder of the copy, whether or not it has read the answer the
+/// copy was placed with.
+///
+/// # Errors
+///
+/// Returns the failure when the notification or the request cannot be built; the broker's refusal is the answer.
+pub async fn relay_vehicle(
+    broker: &BrokerClient,
+    namespace: &Namespace,
+    copy_id: &SubscriptionId,
+    number: u32,
+    speed: i32,
+) -> Result<StdResult<Response<Bytes>, ClientError<ReqwestError>>> {
+    let vehicle = Entity::output_builder()
+        .id(namespace.urn("Vehicle", number)?)
+        .entity_type(namespace.entity_type("Vehicle")?)
+        .property("speed", speed)
+        .build()?;
+    let body = notification_body_numbered(namespace, number, copy_id, vec![vehicle], core_context()?)?;
+    relay(broker, &APPLICATION_LD_JSON, &body).await
 }
 
 #[cfg(test)]

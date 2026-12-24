@@ -27,7 +27,7 @@ impl SubscriptionForwardingService {
     /// everything down already.
     async fn follow_expiry(&self, local: &Identifier) -> Result<(), SubscriptionForwardingError> {
         let withdrawn = self.withdraw_expired(local).await?;
-        self.delete_at_sources(local, &withdrawn).await;
+        self.delete_at_sources(&withdrawn).await;
         Ok(())
     }
 
