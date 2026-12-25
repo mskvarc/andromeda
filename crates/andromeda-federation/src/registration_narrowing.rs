@@ -14,12 +14,12 @@ use crate::{
     forwarded_query::{
         ForwardedQuery,
         block_queries::BlockQueries,
+        client_purge::ClientPurge,
         client_query::ClientQuery,
-        id_chunks::FORWARDED_URL_BUDGET,
         purge_selection::PurgeSelection,
+        registration_purges::RegistrationPurges,
     },
     forwarding_context::BodyPresence,
-    forwarding_url::forwarding_url,
     read_fan_out::{ForwardedRead, expand_registration_targets},
     registration_payload::forwarding_decision,
     source_paging::{SourcePage, TemporalAnswer},
@@ -166,41 +166,33 @@ impl FederationService {
     }
 
     /// The purges the source of `registration` is sent for the entities `client`
-    /// selects, each with its URL: it names those of them one block covers, beside
-    /// `rest`, the other parameters the client wrote, every name spelled in the
-    /// forwarding context of a request without a body (clauses 4.3.6.1 and 4.3.6.6).
-    /// Entities whose names fit no URL together are spread over several.
+    /// selects: each names those of them one block covers and what `purge` deletes of
+    /// them there, beside `rest`, the other parameters the client wrote, every name
+    /// spelled in the forwarding context of a request without a body (clauses 4.3.6.1 and
+    /// 4.3.6.6). There is none where the registration gives up nothing `purge` deletes,
+    /// whether or not its context can be had.
     ///
     /// # Errors
     ///
-    /// Returns the failure to decide the registration's forwarding context, the
+    /// Returns the failure to decide the registration's forwarding context and the
     /// failures of [`PurgeSelection::of_registration`] and
-    /// [`ForwardedNames::query_string`], and [`FederationError::Internal`] when the
-    /// endpoint is no base of a URL.
+    /// [`ForwardedNames::query_string`].
     pub(crate) async fn purges(
         &self,
         registration: &ContextSourceRegistration,
         client: ClientQuery<'_>,
+        purge: &ClientPurge<'_>,
         inbound: &ContextSpec,
         resolver: &TermResolver<'_>,
         rest: &str,
-    ) -> Result<Vec<(Url, PurgeSelection)>, FederationError> {
+    ) -> Result<RegistrationPurges, FederationError> {
+        if !registration.coverage.information.iter().any(|block| purge.takes_from(block)) {
+            return Ok(RegistrationPurges::default());
+        }
         let decision = forwarding_decision(registration, inbound, BodyPresence::Absent)?;
         let naming = decision.context.naming(inbound);
         let names = ForwardedNames::prepare(&self.engine, resolver, &naming, decision.context.rewording()).await?;
-        let rest = names.query_string(rest).await?;
-        let entities = |query: &str| forwarding_url(registration.access.endpoint.url(), &["entities"], Some(query));
-        let beside = entities(&rest)?;
-        let fits = |selection: &PurgeSelection| beside.as_str().len() + 1 + selection.to_query_string().len() <= FORWARDED_URL_BUDGET;
-        let mut purges = Vec::new();
-        for selection in PurgeSelection::of_registration(client, registration, &names).await? {
-            for purge in selection.spread(&fits) {
-                let selected = purge.to_query_string();
-                let written = [selected.as_str(), rest.as_str()];
-                let query = written.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("&");
-                purges.push((entities(&query)?, purge));
-            }
-        }
-        Ok(purges)
+        let selections = PurgeSelection::of_registration(client, purge, registration, &names).await?;
+        Ok(RegistrationPurges::new(selections, names.query_string(rest).await?))
     }
 }

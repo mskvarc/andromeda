@@ -28,7 +28,7 @@ use url::Url;
 const FILTERS: [&str; 6] = ["q", "scopeQ", "georel", "geometry", "coordinates", "geoproperty"];
 
 /// The `GeoProperty` a geoquery reads that names none (clause 4.10).
-const DEFAULT_GEOPROPERTY: &str = "location";
+pub(crate) const DEFAULT_GEOPROPERTY: &str = "location";
 
 /// A temporal query with a filter, as a source was asked it.
 pub(crate) struct FilteredQuery<'u> {

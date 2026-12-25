@@ -84,7 +84,9 @@ const fn is_kept_by_a_creation(parameter: ForwardedParameter) -> bool {
         | ForwardedParameter::Join
         | ForwardedParameter::JoinLevel
         | ForwardedParameter::ContainedBy
-        | ForwardedParameter::EntityMapLifetime => false,
+        | ForwardedParameter::EntityMapLifetime
+        | ForwardedParameter::Drop
+        | ForwardedParameter::Keep => false,
     }
 }
 

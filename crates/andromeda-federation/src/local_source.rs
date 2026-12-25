@@ -7,6 +7,7 @@
 //! sent when the registration's `contextSourceAlias` names this broker and the
 //! request lands in the tenant it came from.
 
+use crate::FederationService;
 use andromeda_http_headers::via::Via;
 use andromeda_ngsi_ld_lexicon::context_source_pseudonym::ContextSourcePseudonym;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
@@ -60,6 +61,20 @@ impl LocalSource {
         };
         let lands_here = registration.tenant.as_ref() == self.tenant.tenant_name();
         (lands_here && self.aliases.names_this_source(alias)) || incoming_via.is_some_and(|via| via.contains_pseudonym(alias))
+    }
+}
+
+impl FederationService {
+    /// Check whether forwarding would create a Via loop.
+    #[must_use]
+    pub fn is_loop_detected(&self, incoming_via: Option<&Via>) -> bool {
+        self.local.already_passed(incoming_via)
+    }
+
+    /// Whether contacting `registration` would close a loop, through the
+    /// incoming `Via` chain or by leading back into this tenant.
+    pub(crate) fn registration_loops(&self, registration: &ContextSourceRegistration, incoming_via: Option<&Via>) -> bool {
+        self.local.closed_by(registration, incoming_via)
     }
 }
 

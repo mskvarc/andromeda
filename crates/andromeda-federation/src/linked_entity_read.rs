@@ -27,6 +27,7 @@ use crate::{
     registration_selection::RegistrationServing,
     request::{ForwardQueryRequest, ForwardRetrieveRequest},
     silent_registrations::SilentRegistrations,
+    source_key::SourceKey,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
@@ -86,15 +87,9 @@ impl WholeEntitySources {
             registration.coverage.dataset_id.is_none() && blocks.any(|block| wanted.matches_entity_axis(block) && block.attribute_names().next().is_none())
         };
         let whole: Vec<&ContextSourceRegistration> = retrieved.iter().filter(brings_whole).collect();
-        queried.retain(|registration| !whole.iter().any(|known| leads_to_the_source_of(known, registration)));
+        queried.retain(|registration| !whole.iter().any(|known| SourceKey::of(known) == SourceKey::of(registration)));
         WholeEntitySources { retrieved, queried }
     }
-}
-
-/// Whether two registrations lead to one source, which its endpoint names together with
-/// the tenant it is asked as.
-fn leads_to_the_source_of(registration: &ContextSourceRegistration, other: &ContextSourceRegistration) -> bool {
-    registration.access.endpoint.url() == other.access.endpoint.url() && registration.tenant == other.tenant
 }
 
 /// Those of `registrations` that lead to each source, which its endpoint names.

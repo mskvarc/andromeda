@@ -1,4 +1,4 @@
-//! The vocabulary of parameters a forwarded read request is written with.
+//! The vocabulary of parameters a forwarded read or purge is written with.
 
 use strum::{Display, EnumString};
 
@@ -23,7 +23,7 @@ pub(crate) enum ParameterNames {
 }
 
 /// One parameter of a forwarded request, spelled as the binding tables
-/// (6.4.3.2-1, 6.5.3.1-1, 6.18.3.2-1 and 6.19.3.1-1) spell it.
+/// (6.4.3.2-1, 6.4.3.3-1, 6.5.3.1-1, 6.18.3.2-1 and 6.19.3.1-1) spell it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]
 #[strum(serialize_all = "camelCase")]
 pub enum ForwardedParameter {
@@ -90,6 +90,10 @@ pub enum ForwardedParameter {
     Omit,
     /// The suggested lifetime of the `EntityMap` a request creates.
     EntityMapLifetime,
+    /// The Attributes a purge deletes.
+    Drop,
+    /// The Attributes a purge leaves, deleting every other.
+    Keep,
 }
 
 impl ForwardedParameter {
@@ -97,7 +101,11 @@ impl ForwardedParameter {
     pub(crate) const fn names(self) -> ParameterNames {
         match self {
             ForwardedParameter::Type => ParameterNames::TypeSelection,
-            ForwardedParameter::Attrs | ForwardedParameter::JsonKeys | ForwardedParameter::ExpandValues => ParameterNames::AttributeList,
+            ForwardedParameter::Attrs
+            | ForwardedParameter::JsonKeys
+            | ForwardedParameter::ExpandValues
+            | ForwardedParameter::Drop
+            | ForwardedParameter::Keep => ParameterNames::AttributeList,
             ForwardedParameter::Geoproperty => ParameterNames::Attribute,
             ForwardedParameter::Pick | ForwardedParameter::Omit => ParameterNames::Projection,
             ForwardedParameter::Q => ParameterNames::Query,

@@ -98,8 +98,8 @@ impl<'q> Gathered<'q> {
     ///
     /// The match names every parameter, so a parameter a forwarded query may
     /// carry is never left out of the batch binding unnoticed. The temporal,
-    /// representation and projection parameters are not written by the narrowing
-    /// of an entity query.
+    /// representation, projection and purge parameters are not written by the
+    /// narrowing of an entity query.
     ///
     /// # Errors
     ///
@@ -144,7 +144,9 @@ impl<'q> Gathered<'q> {
             | ForwardedParameter::ExpandValues
             | ForwardedParameter::Pick
             | ForwardedParameter::Omit
-            | ForwardedParameter::EntityMapLifetime => return Err(FederationInvariant::BatchQueryParameter(parameter).into()),
+            | ForwardedParameter::EntityMapLifetime
+            | ForwardedParameter::Drop
+            | ForwardedParameter::Keep => return Err(FederationInvariant::BatchQueryParameter(parameter).into()),
         }
         Ok(())
     }

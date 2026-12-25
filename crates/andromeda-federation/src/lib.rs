@@ -183,6 +183,8 @@ mod provision_plan_fence_tests;
 mod provision_plan_selector_tests;
 /// Purge forwarding.
 pub mod provision_purge;
+/// The order the purges of one client request are sent in.
+mod purge_turns;
 /// Why a forwarded entity query produced no answer.
 pub mod query_forwarding_error;
 /// Purge and EntityMap creation select their registrations as a read does.
@@ -243,6 +245,8 @@ mod source_continuation;
 mod source_exchange;
 /// What a registered Context Source says about its own configuration.
 pub mod source_identity;
+/// What tells one Context Source from another among registrations.
+mod source_key;
 /// How much of each source's answer a forwarded temporal read asks for.
 pub mod source_paging;
 /// Whether the answers of a source to the passes over a history lead on.
@@ -296,9 +300,8 @@ use crate::{
     source_identity::SourceIdentityCache,
 };
 use andromeda_configuration::schema::federation::{FederationConfig, query::SplitEntitiesDefault};
-use andromeda_http_headers::{received_protocol::ReceivedProtocol, via::Via};
+use andromeda_http_headers::received_protocol::ReceivedProtocol;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
-use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_registration::{
     registration_census::RegistrationCensus,
     store::{registration_directory::RegistrationDirectory, registration_routing::RegistrationRouting},
@@ -440,18 +443,6 @@ impl FederationService {
     #[must_use]
     pub const fn engine(&self) -> &JsonLdEngine {
         &self.engine
-    }
-
-    /// Check whether forwarding would create a Via loop.
-    #[must_use]
-    pub fn is_loop_detected(&self, incoming_via: Option<&Via>) -> bool {
-        self.local.already_passed(incoming_via)
-    }
-
-    /// Whether contacting `registration` would close a loop, through the
-    /// incoming `Via` chain or by leading back into this tenant.
-    pub(crate) fn registration_loops(&self, registration: &ContextSourceRegistration, incoming_via: Option<&Via>) -> bool {
-        self.local.closed_by(registration, incoming_via)
     }
 }
 

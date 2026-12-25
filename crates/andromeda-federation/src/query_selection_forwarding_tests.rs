@@ -10,7 +10,7 @@ use crate::{
     fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, generous_geo_admission},
     local_source::LocalSource,
     mock_source::{endpoint, received},
-    provision_purge::ForwardPurgeRequest,
+    provision_purge::{ForwardPurgeRequest, ForwardedPurgeResult},
     request::{EntityMapInUse, TriggeringRequest},
 };
 use andromeda_configuration::schema::federation::FederationConfig;
@@ -19,13 +19,24 @@ use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_lexicon::context_source_alias::ContextSourceAlias;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use andromeda_ngsi_ld_query::{filter::Filter, geo::geo_constraint::GeoConstraint, name_stage::Written};
+use andromeda_ngsi_ld_query::{
+    filter::Filter,
+    geo::geo_constraint::GeoConstraint,
+    name_stage::Written,
+    projection::purge::{DatasetPurgeScope, PurgeMode},
+};
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::sync::Arc;
-use wiremock::{Mock, MockServer, ResponseTemplate, matchers::any};
+use url::form_urlencoded;
+use wiremock::{
+    Mock,
+    MockServer,
+    ResponseTemplate,
+    matchers::{any, query_param},
+};
 
 /// The operation whose registration selection a test reads.
 #[derive(Debug, Clone, Copy)]
@@ -117,15 +128,20 @@ async fn contacted(selecting: Selecting, query: &str, registrations: Vec<(Source
         Selecting::Purge => {
             let params: EntityQueryParameters = serde_urlencoded::from_str(query).expect("a valid entity query");
             let filters = expanded(&service, &context, params.csf.as_ref(), params.geo.0.as_ref()).await;
+            // The `purge_dataset_scope` extension removes the instances of the first
+            // `datasetId` the purge names.
+            let dataset = params.dataset_id.as_deref().and_then(<[_]>::first).cloned();
+            let mode = dataset.map_or(PurgeMode::DeleteEntities, |dataset| PurgeMode::Drop {
+                attributes: vec!["speed".parse().expect("a valid name")],
+                dataset: DatasetPurgeScope::Selector(dataset),
+            });
             service
                 .forward_purge(
                     &ContextTarget::Live,
                     ForwardPurgeRequest {
                         query: &params,
                         filters: &filters,
-                        // The `purge_dataset_scope` extension removes the
-                        // instances of the first `datasetId` the purge names.
-                        dataset: params.dataset_id.as_deref().and_then(<[_]>::first),
+                        mode: &mode,
                         local_ids: &[],
                         query_string: query,
                         entity_map: EntityMapInUse::None,
@@ -378,31 +394,66 @@ async fn an_entity_map_from_a_query_body_asks_the_store_with_each_selector() {
 /// where it is not contacted. The client writes `acting`, what a purge has beside a
 /// query, after `query`.
 async fn purged(entities: &Value, query: &str, acting: &str) -> Vec<String> {
-    let (source, registration) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &json!({"information": [{"entities": entities}]})).await;
-    let service = service(Arc::new(FixedRegistrationStore::new(vec![registration])));
+    purged_under(&json!({"information": [{"entities": entities}]}), query, acting).await
+}
+
+/// What the `drop` or `keep` in `acting` makes of a purge.
+fn purge_mode(acting: &str) -> PurgeMode {
+    let named = |parameter: &str| {
+        let (_, list) = form_urlencoded::parse(acting.as_bytes()).find(|(name, _)| name == parameter)?;
+        Some(list.split(',').map(|name| name.parse().expect("a valid name")).collect())
+    };
+    let dataset = DatasetPurgeScope::Unfiltered;
+    match (named("drop"), named("keep")) {
+        (Some(attributes), _) => PurgeMode::Drop { attributes, dataset },
+        (None, Some(attributes)) => PurgeMode::Keep { attributes, dataset },
+        (None, None) => PurgeMode::DeleteEntities,
+    }
+}
+
+/// The purges a source registered with the members `registered_as` gets, as
+/// [`purged`] gives them.
+async fn purged_under(registered_as: &Value, query: &str, acting: &str) -> Vec<String> {
+    let mut sent = purged_in_turn(registered_as, query, acting).await;
+    sent.sort_unstable();
+    sent
+}
+
+/// The purges [`purged_under`] gives, in the order they arrive.
+async fn purged_in_turn(registered_as: &Value, query: &str, acting: &str) -> Vec<String> {
+    let (source, registration) = registered("urn:ngsi-ld:ContextSourceRegistration:1", registered_as).await;
+    let results = purge_at(vec![registration], query, acting).await;
+    let sent = received_purges(&source).await;
+    pretty_assertions::assert_eq!(results.len(), sent.len(), "one result for each purge");
+    sent
+}
+
+/// What the purge of `query` and `acting` comes to at each of `registrations`.
+async fn purge_at(registrations: Vec<ContextSourceRegistration>, query: &str, acting: &str) -> Vec<ForwardedPurgeResult> {
+    let service = service(Arc::new(FixedRegistrationStore::new(registrations)));
     let context = ContextSpec::none();
     let params: EntityQueryParameters = serde_urlencoded::from_str(query).expect("a valid entity query");
     let filters = expanded(&service, &context, None, None).await;
     let request = ForwardPurgeRequest {
         query: &params,
         filters: &filters,
-        dataset: None,
+        mode: &purge_mode(acting),
         local_ids: &[],
         query_string: &format!("{query}{acting}"),
         entity_map: EntityMapInUse::None,
         context: &context,
         triggering: TriggeringRequest::default(),
     };
-    let results = service.forward_purge(&ContextTarget::Live, request).await.expect("the purge is forwarded");
-    let requests = received(&source.source).await;
-    pretty_assertions::assert_eq!(results.len(), requests.len(), "one result for each purge");
+    service.forward_purge(&ContextTarget::Live, request).await.expect("the purge is forwarded")
+}
+
+/// The queries of the purges `source` received, decoded, in the order they arrived.
+async fn received_purges(source: &Source) -> Vec<String> {
     let decoded = |request: &wiremock::Request| {
         let pairs = request.url.query_pairs().map(|(name, value)| format!("{name}={value}"));
         pairs.collect::<Vec<_>>().join("&")
     };
-    let mut sent: Vec<String> = requests.iter().map(decoded).collect();
-    sent.sort_unstable();
-    sent
+    received(&source.source).await.iter().map(decoded).collect()
 }
 
 /// Clauses 4.3.6.1 and 5.6.21.4: a purge names the entities the registration covers
@@ -417,7 +468,7 @@ async fn a_purge_names_only_what_the_registration_covers() {
             json!([{"type": vehicle}]),
             "type=Vehicle&q=speed%3E5",
             "&drop=speed&local=false",
-            vec!["type=Vehicle&q=speed>5&drop=speed"],
+            vec!["type=Vehicle&drop=speed&q=speed>5"],
         ),
         (
             json!([{"type": vehicle, "idPattern": "urn:v:.*"}]),
@@ -496,4 +547,215 @@ async fn a_purge_that_fits_no_url_is_sent_whole() {
     let entities = json!([{"type": "https://uri.etsi.org/ngsi-ld/default-context/Vehicle"}, {"type": "https://uri.etsi.org/ngsi-ld/default-context/Bus"}]);
     let sent = purged(&entities, &format!("type=Vehicle,Bus&q=brand==%22{long}%22"), "").await;
     pretty_assertions::assert_eq!(sent, [format!("type=Vehicle,Bus&q=brand==\"{long}\"")]);
+}
+
+/// Clauses 4.3.6.1 and 5.6.21.4: a source gives up only the Attributes a block of its
+/// registration declares. A `keep` asks for every other Attribute to go, so there it is
+/// the `drop` of the declared ones it leaves out, and a purge that comes to nothing isn't
+/// sent.
+#[tokio::test]
+async fn a_purge_deletes_only_the_attributes_a_block_declares() {
+    let vehicle = json!([{"type": "https://uri.etsi.org/ngsi-ld/default-context/Vehicle"}]);
+    let name = |term: &str| format!("https://uri.etsi.org/ngsi-ld/default-context/{term}");
+    let speed = json!({"information": [{"entities": vehicle, "propertyNames": [name("speed")]}]});
+    let two = json!({"information": [{"entities": vehicle, "propertyNames": [name("speed")], "relationshipNames": [name("parkedAt")]}]});
+    let apart = json!({"information": [
+        {"entities": vehicle, "propertyNames": [name("speed")]},
+        {"entities": vehicle, "propertyNames": [name("brand")]},
+    ]});
+    let whole = json!({"information": [{"entities": vehicle}]});
+    for (registered_as, acting, expected) in [
+        (&speed, "&drop=owner", vec![]),
+        (&speed, "&drop=speed", vec!["type=Vehicle&drop=speed"]),
+        (&speed, "&drop=owner,speed", vec!["type=Vehicle&drop=speed"]),
+        (&speed, "&keep=speed", vec![]),
+        (&speed, "&keep=owner", vec!["type=Vehicle&drop=speed"]),
+        (&two, "&drop=parkedAt,owner", vec!["type=Vehicle&drop=parkedAt"]),
+        (&two, "&keep=speed", vec!["type=Vehicle&drop=parkedAt"]),
+        (&two, "&keep=owner", vec!["type=Vehicle&drop=speed,parkedAt"]),
+        (&apart, "&drop=speed,brand,owner", vec!["type=Vehicle&drop=speed,brand"]),
+        (&apart, "&keep=owner", vec!["type=Vehicle&drop=speed,brand"]),
+        (&apart, "&keep=brand", vec!["type=Vehicle&drop=speed"]),
+        (&whole, "&drop=owner", vec!["type=Vehicle&drop=owner"]),
+        (&whole, "&keep=owner", vec!["type=Vehicle&keep=owner"]),
+        (&speed, "", vec!["type=Vehicle"]),
+    ] {
+        pretty_assertions::assert_eq!(purged_under(registered_as, "type=Vehicle", acting).await, expected, "{registered_as} {acting}");
+    }
+}
+
+/// Clause 5.6.21.4 selects the entities before it deletes, and a source selects again
+/// for each purge. So the purge that deletes what a filter reads goes out once the
+/// others are answered.
+#[tokio::test]
+async fn a_purge_that_deletes_what_a_filter_reads_goes_last() {
+    let vehicle = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
+    let name = |term: &str| format!("https://uri.etsi.org/ngsi-ld/default-context/{term}");
+    let overlapping = json!({"information": [
+        {"entities": [{"type": vehicle, "id": "urn:v:1"}], "propertyNames": [name("speed")]},
+        {"entities": [{"type": vehicle}], "propertyNames": [name("brand")]},
+    ]});
+    let of_speed = |filter: &str| format!("id=urn:v:1&type=Vehicle&drop=speed&{filter}");
+    let of_brand = |filter: &str| format!("type=Vehicle&drop=brand&{filter}");
+    for (filter, first, last) in [
+        ("q=speed>5", of_brand("q=speed>5"), of_speed("q=speed>5")),
+        ("q=brand==1", of_speed("q=brand==1"), of_brand("q=brand==1")),
+        ("attrs=speed", of_brand("attrs=speed"), of_speed("attrs=speed")),
+        ("attrs=brand", of_speed("attrs=brand"), of_brand("attrs=brand")),
+    ] {
+        for acting in ["&drop=speed,brand", "&keep=owner"] {
+            let query = format!("type=Vehicle&{filter}");
+            let sent = purged_in_turn(&overlapping, &query, acting).await;
+            pretty_assertions::assert_eq!(sent, [first.clone(), last.clone()], "{query}{acting}");
+        }
+    }
+}
+
+/// The IRI of `term` in the default context.
+fn default_name(term: &str) -> String {
+    format!("https://uri.etsi.org/ngsi-ld/default-context/{term}")
+}
+
+/// Clause 5.6.21.4: where several purges of one source delete what a filter reads, the
+/// first of them hides the entities from the others. They then delete that alone, and
+/// whatever else goes went before them. The system Attributes of clause 4.8 are none a
+/// purge deletes, so a filter on one changes nothing.
+#[tokio::test]
+async fn what_a_filter_reads_goes_in_purges_of_its_own_where_a_source_gets_several() {
+    let entities = json!([{"type": default_name("Vehicle")}]);
+    for (filter, acting, expected) in [
+        (
+            "q=speed>5",
+            "&drop=speed,brand",
+            vec!["type=Vehicle&drop=brand", "type=Vehicle&drop=speed", "type=Vehicle&drop=speed"],
+        ),
+        (
+            "q=speed>5",
+            "&keep=owner",
+            vec!["type=Vehicle&keep=owner,speed", "type=Vehicle&drop=speed", "type=Vehicle&drop=speed"],
+        ),
+        ("q=owner==1", "&keep=owner", vec!["type=Vehicle&drop=speed", "type=Vehicle&keep=owner"]),
+        (
+            "q=modifiedAt<2026-01-01T00:00:00Z",
+            "&keep=owner",
+            vec!["type=Vehicle&drop=speed", "type=Vehicle&keep=owner"],
+        ),
+    ] {
+        let named = json!({"information": [{"entities": entities, "propertyNames": [default_name("speed")]}]});
+        let (source, of_speed) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &named).await;
+        // The other registration writes the endpoint of the same source with the API base.
+        let whole = json!({"information": [{"entities": entities}], "endpoint": format!("{}ngsi-ld/v1", endpoint(&source.source))});
+        let (_, of_all) = registered("urn:ngsi-ld:ContextSourceRegistration:2", &whole).await;
+        let query = format!("type=Vehicle&{filter}");
+        let results = purge_at(vec![of_speed, of_all], &query, acting).await;
+        pretty_assertions::assert_eq!(results.len(), expected.len(), "{query}{acting}");
+        let mut sent = received_purges(&source).await;
+        if expected.len() == 2 {
+            sent.sort_unstable();
+        }
+        let expected: Vec<String> = expected.into_iter().map(|purge| format!("{purge}&{filter}")).collect();
+        pretty_assertions::assert_eq!(sent, expected, "{query}{acting}");
+    }
+}
+
+/// A source that gets one such purge alone is sent it whole, whatever another gets.
+#[tokio::test]
+async fn a_purge_that_shares_no_source_is_not_split() {
+    let entities = json!([{"type": default_name("Vehicle")}]);
+    let named = json!({"information": [{"entities": entities, "propertyNames": [default_name("speed")]}]});
+    let (one, of_speed) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &named).await;
+    let (other, of_all) = registered("urn:ngsi-ld:ContextSourceRegistration:2", &json!({"information": [{"entities": entities}]})).await;
+    purge_at(vec![of_speed, of_all], "type=Vehicle&q=speed>5", "&drop=speed,brand").await;
+    pretty_assertions::assert_eq!(received_purges(&one).await, ["type=Vehicle&drop=speed&q=speed>5"]);
+    pretty_assertions::assert_eq!(received_purges(&other).await, ["type=Vehicle&drop=speed,brand&q=speed>5"]);
+}
+
+/// Were the filtered Attribute deleted after another purge failed, a repeat of the
+/// request would select nothing and answer that everything is purged. So its purge is
+/// held back at that source, by tenant and endpoint, and fails as the other did.
+#[tokio::test]
+async fn a_purge_of_what_a_filter_reads_is_held_back_behind_a_failed_one() {
+    let entities = json!([{"type": default_name("Vehicle")}]);
+    let of = |term: &str| json!([{"entities": entities, "propertyNames": [default_name(term)]}]);
+    let (failing, of_brand) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &json!({"information": of("brand")})).await;
+    let brand = Mock::given(query_param("drop", "brand"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1);
+    brand.mount(&failing.source).await;
+    let beside = json!({"information": of("speed"), "endpoint": endpoint(&failing.source)});
+    let (_, of_speed) = registered("urn:ngsi-ld:ContextSourceRegistration:2", &beside).await;
+    let (sound, elsewhere) = registered("urn:ngsi-ld:ContextSourceRegistration:3", &json!({"information": of("speed")})).await;
+    let results = purge_at(vec![of_brand, of_speed, elsewhere], "type=Vehicle&q=speed>5", "&drop=speed,brand").await;
+    pretty_assertions::assert_eq!(received_purges(&failing).await, ["type=Vehicle&drop=brand&q=speed>5"]);
+    pretty_assertions::assert_eq!(received_purges(&sound).await, ["type=Vehicle&drop=speed&q=speed>5"]);
+    let mut answered: Vec<(&str, u16)> = results
+        .iter()
+        .map(|sent| (sent.result.registration_id.as_str(), sent.result.status()))
+        .collect();
+    answered.sort_unstable();
+    pretty_assertions::assert_eq!(
+        answered,
+        [
+            ("urn:ngsi-ld:ContextSourceRegistration:1", 503),
+            ("urn:ngsi-ld:ContextSourceRegistration:2", 503),
+            ("urn:ngsi-ld:ContextSourceRegistration:3", 204),
+        ]
+    );
+}
+
+/// A purge is held back only behind a failure that left something of its own entities
+/// undone: not behind one of other entities, and not behind a registration that gives up
+/// nothing the client deletes, whose context can't be loaded.
+#[tokio::test]
+async fn a_purge_is_not_held_back_behind_an_unrelated_failure() {
+    let vehicle = default_name("Vehicle");
+    let of = |term: &str, id: &str| json!([{"entities": [{"type": vehicle, "id": id}], "propertyNames": [default_name(term)]}]);
+    let (source, of_brand) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &json!({"information": of("brand", "urn:v:1")})).await;
+    let brand = Mock::given(query_param("drop", "brand"))
+        .respond_with(ResponseTemplate::new(503))
+        .with_priority(1);
+    brand.mount(&source.source).await;
+    let beside = json!({"information": of("speed", "urn:v:2"), "endpoint": endpoint(&source.source)});
+    let (_, of_speed) = registered("urn:ngsi-ld:ContextSourceRegistration:2", &beside).await;
+    let unloadable = json!({
+        "information": of("owner", "urn:v:2"),
+        "endpoint": endpoint(&source.source),
+        "contextSourceInfo": [{"key": "jsonldContext", "value": "https://unreachable.example.org/context.jsonld"}]
+    });
+    let (_, of_owner) = registered("urn:ngsi-ld:ContextSourceRegistration:3", &unloadable).await;
+    let results = purge_at(vec![of_brand, of_speed, of_owner], "type=Vehicle&q=speed>5", "&drop=speed,brand").await;
+    pretty_assertions::assert_eq!(
+        received_purges(&source).await,
+        ["id=urn:v:1&type=Vehicle&drop=brand&q=speed>5", "id=urn:v:2&type=Vehicle&drop=speed&q=speed>5"]
+    );
+    let mut answered: Vec<(&str, u16)> = results
+        .iter()
+        .map(|sent| (sent.result.registration_id.as_str(), sent.result.status()))
+        .collect();
+    answered.sort_unstable();
+    pretty_assertions::assert_eq!(
+        answered,
+        [
+            ("urn:ngsi-ld:ContextSourceRegistration:1", 503),
+            ("urn:ngsi-ld:ContextSourceRegistration:2", 204)
+        ]
+    );
+}
+
+/// A purge of whole Entities leaves nothing behind that a filter could hide, so it waits
+/// for no other one: not even for a registration of its source whose context can't be
+/// loaded.
+#[tokio::test]
+async fn a_purge_of_whole_entities_is_never_held_back() {
+    let information = json!([{"entities": [{"type": default_name("Vehicle")}]}]);
+    let (source, sound) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &json!({"information": information})).await;
+    let unloadable = json!({
+        "information": information,
+        "endpoint": endpoint(&source.source),
+        "contextSourceInfo": [{"key": "jsonldContext", "value": "https://unreachable.example.org/context.jsonld"}]
+    });
+    let (_, unloadable) = registered("urn:ngsi-ld:ContextSourceRegistration:2", &unloadable).await;
+    let results = purge_at(vec![unloadable, sound], "type=Vehicle&q=speed>5", "").await;
+    pretty_assertions::assert_eq!(received_purges(&source).await, ["type=Vehicle&q=speed>5"]);
+    pretty_assertions::assert_eq!(results.iter().filter(|sent| sent.result.is_failure()).count(), 1);
 }

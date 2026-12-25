@@ -53,6 +53,7 @@ use url::form_urlencoded;
 
 pub mod block_footprint;
 pub(crate) mod block_queries;
+pub(crate) mod client_purge;
 pub mod client_query;
 mod covered_types;
 pub(crate) mod dataset_ids;
@@ -60,7 +61,9 @@ pub(crate) mod entity_map_creation;
 mod filter_parameters;
 pub(crate) mod id_chunks;
 pub(crate) mod purge_selection;
+mod purged_members;
 mod registration_forwarding;
+pub(crate) mod registration_purges;
 mod temporal_parameters;
 
 /// The `options` token asking a source for its system-generated attributes
@@ -242,7 +245,9 @@ mod tests {
         forwarded_parameter::ForwardedParameter,
         forwarded_query::{
             ForwardedQuery,
+            client_purge::ClientPurge,
             client_query::{ClientQuery, TemporalTraversal},
+            purge_selection::PurgeSelection,
         },
         forwarding_context::Rewording,
         source_paging::{SourcePage, TemporalAnswer},
@@ -253,7 +258,11 @@ mod tests {
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-    use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written};
+    use andromeda_ngsi_ld_query::{
+        entity_constraint::EntityConstraint,
+        name_stage::Written,
+        projection::purge::{DatasetPurgeScope, PurgeMode},
+    };
     use andromeda_ngsi_ld_request::{
         entity::GetEntityParams,
         query::{
@@ -1350,6 +1359,55 @@ mod tests {
         .collect::<Vec<_>>();
         pretty_assertions::assert_eq!(supplied[0].value_of(ForwardedParameter::Type), Some("Car"));
         pretty_assertions::assert_eq!(supplied[0].value_of(ForwardedParameter::Attrs), Some("velocity"));
+    }
+
+    /// Clause 4.3.6.6: what a purge deletes is spelled in the registration's own
+    /// context like every other name, at a block that declares Attributes and at one
+    /// that declares none.
+    #[tokio::test]
+    async fn a_configured_context_rewords_what_a_purge_deletes() {
+        let engine = offline_engine();
+        let inbound = ContextSpec::from_body(aliased_context());
+        let forwarding = ContextSpec::from_body(
+            JsonLiteral::admit(&json!({ "velocity": ALIASED_SPEED, "Car": ALIASED_VEHICLE }).to_string()).expect("an admissible literal"),
+        );
+        let resolver = TermResolver::new(&engine, &inbound);
+        let names = ForwardedNames::prepare(&engine, &resolver, &forwarding, Rewording::Reword)
+            .await
+            .expect("the forwarding context processes");
+        let declaring = registration(&json!([{"entities": [{"type": ALIASED_VEHICLE}], "propertyNames": [ALIASED_SPEED]}]));
+        let whole = registration(&json!([{"entities": [{"type": ALIASED_VEHICLE}]}]));
+        let query = entity_query("type=Veh");
+        let listed = |name: &str| vec![name.parse().expect("a valid name")];
+        let dataset = DatasetPurgeScope::Unfiltered;
+        let (drop, keep, keep_other) = (
+            PurgeMode::Drop {
+                attributes: listed("spd"),
+                dataset: dataset.clone(),
+            },
+            PurgeMode::Keep {
+                attributes: listed("spd"),
+                dataset: dataset.clone(),
+            },
+            PurgeMode::Keep {
+                attributes: listed("https://example.org/owner"),
+                dataset,
+            },
+        );
+        for (registration, mode, expected) in [
+            (&declaring, &drop, vec!["type=Car&drop=velocity"]),
+            (&declaring, &keep, vec![]),
+            (&declaring, &keep_other, vec!["type=Car&drop=velocity"]),
+            (&whole, &drop, vec!["type=Car&drop=velocity"]),
+            (&whole, &keep, vec!["type=Car&keep=velocity"]),
+        ] {
+            let purge = ClientPurge::of(mode, &query, &resolver).await.expect("the names expand");
+            let selections = PurgeSelection::of_registration(ClientQuery::EntityQuery(&query), &purge, registration, &names)
+                .await
+                .expect("narrowing succeeds");
+            let written: Vec<String> = selections.iter().map(PurgeSelection::to_query_string).collect();
+            pretty_assertions::assert_eq!(written, expected, "{mode:?}");
+        }
     }
 
     /// A registration of Vehicles in the blocks `information` listing the
