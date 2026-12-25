@@ -21,7 +21,9 @@ use tracing::warn;
 pub(crate) const fn shape_of(query: ClientQuery<'_>) -> RetrievalShape {
     match query {
         ClientQuery::EntityRetrieve { params, .. } => RetrievalShape::of(params.join),
-        ClientQuery::EntityQuery(_) | ClientQuery::TemporalQuery(_) | ClientQuery::TemporalRetrieve { .. } => RetrievalShape::Entity,
+        ClientQuery::EntityQuery(_) | ClientQuery::LinkedEntityQuery(_) | ClientQuery::TemporalQuery(_) | ClientQuery::TemporalRetrieve { .. } => {
+            RetrievalShape::Entity
+        }
     }
 }
 

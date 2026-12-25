@@ -82,10 +82,13 @@ struct Gathered<'q> {
     csf: Option<Filter<Written>>,
     /// The `datasetId` member.
     dataset_id: Option<Vec<DatasetSelector>>,
-    /// The `join` member, written beside a `q` that crosses a Relationship.
+    /// The `join` member, written beside a `q` that crosses a Relationship and in the
+    /// query for a Linked Entity.
     join: Option<JoinMode>,
     /// The `joinLevel` member.
     join_level: Option<NonZeroU32>,
+    /// The `containedBy` member, written in the query for a Linked Entity.
+    contained_by: Option<Vec<Identifier>>,
     /// The parameters that travel in the URI, in the order they were written.
     uri: Vec<(ForwardedParameter, &'q str)>,
 }
@@ -95,8 +98,8 @@ impl<'q> Gathered<'q> {
     ///
     /// The match names every parameter, so a parameter a forwarded query may
     /// carry is never left out of the batch binding unnoticed. The temporal,
-    /// representation and projection parameters and `containedBy` are not
-    /// written by the narrowing of an entity query.
+    /// representation and projection parameters are not written by the narrowing
+    /// of an entity query.
     ///
     /// # Errors
     ///
@@ -104,13 +107,7 @@ impl<'q> Gathered<'q> {
     fn take(&mut self, parameter: ForwardedParameter, value: &'q str) -> Result<(), FederationError> {
         match parameter {
             ForwardedParameter::Id => {
-                self.selection.ids = value
-                    .split(',')
-                    .map(|id| {
-                        id.parse::<Identifier>()
-                            .map_err(|error| FederationError::from(FederationInvariant::ForwardedIdentifier(error)))
-                    })
-                    .collect::<Result<_, _>>()?;
+                self.selection.ids = identifiers(value)?;
             }
             ForwardedParameter::Type => self.selection.entity_type = Some(value.parse::<TypeSelection<Written>>().map_err(QueryError::from)?),
             ForwardedParameter::IdPattern => self.selection.id_pattern = Some(value.parse::<Pattern>().map_err(QueryError::from)?),
@@ -135,6 +132,7 @@ impl<'q> Gathered<'q> {
             }
             ForwardedParameter::Join => self.join = Some(value.parse::<JoinMode>().map_err(FederationInvariant::ForwardedJoin)?),
             ForwardedParameter::JoinLevel => self.join_level = Some(value.parse::<NonZeroU32>().map_err(FederationInvariant::ForwardedJoinLevel)?),
+            ForwardedParameter::ContainedBy => self.contained_by = Some(identifiers(value)?),
             ForwardedParameter::Format
             | ForwardedParameter::Timerel
             | ForwardedParameter::TimeAt
@@ -143,7 +141,6 @@ impl<'q> Gathered<'q> {
             | ForwardedParameter::LastN
             | ForwardedParameter::AggrMethods
             | ForwardedParameter::AggrPeriodDuration
-            | ForwardedParameter::ContainedBy
             | ForwardedParameter::ExpandValues
             | ForwardedParameter::Pick
             | ForwardedParameter::Omit
@@ -179,12 +176,23 @@ impl<'q> Gathered<'q> {
             .dataset_id(self.dataset_id)
             .join(self.join)
             .join_level(self.join_level)
+            .contained_by(self.contained_by)
             .build();
         Ok(Some(BatchQuery {
             body,
             parameters: parameters.finish(),
         }))
     }
+}
+
+/// The identifiers `value` lists, comma-separated.
+///
+/// # Errors
+///
+/// Returns [`FederationError::Internal`] for one that does not read back.
+fn identifiers(value: &str) -> Result<Vec<Identifier>, FederationError> {
+    let read = |id: &str| id.parse::<Identifier>().map_err(|error| FederationInvariant::ForwardedIdentifier(error).into());
+    value.split(',').map(read).collect()
 }
 
 /// The identifiers, type and id pattern a forwarded query selects by.
@@ -515,6 +523,34 @@ mod tests {
             })
         );
         pretty_assertions::assert_eq!(batch.parameters, format!("limit={SOURCE_PAGE_SIZE}&options=sysAttrs"));
+    }
+
+    /// Table 5.2.23-1 has a `containedBy` member beside `join` and `joinLevel`, so the query
+    /// for a Linked Entity posts the traversal that is left.
+    #[tokio::test]
+    async fn a_query_for_a_linked_entity_is_posted_with_its_traversal() {
+        let written = "id=urn:ngsi-ld:Vehicle:1&type=Vehicle&join=inline&joinLevel=2&containedBy=urn:ngsi-ld:Building:1";
+        let params: EntityQueryParameters = serde_urlencoded::from_str(written).expect("valid query");
+        let forwarded = narrowed(
+            ClientQuery::LinkedEntityQuery(&params),
+            &registration(&vehicles()),
+            SplitEntities::Complete,
+            None,
+        )
+        .await;
+        let batch = batch_query(forwarded.first().expect("one query")).expect("it reads back").expect("it selects");
+        pretty_assertions::assert_eq!(
+            sonic_rs::to_string(&batch.body)
+                .and_then(|text| sonic_rs::from_str::<Value>(&text))
+                .expect("the query writes"),
+            json!({
+                "type": "Query",
+                "entities": [{"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"}],
+                "join": "inline",
+                "joinLevel": 2,
+                "containedBy": ["urn:ngsi-ld:Building:1"]
+            })
+        );
     }
 
     /// Clause 4.9 EXAMPLE 11: `jsonKeys` names the members `q` reads as

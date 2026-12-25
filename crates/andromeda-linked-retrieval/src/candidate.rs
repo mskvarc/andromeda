@@ -1,7 +1,7 @@
 //! The identifiers one traversal level asks for.
 
 use crate::edge::{LinkedEdge, RemoteEligibility};
-use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_lexicon::{coerced_term::CoercedTerm, identifier::Identifier};
 use indexmap::{IndexMap, IndexSet};
 
 /// One identifier a level asks for, with whether it may be fetched from
@@ -10,6 +10,9 @@ use indexmap::{IndexMap, IndexSet};
 pub struct LinkedCandidate {
     /// The Linked Entity's identifier.
     pub id: Identifier,
+    /// The types the naming Relationships declare it to be of, each once, as the
+    /// representation spells them.
+    pub declared: Vec<CoercedTerm>,
     /// Whether any naming Relationship annotated it with an `objectType`.
     pub eligibility: RemoteEligibility,
 }
@@ -18,17 +21,20 @@ pub struct LinkedCandidate {
 /// order, eligible when any naming edge is.
 #[must_use]
 pub fn candidates_of<'e>(edges: impl IntoIterator<Item = &'e LinkedEdge>, visited: &IndexSet<Identifier>) -> Vec<LinkedCandidate> {
-    let mut candidates: IndexMap<&Identifier, RemoteEligibility> = IndexMap::new();
+    let mut candidates: IndexMap<&Identifier, (IndexSet<&CoercedTerm>, RemoteEligibility)> = IndexMap::new();
     for edge in edges.into_iter().filter(|edge| !visited.contains(&edge.target)) {
-        candidates
+        let (declared, eligibility) = candidates
             .entry(&edge.target)
-            .and_modify(|eligibility| *eligibility = eligibility.either(edge.eligibility()))
-            .or_insert_with(|| edge.eligibility());
+            .or_insert_with(|| (IndexSet::new(), RemoteEligibility::LocalOnly));
+        declared.extend(edge.declared.iter());
+        *eligibility = eligibility.either(edge.eligibility());
     }
+    // clone: the candidate outlives the edges it was read from
     candidates
         .into_iter()
-        .map(|(id, eligibility)| LinkedCandidate {
-            id: id.clone(), // clone: the candidate outlives the edges it was read from
+        .map(|(id, (declared, eligibility))| LinkedCandidate {
+            id: id.clone(),
+            declared: declared.into_iter().cloned().collect(),
             eligibility,
         })
         .collect()
@@ -40,7 +46,7 @@ mod tests {
         candidate::{LinkedCandidate, candidates_of},
         edge::{DeclaredTypes, LinkedEdge, RemoteEligibility},
     };
-    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_ngsi_ld_lexicon::{coerced_term::CoercedTerm, identifier::Identifier};
     use andromeda_ngsi_ld_model::attribute::one_or_many::OneOrMany;
     use indexmap::IndexSet;
     use pretty_assertions::assert_eq;
@@ -55,14 +61,25 @@ mod tests {
             attribute: "linksTo".parse().expect("valid attribute name"),
             target: id(target),
             declared: match eligibility {
-                RemoteEligibility::Eligible => DeclaredTypes::of(Some(&OneOrMany::One("Thing".parse().expect("a term")))),
+                RemoteEligibility::Eligible => declaring("Thing"),
                 RemoteEligibility::LocalOnly => DeclaredTypes::default(),
             },
         }
     }
 
+    fn declaring(raw: &str) -> DeclaredTypes {
+        DeclaredTypes::of(Some(&OneOrMany::One(raw.parse().expect("a term"))))
+    }
+
     fn candidate(raw: &str, eligibility: RemoteEligibility) -> LinkedCandidate {
-        LinkedCandidate { id: id(raw), eligibility }
+        LinkedCandidate {
+            id: id(raw),
+            declared: match eligibility {
+                RemoteEligibility::Eligible => vec!["Thing".parse().expect("a term")],
+                RemoteEligibility::LocalOnly => Vec::new(),
+            },
+            eligibility,
+        }
     }
 
     #[test]
@@ -84,6 +101,21 @@ mod tests {
     fn one_annotated_edge_makes_the_candidate_eligible() {
         let edges = [edge("B", RemoteEligibility::LocalOnly), edge("B", RemoteEligibility::Eligible)];
         assert_eq!(candidates_of(&edges, &IndexSet::new()), vec![candidate("B", RemoteEligibility::Eligible)]);
+    }
+
+    /// A source is asked for the target by every type declared of it.
+    #[test]
+    fn a_candidate_has_every_declared_type_once() {
+        let of = |raw| LinkedEdge {
+            declared: declaring(raw),
+            ..edge("B", RemoteEligibility::Eligible)
+        };
+        let candidates = candidates_of(&[of("Room"), edge("B", RemoteEligibility::LocalOnly), of("Hall"), of("Room")], &IndexSet::new());
+        let declared: Vec<Vec<&str>> = candidates
+            .iter()
+            .map(|candidate| candidate.declared.iter().map(CoercedTerm::as_str).collect())
+            .collect();
+        assert_eq!(declared, [["Room", "Hall"]]);
     }
 
     #[test]

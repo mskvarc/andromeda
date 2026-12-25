@@ -114,18 +114,20 @@ const fn nothing() -> RemoteResolution<ReceivedState> {
 }
 
 impl RemoteLinkedEntitySource for OnePartSource {
-    fn fetch_linked<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+    fn fetch_linked<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
         &'life0 self,
         _id: &'life1 Identifier,
+        _types: &'life2 [EntityTypeName],
         _remaining_depth: NonZeroU32,
-        _held: HeldIdentifiers<'life2>,
-        _context: &'life3 ContextSpec,
+        _held: HeldIdentifiers<'life3>,
+        _context: &'life4 ContextSpec,
     ) -> BoxFuture<'async_trait, Result<RemoteResolution<ReceivedState>, EntityError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
         'life2: 'async_trait,
         'life3: 'async_trait,
+        'life4: 'async_trait,
         Self: 'async_trait,
     {
         Box::pin(self.answering(Ok(nothing())))

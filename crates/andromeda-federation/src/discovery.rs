@@ -108,6 +108,7 @@ impl FederationService {
             entity_map: EntityMapInUse::None,
             acted_on: ActedOnAnswer::NoErrorAnswer,
             pages: AnswerPages::Entities,
+            named: None,
             answers: None,
             silent: None,
         };

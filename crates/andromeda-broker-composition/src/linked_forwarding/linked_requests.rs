@@ -166,7 +166,7 @@ impl LinkedRequests<'_> {
     /// The forwarded query `query` is.
     fn request<'q>(&'q self, query: &'q EntityQueryParameters, budget: &'q ResultBudget) -> ForwardQueryRequest<'q> {
         ForwardQueryRequest {
-            client_query: ClientQuery::EntityQuery(query),
+            client_query: ClientQuery::LinkedEntityQuery(query),
             delivery: QueryDelivery::Query,
             split: self.split,
             context: &self.context,

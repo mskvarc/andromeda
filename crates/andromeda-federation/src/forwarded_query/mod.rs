@@ -27,7 +27,9 @@
 //! the one recorded.
 //! A query's Linked Entities are walked by this broker once the sources have
 //! answered (clause 4.5.23), so its `join` travels only beside a `q` that
-//! crosses a Relationship, which a source cannot read without one.
+//! crosses a Relationship, which a source cannot read without one. The query this
+//! broker makes for a Linked Entity has its levels walked by the source, and names the
+//! traversal that is left.
 
 use crate::{
     error::FederationError,
@@ -990,6 +992,26 @@ mod tests {
         pretty_assertions::assert_eq!(
             strings(&narrow(ClientQuery::EntityQuery(&no_hop), &block, SplitEntities::Complete).await),
             vec!["type=Vehicle&limit=1000&q=speed%3E1&options=sysAttrs".to_string()]
+        );
+    }
+
+    /// Clause 4.5.23: the source walks the levels below the Linked Entity it is asked for,
+    /// so the traversal that is left travels beside no `q`.
+    #[tokio::test]
+    async fn a_query_for_a_linked_entity_forwards_its_traversal_continuation() {
+        let block = registration(&json!([{"entities": [{"type": VEHICLE}]}]));
+        let query = entity_query("id=urn:ngsi-ld:Vehicle:X&type=Vehicle&join=inline&joinLevel=2&containedBy=urn:ngsi-ld:Building:1");
+        pretty_assertions::assert_eq!(
+            strings(&narrow(ClientQuery::LinkedEntityQuery(&query), &block, SplitEntities::Complete).await),
+            vec![
+                "id=urn%3Angsi-ld%3AVehicle%3AX&type=Vehicle&limit=1000&options=sysAttrs&join=inline&joinLevel=2&containedBy=urn%3Angsi-ld%3ABuilding%3A1"
+                    .to_string()
+            ]
+        );
+        let alone = entity_query("id=urn:ngsi-ld:Vehicle:X&type=Vehicle");
+        pretty_assertions::assert_eq!(
+            strings(&narrow(ClientQuery::LinkedEntityQuery(&alone), &block, SplitEntities::Complete).await),
+            vec!["id=urn%3Angsi-ld%3AVehicle%3AX&type=Vehicle&limit=1000&options=sysAttrs".to_string()]
         );
     }
 

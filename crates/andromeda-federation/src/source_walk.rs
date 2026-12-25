@@ -34,6 +34,9 @@
 //! walk asks for successive pages by `offset` (clause 6.3.10) and ends on the
 //! first empty one, or on a 404 that says nothing is left (clause 6.3.17).
 //!
+//! A query for Linked Entities names each of them, so its walk ends on the page that
+//! completes them, whatever that page points at.
+//!
 //! A Query Entities answer and a Query Temporal Evolution of Entities answer
 //! are both an Entity Array a source pages the same way (clauses 5.7.2.4 and
 //! 5.7.4.4), so one walk serves both; each reads its own pages through
@@ -186,19 +189,7 @@ impl FederationService {
     ) -> Result<SourceAnswer<A>, ResultBudgetExceeded> {
         budget.check()?;
         let mode = registration.access.mode.unwrap_or_default();
-        let (outcome, mut next) = match first {
-            ForwardedRead::Get(url) => {
-                let outcome = self.fetch_page(registration, Fetch::Get(url), conditions).await;
-                let next = pointer_continuation(registration, &outcome, conditions.pages);
-                (outcome, next)
-            }
-            ForwardedRead::PostQuery { url, body } => {
-                let first_url = url.as_ref().ok().cloned(); // clone: the later pages repeat the first page's URL
-                let outcome = self.fetch_page(registration, Fetch::Post(url, body.clone()), conditions).await; // clone: every page repeats the body
-                let next = first_url.map_or(PageEnd::Stop(None), |url| PageEnd::Continue(NextPage::Offset { url, body }));
-                (outcome, next)
-            }
-        };
+        let (outcome, mut next) = self.first_page(registration, first, conditions).await;
         let mut standing = AnswerStanding::after(&outcome, conditions.acted_on);
         let mut position = AnswerPosition::default();
         let ReadPage { answer, sent: first_sent } = A::read(registration, outcome);
@@ -215,7 +206,8 @@ impl FederationService {
         *gathered.elements() = position.fresh::<A>(first_page, conditions.pages);
         budget.charge_page(first_sent, gathered.elements().iter().map(A::identifier))?;
         // The offset walk of the POST binding ends on the first empty page.
-        if first_sent == 0 && matches!(next, PageEnd::Continue(NextPage::Offset { .. })) {
+        let is_spent = first_sent == 0 && matches!(next, PageEnd::Continue(NextPage::Offset { .. }));
+        if is_spent || position.holds_all(conditions.named) {
             next = PageEnd::Stop(None);
         }
         loop {
@@ -272,6 +264,7 @@ impl FederationService {
             gathered.elements().extend(fresh);
             gathered.absorb(page);
             next = match following {
+                PageEnd::Continue(_) | PageEnd::Stop(_) if position.holds_all(conditions.named) => PageEnd::Stop(None),
                 // The offset walk ends on the first empty page, and on the first
                 // page adding nothing new: a source that ignores `offset`
                 // answers its whole result again rather than an empty page.
@@ -291,6 +284,28 @@ impl FederationService {
             standing,
             entry: Some(gathered),
         })
+    }
+
+    /// Fetch the page `first` asks for, and say where it leaves the walk.
+    async fn first_page(
+        &self,
+        registration: &ContextSourceRegistration,
+        first: ForwardedRead,
+        conditions: ForwardedGetConditions<'_>,
+    ) -> (ForwardGetOutcome, PageEnd) {
+        match first {
+            ForwardedRead::Get(url) => {
+                let outcome = self.fetch_page(registration, Fetch::Get(url), conditions).await;
+                let next = pointer_continuation(registration, &outcome, conditions.pages);
+                (outcome, next)
+            }
+            ForwardedRead::PostQuery { url, body } => {
+                let first_url = url.as_ref().ok().cloned(); // clone: the later pages repeat the first page's URL
+                let outcome = self.fetch_page(registration, Fetch::Post(url, body.clone()), conditions).await; // clone: every page repeats the body
+                let next = first_url.map_or(PageEnd::Stop(None), |url| PageEnd::Continue(NextPage::Offset { url, body }));
+                (outcome, next)
+            }
+        }
     }
 
     /// Fetch one page, telling the source the location of the map in use
@@ -802,6 +817,42 @@ mod tests {
             pretty_assertions::assert_eq!(gathered(&outcome), numbered(0..2));
             pretty_assertions::assert_eq!(received(&source).await.len(), 2);
             pretty_assertions::assert_eq!(warnings(&outcome).len(), warned);
+        }
+    }
+
+    /// A query for Linked Entities names each, so the page that completes them is the last
+    /// one asked for, by either binding. An answer that lacks one is walked to its end.
+    #[tokio::test]
+    async fn an_answer_holding_every_linked_entity_is_not_asked_for_another_page() {
+        for (operation, delivery, path) in [("queryBatch", "POST", BATCH_PATH), ("queryEntity", "GET", QUERY_PATH)] {
+            for (held, requests) in [(2, 1), (1, 2)] {
+                let source = source().await;
+                let pages = [page(0, held, Some("/ngsi-ld/v1/entities?offset=2")), page(2, 0, None)];
+                answer_in_turn(&source, delivery, path, pages).await;
+                let service = service(registration(&source, &[operation]));
+                let named = "id=urn:ngsi-ld:Vehicle:0000,urn:ngsi-ld:Vehicle:0001&type=Vehicle";
+                let query: EntityQueryParameters = serde_urlencoded::from_str(named).expect("a valid query");
+                let context = ContextSpec::none();
+                let budget = ResultBudget::new(limits(100, u32::MAX));
+                let request = ForwardQueryRequest {
+                    client_query: ClientQuery::LinkedEntityQuery(&query),
+                    delivery: QueryDelivery::Query,
+                    split: SplitEntities::Complete,
+                    context: &context,
+                    triggering: TriggeringRequest::default(),
+                    csf: None,
+                    geo: None,
+                    entity_map: EntityMapInUse::None,
+                    budget: &budget,
+                };
+                let matched = service.match_query(&ContextTarget::Live, &request).await.expect("the registration matches");
+                let outcome = service.forward_query(&ContextTarget::Live, request, matched.into_registrations()).await;
+                let outcome = outcome.expect("the walk completes");
+
+                pretty_assertions::assert_eq!(gathered(&outcome), numbered(0..held), "{operation}");
+                pretty_assertions::assert_eq!(received(&source).await.len(), requests, "{operation}");
+                pretty_assertions::assert_eq!(warnings(&outcome).len(), 0, "{operation}");
+            }
         }
     }
 

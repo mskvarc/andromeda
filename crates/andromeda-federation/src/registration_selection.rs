@@ -16,9 +16,10 @@ use crate::{
     linked_entity_read::LinkedEntityBinding,
     operation::ForwardingOperation,
     read_binding::{ReadIntent, read_binding_for},
-    request::{CsrModeFilter, EntityMapInUse},
+    request::{CsrModeFilter, EntityMapInUse, ForwardRetrieveRequest},
     source_reach::SourceReach,
 };
+use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_model::{
     entity_map::EntityMap,
@@ -136,6 +137,40 @@ impl FederationService {
         let mut registrations = self.matching_registrations(context, selection).await?;
         registrations.retain(|registration| mode_admitted(registration, mode_filter));
         Ok(registrations)
+    }
+
+    /// The registrations that match the one Entity `request` names, in the modes it
+    /// contacts, and serve it as `serving` says. A request that cannot be forwarded,
+    /// because the target admits no federation or the request already looped back onto
+    /// this broker, matches none and reads nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`FederationService::select_registrations`].
+    pub(crate) async fn registrations_naming(
+        &self,
+        target: &ContextTarget,
+        request: &ForwardRetrieveRequest<'_>,
+        serving: RegistrationServing,
+    ) -> Result<Vec<ContextSourceRegistration>, FederationError> {
+        if !target.permits_federation() || self.is_loop_detected(request.triggering.via) {
+            return Ok(Vec::new());
+        }
+        self.select_registrations(
+            request.context,
+            RegistrationSelection {
+                selectors: &request.client_query.selectors(),
+                reach: request.reach,
+                csf: None,
+                scope_q: None,
+                geo: None,
+                dataset: request.client_query.dataset_ids(),
+                serving,
+                mode_filter: request.mode_filter,
+                entity_map: request.entity_map,
+            },
+        )
+        .await
     }
 
     /// The registrations a forwarded operation matches whatever their mode:

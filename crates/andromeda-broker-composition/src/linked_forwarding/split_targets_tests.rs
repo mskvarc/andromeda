@@ -29,7 +29,8 @@ use andromeda_federation::{
     result_budget::ResultBudgetExceeded,
     split_entities::SplitEntities,
 };
-use andromeda_jsonld::engine::processor::JsonLdEngine;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+use andromeda_linked_retrieval::held::HeldIdentifiers;
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_query::filter::reading::source_held_targets::TargetHolders;
@@ -54,6 +55,7 @@ use axum::{
 use chrono::{DateTime, Utc};
 use futures::future::{BoxFuture, pending, ready};
 use http::StatusCode;
+use indexmap::IndexSet;
 use sonic_rs::{Value, json};
 use std::{
     net::Ipv4Addr,
@@ -144,6 +146,8 @@ struct Received {
     ids: Vec<String>,
     /// The types it names.
     types: Vec<String>,
+    /// Its `join`, `joinLevel` and `containedBy`, one after another.
+    traversal: Vec<String>,
 }
 
 /// How many requests a source answers at once.
@@ -208,6 +212,7 @@ impl Source {
                 named.map_or_default(|(_, named)| named.split(',').map(str::to_owned).collect())
             };
             let (ids, types) = (named("id"), named("type"));
+            let traversal = ["join", "joinLevel", "containedBy"].map(named).concat();
             let body = match uri.path().strip_prefix("/ngsi-ld/v1/entities/") {
                 Some(id) => part(id),
                 None => Value::from(ids.iter().map(|id| part(id)).collect::<Vec<_>>()),
@@ -216,6 +221,7 @@ impl Source {
                 path: uri.path().to_owned(),
                 ids,
                 types,
+                traversal,
             });
             let (counted, answering) = (Arc::clone(&counted), answering.clone());
             async move {
@@ -268,6 +274,13 @@ impl Source {
     /// The source with a registration for Halls.
     fn of_halls(mut self) -> Source {
         self.registration.coverage.information = vec![sonic_rs::from_value(&json!({"entities": [{"type": HALL}]})).expect("a registration block")];
+        self
+    }
+
+    /// The source with a registration for the capacity of Halls.
+    fn of_hall_capacities(mut self) -> Source {
+        let capacity = json!({"entities": [{"type": HALL}], "propertyNames": ["https://example.com/capacity"]});
+        self.registration.coverage.information = vec![sonic_rs::from_value(&capacity).expect("a registration block")];
         self
     }
 
@@ -414,6 +427,7 @@ async fn a_linked_entity_is_retrieved_from_a_source_that_offers_no_query() {
             path: "/ngsi-ld/v1/entities".to_owned(),
             ids: rooms(2),
             types: vec![ROOM.to_owned()],
+            traversal: Vec::new(),
         };
         pretty_assertions::assert_eq!(queried.sent(), [of_both]);
         for (source, retrieved) in [(&retrieving, rooms(2)), (&of_one, vec!["urn:r:2".to_owned()])] {
@@ -423,6 +437,81 @@ async fn a_linked_entity_is_retrieved_from_a_source_that_offers_no_query() {
             pretty_assertions::assert_eq!(paths, expected, "{reader:?}");
         }
     }
+}
+
+/// Clause 4.5.23.1 names no operation a linked Entity is read by. A join of whole Entities
+/// retrieves the Room where a source offers that, and queries for it where a source offers a
+/// query alone, the levels that are left named to both. A second registration of a source
+/// that is sent a retrieval has it sent nothing more, and neither has one for another type.
+#[tokio::test]
+async fn a_join_of_whole_entities_queries_a_source_that_offers_no_retrieval() {
+    let queried = Source::start("queried", "queryEntity", StatusCode::OK).await;
+    let retrieving = Source::start("retrieving", "retrieveEntity", StatusCode::OK).await;
+    let again = Source::start("again", "queryEntity", StatusCode::OK).await.at(&retrieving);
+    let of_halls = Source::start("halls", "queryEntity", StatusCode::OK).await.of_halls();
+    let forwarding = forwarding(Some(vec![&queried, &retrieving, &again, &of_halls]), 10);
+    let (sensor, room): (Identifier, Identifier) = ("urn:s:1".parse().expect("an identifier"), "urn:r:1".parse().expect("an identifier"));
+    let visited: IndexSet<Identifier> = [sensor, room.clone()].into_iter().collect();
+    let types = [ROOM.parse().expect("a type")];
+    let depth = NonZeroU32::new(3).expect("a positive depth");
+    let context = ContextSpec::core_only();
+
+    let fetched = forwarding
+        .fetch_linked(&room, &types, depth, HeldIdentifiers::new(&visited, &room), &context)
+        .await;
+
+    let fetched = fetched.expect("the sources are asked");
+    let rooms: Vec<&str> = fetched.entities.iter().map(|received| received.state.id().as_str()).collect();
+    pretty_assertions::assert_eq!(rooms, ["urn:r:1"], "what a query answers is merged with the rest");
+    assert!(fetched.failures.is_empty(), "{:?}", fetched.failures);
+    let below = |join: &str| [join, "2", "urn:s:1"].map(str::to_owned).to_vec();
+    let query = Received {
+        path: "/ngsi-ld/v1/entities".to_owned(),
+        ids: vec!["urn:r:1".to_owned()],
+        types: vec![ROOM.to_owned()],
+        traversal: below("inline"),
+    };
+    let retrieval = Received {
+        path: "/ngsi-ld/v1/entities/urn:r:1".to_owned(),
+        ids: Vec::new(),
+        types: Vec::new(),
+        traversal: below("flat"),
+    };
+    pretty_assertions::assert_eq!((queried.sent(), retrieving.sent()), (vec![query], vec![retrieval]));
+    pretty_assertions::assert_eq!((again.sent(), of_halls.sent()), (Vec::new(), Vec::new()));
+}
+
+/// Clause 4.3.6.1: a retrieval by a registration for the capacity of Halls asks for no more,
+/// so another registration of the source for Rooms has it queried for the Room as well.
+#[tokio::test]
+async fn a_source_whose_retrieval_brings_a_part_is_queried_for_the_whole() {
+    let of_capacity = Source::start("capacity", "retrieveEntity", StatusCode::OK).await.of_hall_capacities();
+    let of_rooms = Source::start("rooms", "queryEntity", StatusCode::OK).await.at(&of_capacity);
+    let forwarding = forwarding(Some(vec![&of_capacity, &of_rooms]), 10);
+    let room: Identifier = "urn:r:1".parse().expect("an identifier");
+    let visited: IndexSet<Identifier> = [room.clone()].into_iter().collect();
+    let types = [ROOM.parse().expect("a type")];
+    let held = HeldIdentifiers::new(&visited, &room);
+    let fetched = forwarding.fetch_linked(&room, &types, NonZeroU32::MIN, held, &ContextSpec::core_only()).await;
+    pretty_assertions::assert_eq!(fetched.expect("the source is asked").entities.len(), 1);
+    let mut paths: Vec<String> = of_capacity.sent().into_iter().map(|request| request.path).collect();
+    paths.sort_unstable();
+    pretty_assertions::assert_eq!(paths, ["/ngsi-ld/v1/entities", "/ngsi-ld/v1/entities/urn:r:1"]);
+}
+
+/// A query source that fails leaves the Room of a join unresolved and is reported.
+#[tokio::test]
+async fn a_join_of_whole_entities_reports_a_query_that_failed() {
+    let failing = Source::start("failing", "queryEntity", StatusCode::INTERNAL_SERVER_ERROR).await;
+    let forwarding = forwarding(Some(vec![&failing]), 10);
+    let room: Identifier = "urn:r:1".parse().expect("an identifier");
+    let visited: IndexSet<Identifier> = [room.clone()].into_iter().collect();
+    let types = [ROOM.parse().expect("a type")];
+    let held = HeldIdentifiers::new(&visited, &room);
+    let fetched = forwarding.fetch_linked(&room, &types, NonZeroU32::MIN, held, &ContextSpec::core_only()).await;
+    let fetched = fetched.expect("the source is asked");
+    pretty_assertions::assert_eq!(fetched.entities.len(), 0);
+    pretty_assertions::assert_eq!(fetched.failures.iter().map(|failure| &failure.id).collect::<Vec<_>>(), [&room]);
 }
 
 /// Table 4.20-1: a filter lands on a Room only a source that offers its retrieval holds:

@@ -45,8 +45,11 @@ use std::{
 /// `async-trait` only as a development dependency, exactly as the store ports
 /// in [`crate::port`] do. Implementors are free to write `#[async_trait]`.
 pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
-    /// Fetch the entity `id` names, plus the linked entities reachable from it
-    /// within the remaining depth.
+    /// Fetch the entity `id` names, declared to be of `types`, plus the linked entities
+    /// reachable from it within the remaining depth.
+    ///
+    /// A source that offers the retrieval of an entity is asked for `id` whatever its
+    /// type, and one that offers a query alone for `id` of one of `types`.
     ///
     /// `remaining_depth` counts the traversal levels still to be resolved
     /// *including* the level `id` itself sits on, so a value of one means the
@@ -65,18 +68,20 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
     /// returns no entity and a failure describing why:
     /// clause 4.5.23 leaves an unresolvable Relationship as a plain URI rather
     /// than failing the retrieval.
-    fn fetch_linked<'life0, 'life1, 'life2, 'life3, 'async_trait>(
+    fn fetch_linked<'life0, 'life1, 'life2, 'life3, 'life4, 'async_trait>(
         &'life0 self,
         id: &'life1 Identifier,
+        types: &'life2 [EntityTypeName],
         remaining_depth: NonZeroU32,
-        held: HeldIdentifiers<'life2>,
-        context: &'life3 ContextSpec,
+        held: HeldIdentifiers<'life3>,
+        context: &'life4 ContextSpec,
     ) -> BoxFuture<'async_trait, Result<RemoteResolution<ReceivedState>, EntityError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
         'life2: 'async_trait,
         'life3: 'async_trait,
+        'life4: 'async_trait,
         Self: 'async_trait;
 
     /// How many Linked Entities one level of a traversal may fetch through

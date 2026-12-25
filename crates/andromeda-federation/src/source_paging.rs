@@ -113,7 +113,10 @@ impl TemporalAnswer {
             TemporalAnswer::Scope => {
                 let named = match client {
                     ClientQuery::TemporalQuery(_) => block.attribute_names().any(AttributeName::is_scope),
-                    ClientQuery::TemporalRetrieve { .. } | ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => false,
+                    ClientQuery::TemporalRetrieve { .. }
+                    | ClientQuery::EntityQuery(_)
+                    | ClientQuery::LinkedEntityQuery(_)
+                    | ClientQuery::EntityRetrieve { .. } => false,
                 };
                 named || block.attribute_names().next().is_none()
             }

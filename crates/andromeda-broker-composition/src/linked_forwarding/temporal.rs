@@ -15,10 +15,12 @@
 //! sub-graph only when every source the retrieval reaches advertises the
 //! extension there, and is asked for the entity alone otherwise.
 
-use crate::linked_forwarding::{LinkedForwarding, linked_request, resolution, traversal_parameters::traversal_continuation};
+use crate::linked_forwarding::{LinkedForwarding, linked_request, resolution_failure::source_failures, traversal_parameters::traversal_continuation};
 use andromeda_extensions::enabled::Extension;
 use andromeda_federation::{
+    error::FederationError,
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
+    outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     refused_aggregate::RefusedAggregate,
     source_identity::SourceConfiguration,
 };
@@ -58,6 +60,32 @@ fn reach_of(configurations: &[SourceConfiguration]) -> RemoteReach {
     }
 }
 
+/// What the forwarded retrieval of the Linked Entity `id` resolved, each source's
+/// histories one after another.
+///
+/// A Linked Entity that cannot be reached degrades the join instead of the
+/// request (clause 4.5.23): the Relationship keeps its plain URI and the
+/// caller is told what is missing, so a failed forwarding is an answer too.
+fn resolution(id: &Identifier, forwarded: Result<ForwardReadOutcome<ForwardedTemporalEntities>, FederationError>) -> RemoteResolution<TemporalHistory> {
+    match forwarded {
+        Ok(outcome) => {
+            let mut resolved = RemoteResolution {
+                entities: Vec::new(),
+                failures: Vec::new(),
+            };
+            for source in outcome.results {
+                resolved.failures.extend(source_failures(id, source.warnings));
+                resolved.entities.extend(source.entities);
+            }
+            resolved
+        }
+        Err(error) => {
+            warn!("Failed to forward the linked retrieval of {}: {}", id, error);
+            RemoteResolution::unreachable(id, &error)
+        }
+    }
+}
+
 #[async_trait]
 impl RemoteTemporalLinkedSource for LinkedForwarding {
     async fn remote_reach(&self, id: &Identifier, context: &ContextSpec) -> RemoteReach {
@@ -89,7 +117,7 @@ impl RemoteTemporalLinkedSource for LinkedForwarding {
             .federation
             .forward_temporal_retrieve(&self.live_target, request, RefusedAggregate::Reported)
             .await;
-        let RemoteResolution { entities, failures } = resolution(id, forwarded, Vec::push);
+        let RemoteResolution { entities, failures } = resolution(id, forwarded);
         // Every source holding part of an entity's history contributes it. An
         // instance several of them answer is one instance, whichever answers first
         // and whether or not one leaves out its `instanceId`.
@@ -106,14 +134,24 @@ impl RemoteTemporalLinkedSource for LinkedForwarding {
 
 #[cfg(test)]
 mod tests {
-    use crate::linked_forwarding::temporal::{linked_temporal_retrieval_parameters, reach_of};
+    use crate::linked_forwarding::temporal::{linked_temporal_retrieval_parameters, reach_of, resolution};
     use andromeda_extensions::advertisement::TEMPORAL_LINKED_RETRIEVAL_TOKEN;
-    use andromeda_federation::source_identity::SourceConfiguration;
+    use andromeda_federation::{
+        error::FederationError,
+        matched_sources::MatchedSources,
+        outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
+        source_identity::SourceConfiguration,
+    };
+    use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
     use andromeda_json_literal::JsonLiteral;
     use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteReach};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, temporal_format::TemporalFormat, time_prop::TimeProp, time_rel::TimeRel};
+    use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
     use andromeda_ngsi_ld_query::temporal::aggregation_period::AggregationPeriod;
-    use andromeda_ngsi_ld_representation::join_mode::JoinMode;
+    use andromeda_ngsi_ld_representation::{
+        join_mode::JoinMode,
+        linked_resolution_failure::{LinkedResolutionFailure, LinkedResolutionFailureKind},
+    };
     use andromeda_ngsi_ld_request::representation_parameter::WrittenValue;
     use andromeda_temporal::remote_linked::TemporalLinkedWindow;
     use indexmap::IndexSet;
@@ -211,6 +249,65 @@ mod tests {
             reach_of(&[advertising, SourceConfiguration::Undescribed]),
             RemoteReach::SingleEntity,
             "a retrieval reaching one non-advertising source asks for the entity alone"
+        );
+    }
+
+    fn answer(warnings: Vec<NgsiLdWarning>) -> ForwardedTemporalEntities {
+        ForwardedTemporalEntities {
+            registration_id: Some(uri("urn:ngsi-ld:ContextSourceRegistration:1")),
+            mode: ForwardingMode::Inclusive,
+            entities: Vec::new(),
+            warnings,
+            linked_map: None,
+            partial_pages: Vec::new(),
+        }
+    }
+
+    /// Every source's warnings become failures naming the Linked Entity, in
+    /// source order.
+    #[test]
+    fn each_source_warning_is_a_failure_of_the_linked_entity() {
+        let id = uri("urn:ngsi-ld:Building:1");
+        let outcome = ForwardReadOutcome {
+            results: vec![
+                answer(vec![NgsiLdWarning::new(WarnCode::MiscellaneousWarning, "timeout".to_owned())]),
+                answer(vec![NgsiLdWarning::new(WarnCode::RevalidationFailed, "not NGSI-LD".to_owned())]),
+            ],
+            sources: MatchedSources::default(),
+        };
+
+        let resolved = resolution(&id, Ok(outcome));
+
+        let kinds: Vec<_> = resolved.failures.iter().map(|failure| (failure.id.clone(), failure.kind)).collect();
+        pretty_assertions::assert_eq!(
+            kinds,
+            vec![
+                (id.clone(), LinkedResolutionFailureKind::Unreachable),
+                (id, LinkedResolutionFailureKind::UnusableResponse),
+            ]
+        );
+    }
+
+    /// A forwarding that fails outright leaves the Linked Entity unresolved
+    /// with the forwarding error as the detail, and fails nothing else.
+    #[test]
+    fn a_failed_forwarding_is_one_unreachable_failure() {
+        let id = uri("urn:ngsi-ld:Building:1");
+        let error = FederationError::LoopDetected {
+            registration: uri("urn:ngsi-ld:ContextSourceRegistration:1"),
+        };
+        let detail = error.to_string();
+
+        let resolved = resolution(&id, Err(error));
+
+        assert!(resolved.entities.is_empty());
+        pretty_assertions::assert_eq!(
+            resolved.failures,
+            vec![LinkedResolutionFailure {
+                id,
+                kind: LinkedResolutionFailureKind::Unreachable,
+                detail,
+            }]
         );
     }
 }

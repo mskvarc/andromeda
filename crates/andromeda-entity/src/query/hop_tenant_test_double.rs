@@ -634,6 +634,7 @@ impl RemoteLinkedEntitySource for Sources {
     async fn fetch_linked(
         &self,
         _id: &Identifier,
+        _types: &[EntityTypeName],
         _remaining_depth: NonZeroU32,
         _held: HeldIdentifiers<'_>,
         _context: &ContextSpec,

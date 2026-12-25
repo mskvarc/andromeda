@@ -23,24 +23,16 @@ mod split_targets_tests;
 mod temporal;
 mod traversal_parameters;
 
-use crate::linked_forwarding::resolution_failure::source_failures;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::{
     FederationService,
-    error::FederationError,
     forwarded_query::client_query::ClientQuery,
-    outcome::{ForwardReadOutcome, ForwardedEntities, ForwardedTemporalEntities},
     request::{CsrModeFilter, EntityMapInUse, ForwardRetrieveRequest, TriggeringRequest},
     source_reach::SourceReach,
 };
-use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_linked_retrieval::source::RemoteResolution;
-use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use std::sync::Arc;
-use tracing::warn;
 
 /// Fetches `objectType`-annotated Linked Entities, and their temporal
 /// evolution, from the context sources registered for them (clause
@@ -77,141 +69,5 @@ fn linked_request<'a>(id: &'a Identifier, client_query: ClientQuery<'a>, context
         // entity that already exists, never supplies a missing one.
         mode_filter: CsrModeFilter::ExcludeAuxiliary,
         entity_map: EntityMapInUse::None,
-    }
-}
-
-/// One context source's answer to a forwarded linked retrieval.
-trait LinkedAnswer {
-    /// The form the source's entities arrive in.
-    type Entity;
-
-    /// The entities the source answered with and the clause 6.3.17 warnings
-    /// the attempt raised.
-    fn into_parts(self) -> (Vec<Self::Entity>, Vec<NgsiLdWarning>);
-}
-
-impl LinkedAnswer for ForwardedEntities {
-    type Entity = ReceivedState;
-
-    fn into_parts(self) -> (Vec<ReceivedState>, Vec<NgsiLdWarning>) {
-        (self.entities, self.warnings)
-    }
-}
-
-impl LinkedAnswer for ForwardedTemporalEntities {
-    type Entity = TemporalHistory;
-
-    fn into_parts(self) -> (Vec<TemporalHistory>, Vec<NgsiLdWarning>) {
-        (self.entities, self.warnings)
-    }
-}
-
-/// What the forwarded retrieval of the Linked Entity `id` resolved, each
-/// source's entities taken into the resolution by `gather`.
-///
-/// A Linked Entity that cannot be reached degrades the join instead of the
-/// request (clause 4.5.23): the Relationship keeps its plain URI and the
-/// caller is told what is missing, so a failed forwarding is an answer too.
-fn resolution<A: LinkedAnswer, T>(
-    id: &Identifier,
-    forwarded: Result<ForwardReadOutcome<A>, FederationError>,
-    mut gather: impl FnMut(&mut Vec<T>, A::Entity),
-) -> RemoteResolution<T> {
-    match forwarded {
-        Ok(outcome) => {
-            let mut resolved = RemoteResolution {
-                entities: Vec::new(),
-                failures: Vec::new(),
-            };
-            for source in outcome.results {
-                let (entities, warnings) = source.into_parts();
-                resolved.failures.extend(source_failures(id, warnings));
-                for entity in entities {
-                    gather(&mut resolved.entities, entity);
-                }
-            }
-            resolved
-        }
-        Err(error) => {
-            warn!("Failed to forward the linked retrieval of {}: {}", id, error);
-            RemoteResolution::unreachable(id, &error)
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::linked_forwarding::resolution;
-    use andromeda_federation::{
-        error::FederationError,
-        matched_sources::MatchedSources,
-        outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
-    };
-    use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
-    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
-    use andromeda_ngsi_ld_representation::linked_resolution_failure::{LinkedResolutionFailure, LinkedResolutionFailureKind};
-
-    fn uri(value: &str) -> Identifier {
-        value.parse().expect("valid URI")
-    }
-
-    fn answer(warnings: Vec<NgsiLdWarning>) -> ForwardedTemporalEntities {
-        ForwardedTemporalEntities {
-            registration_id: Some(uri("urn:ngsi-ld:ContextSourceRegistration:1")),
-            mode: ForwardingMode::Inclusive,
-            entities: Vec::new(),
-            warnings,
-            linked_map: None,
-            partial_pages: Vec::new(),
-        }
-    }
-
-    /// Every source's warnings become failures naming the Linked Entity, in
-    /// source order.
-    #[test]
-    fn each_source_warning_is_a_failure_of_the_linked_entity() {
-        let id = uri("urn:ngsi-ld:Building:1");
-        let outcome = ForwardReadOutcome {
-            results: vec![
-                answer(vec![NgsiLdWarning::new(WarnCode::MiscellaneousWarning, "timeout".to_owned())]),
-                answer(vec![NgsiLdWarning::new(WarnCode::RevalidationFailed, "not NGSI-LD".to_owned())]),
-            ],
-            sources: MatchedSources::default(),
-        };
-
-        let resolved = resolution(&id, Ok(outcome), |gathered: &mut Vec<_>, history| gathered.push(history));
-
-        let kinds: Vec<_> = resolved.failures.iter().map(|failure| (failure.id.clone(), failure.kind)).collect();
-        pretty_assertions::assert_eq!(
-            kinds,
-            vec![
-                (id.clone(), LinkedResolutionFailureKind::Unreachable),
-                (id, LinkedResolutionFailureKind::UnusableResponse),
-            ]
-        );
-    }
-
-    /// A forwarding that fails outright leaves the Linked Entity unresolved
-    /// with the forwarding error as the detail, and fails nothing else.
-    #[test]
-    fn a_failed_forwarding_is_one_unreachable_failure() {
-        let id = uri("urn:ngsi-ld:Building:1");
-        let error = FederationError::LoopDetected {
-            registration: uri("urn:ngsi-ld:ContextSourceRegistration:1"),
-        };
-        let detail = error.to_string();
-
-        let resolved = resolution::<ForwardedTemporalEntities, TemporalHistory>(&id, Err(error), Vec::push);
-
-        assert!(resolved.entities.is_empty());
-        pretty_assertions::assert_eq!(
-            resolved.failures,
-            vec![LinkedResolutionFailure {
-                id,
-                kind: LinkedResolutionFailureKind::Unreachable,
-                detail,
-            }]
-        );
     }
 }

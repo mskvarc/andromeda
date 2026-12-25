@@ -17,13 +17,13 @@ use crate::{
     port::{linked_target::LinkedTarget, target_coverage::RegisteredTarget, target_reader::TargetReader},
     query::{
         EntityQueryService,
+        declared_types::expanded_types,
         entity_versions::{VersionCompaction, VersionRead},
         linked_graph::LinkedReading,
         pending_step::named_targets,
         reached_entities::ReachedEntities,
     },
 };
-use andromeda_jsonld::term_expansion::ContextualExpander;
 use andromeda_linked_retrieval::{
     edge::RemoteEligibility,
     representation::LinkedRepresentation,
@@ -32,9 +32,8 @@ use andromeda_linked_retrieval::{
     typed::TypedEntities,
 };
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{entity::Entity, entity_system_times::EntitySystemTimes};
-use andromeda_ngsi_ld_query::term_expander::TermExpander;
 use andromeda_ngsi_ld_query_evaluation::queried_entity::linked_entities::TargetDeclaration;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use chrono::Utc;
@@ -73,7 +72,8 @@ impl<'s> AssemblingLinkedSource<'s> {
         let unasked = self.unasked(candidates);
         let ids = unasked.iter().map(|candidate| &candidate.id);
         self.service.read_stored(self.reading.target, ids.clone(), &mut self.reached).await?;
-        let declared = self.declared_types(&unasked).await;
+        let terms: Vec<_> = unasked.iter().map(|candidate| (&candidate.id, candidate.declared.as_slice())).collect();
+        let declared = expanded_types(self.service.engine(), self.reading.context, &terms).await;
         let named = named_targets(ids.zip(declared.iter().map(Vec::as_slice)), |id| self.reached.stored_types(id));
         Ok(self.ask(named).await)
     }
@@ -164,25 +164,6 @@ impl<'s> AssemblingLinkedSource<'s> {
         };
         let assembled = self.reached.entity(&candidate.id, declaration);
         assembled.or_else(|| carried.map(|nested| (&nested.state, nested.system_times)))
-    }
-
-    /// The types declared of each of `candidates`, expanded under the context the
-    /// Relationships that declare them are compacted under.
-    async fn declared_types(&self, candidates: &[&SplitCandidate]) -> Vec<Vec<EntityTypeName>> {
-        let prepared = self.service.engine().prepare_term_context(self.reading.context);
-        let expander = ContextualExpander::new(self.service.engine(), &prepared);
-        let mut declared = Vec::with_capacity(candidates.len());
-        for candidate in candidates {
-            let mut types = Vec::with_capacity(candidate.declared.len());
-            for term in &candidate.declared {
-                match expander.expand_type(term.as_str()).await {
-                    Ok(iri) => types.extend(iri.as_str().parse::<EntityTypeName>()),
-                    Err(error) => tracing::debug!("The type {} declared of linked entity {} does not expand: {}", term, candidate.id, error),
-                }
-            }
-            declared.push(types);
-        }
-        declared
     }
 }
 

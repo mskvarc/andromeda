@@ -201,6 +201,7 @@ impl FederationService {
                         entity_map,
                         acted_on: ActedOnAnswer::NoErrorAnswer,
                         pages: AnswerPages::Entities,
+                        named: client_query.linked_entities(),
                         answers: None,
                         silent: None,
                     },
@@ -225,30 +226,11 @@ impl FederationService {
     /// Returns [`FederationError::Registration`] when the matching
     /// registrations cannot be read.
     pub async fn match_retrieve(&self, target: &ContextTarget, request: &ForwardRetrieveRequest<'_>) -> Result<MatchedRegistrations, FederationError> {
-        if !target.permits_federation() || self.is_loop_detected(request.triggering.via) {
-            return Ok(MatchedRegistrations::new(Vec::new()));
-        }
-        let registrations = self
-            .select_registrations(
-                request.context,
-                RegistrationSelection {
-                    selectors: &request.client_query.selectors(),
-                    reach: request.reach,
-                    csf: None,
-                    scope_q: None,
-                    geo: None,
-                    dataset: request.client_query.dataset_ids(),
-                    // Clause 5.7.1.4: a retrieval is forwarded only to the
-                    // registrations that "match and support the
-                    // retrieveEntity operation" (Table 4.20-1); one
-                    // advertising only a query operation does not apply.
-                    serving: RegistrationServing::Operation(ForwardingOperation::RetrieveEntity),
-                    mode_filter: request.mode_filter,
-                    entity_map: request.entity_map,
-                },
-            )
-            .await?;
-        Ok(MatchedRegistrations::new(registrations))
+        // Clause 5.7.1.4: a retrieval is forwarded only to the registrations that
+        // "match and support the retrieveEntity operation" (Table 4.20-1); one
+        // advertising only a query operation does not apply.
+        let serving = RegistrationServing::Operation(ForwardingOperation::RetrieveEntity);
+        Ok(MatchedRegistrations::new(self.registrations_naming(target, request, serving).await?))
     }
 
     /// Forward an entity retrieval to `registrations`, the ones a phase of the
@@ -340,6 +322,7 @@ impl FederationService {
                         entity_map,
                         acted_on: ActedOnAnswer::NoErrorAnswer,
                         pages: AnswerPages::Entities,
+                        named: None,
                         answers: None,
                         silent,
                     },

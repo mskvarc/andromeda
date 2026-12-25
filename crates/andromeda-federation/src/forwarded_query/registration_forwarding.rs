@@ -64,6 +64,14 @@ impl RegistrationForwarding<'_, '_> {
                     queries.extend(self.entity_query(params, selection, block).await?);
                 }
             }
+            ClientQuery::LinkedEntityQuery(params) => {
+                for selection in self.selections(selector, block).await? {
+                    if let Some(mut query) = self.entity_query(params, selection, block).await? {
+                        query.push_traversal(params.join.map(|join| join.to_string()), params.join_level, params.contained_by.as_deref());
+                        queries.push(query);
+                    }
+                }
+            }
             ClientQuery::EntityRetrieve { id, params } => queries.extend(self.entity_retrieval(id, params, block).await?),
             ClientQuery::TemporalQuery(params) => {
                 for selection in self.selections(selector, block).await? {

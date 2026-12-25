@@ -28,6 +28,8 @@ pub mod dataset_filter;
 /// Both ways to decide a filter over split entities, for the tests.
 #[cfg(test)]
 pub(crate) mod decided_filter_fixture;
+/// The types Relationships declare linked entities to be of (clause 4.5.23.1).
+pub(crate) mod declared_types;
 /// The filters `splitEntities` holds back, decided on the merged entities
 /// (clause 5.7.2.4).
 pub mod deferred_filters;

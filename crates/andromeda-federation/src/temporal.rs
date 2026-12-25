@@ -169,6 +169,7 @@ impl FederationService {
             entity_map,
             acted_on: refused.acted_on(),
             pages: AnswerPages::Entities,
+            named: None,
             answers: None,
             silent: None,
         };
@@ -336,6 +337,7 @@ pub(crate) const fn retrieve_conditions(request: ForwardRetrieveRequest<'_>, ref
         entity_map: request.entity_map,
         acted_on: refused.acted_on(),
         pages: AnswerPages::Instances,
+        named: None,
         answers: None,
         silent: None,
     }

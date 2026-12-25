@@ -1,10 +1,10 @@
 //! Fetching the whole entities the hops of a `q` filter name at context sources
 //! (clauses 4.9 and 4.5.23.1).
 //!
-//! A join of whole entities retrieves each Linked Entity on its own, for it to be nested
-//! under the entity naming it, so it asks no source that takes a query alone. A filter
-//! has to be decided on every entity a query selects, so the targets it names are asked
-//! for in pages where a source takes a query, and one at a time of the others.
+//! A join of whole entities asks for each Linked Entity on its own, for its holder to
+//! resolve what it links to. A filter reads the targets it names one hop at a time, so
+//! they are asked for in pages where a source takes a query, and one at a time of the
+//! others.
 
 use crate::linked_forwarding::{
     LinkedForwarding,

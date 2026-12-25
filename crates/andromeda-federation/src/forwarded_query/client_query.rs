@@ -28,6 +28,10 @@ use std::borrow::Cow;
 pub enum ClientQuery<'a> {
     /// A Query Entities request (clause 5.7.2).
     EntityQuery(&'a EntityQueryParameters),
+    /// A Query Entities request this broker makes for the Linked Entities it names
+    /// (clause 4.5.23), which carries no `q`. The source walks the levels below them, so
+    /// the `join`, `joinLevel` and `containedBy` of the parameters travel as they are.
+    LinkedEntityQuery(&'a EntityQueryParameters),
     /// A Retrieve Entity request (clause 5.7.1), carrying the identifier of the
     /// target entity so a per-block narrowing can tell which registration
     /// blocks cover it (clause 4.3.6.3).
@@ -69,6 +73,17 @@ pub enum TemporalTraversal {
     Continued,
 }
 
+impl<'a> ClientQuery<'a> {
+    /// The Linked Entities a query of this broker's own asks for, `None` for any other. It
+    /// names each by its identifier, so none but these are in an answer to it.
+    pub(crate) fn linked_entities(self) -> Option<&'a [Identifier]> {
+        match self {
+            ClientQuery::LinkedEntityQuery(params) => params.id.as_deref(),
+            ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalQuery(_) | ClientQuery::TemporalRetrieve { .. } => None,
+        }
+    }
+}
+
 impl ClientQuery<'_> {
     /// The entity selectors whose union the client asked for (clause 5.2.33).
     ///
@@ -78,7 +93,7 @@ impl ClientQuery<'_> {
     #[must_use]
     pub fn selectors(&self) -> Cow<'_, [EntityConstraint<Written>]> {
         match self {
-            ClientQuery::EntityQuery(params) => params.selectors(),
+            ClientQuery::EntityQuery(params) | ClientQuery::LinkedEntityQuery(params) => params.selectors(),
             ClientQuery::TemporalQuery(params) => params.selectors(),
             ClientQuery::EntityRetrieve { id, params } => Cow::Owned(vec![EntityConstraint {
                 ids: vec![(*id).clone()],
@@ -96,7 +111,7 @@ impl ClientQuery<'_> {
     #[must_use]
     pub fn entity_ids(&self) -> Option<&[Identifier]> {
         match self {
-            ClientQuery::EntityQuery(params) => params.id.as_deref(),
+            ClientQuery::EntityQuery(params) | ClientQuery::LinkedEntityQuery(params) => params.id.as_deref(),
             ClientQuery::TemporalQuery(params) => params.id.as_deref(),
             ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalRetrieve { .. } => None,
         }
@@ -109,7 +124,7 @@ impl ClientQuery<'_> {
     pub fn timeproperty(&self) -> TimeProp {
         match self {
             ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => params.timeproperty_or_default(),
-            ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => TimeProp::Observed,
+            ClientQuery::EntityQuery(_) | ClientQuery::LinkedEntityQuery(_) | ClientQuery::EntityRetrieve { .. } => TimeProp::Observed,
         }
     }
 
@@ -119,7 +134,7 @@ impl ClientQuery<'_> {
     pub fn aggr_methods(&self) -> &[AggrMethod] {
         match self {
             ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => params.aggr_methods.as_deref().unwrap_or_default(),
-            ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => &[],
+            ClientQuery::EntityQuery(_) | ClientQuery::LinkedEntityQuery(_) | ClientQuery::EntityRetrieve { .. } => &[],
         }
     }
 
@@ -130,7 +145,7 @@ impl ClientQuery<'_> {
     pub fn evolution_shape(&self) -> EvolutionShape {
         match self {
             ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => EvolutionShape::of(params.selected_format()),
-            ClientQuery::EntityQuery(_) | ClientQuery::EntityRetrieve { .. } => EvolutionShape::Instances,
+            ClientQuery::EntityQuery(_) | ClientQuery::LinkedEntityQuery(_) | ClientQuery::EntityRetrieve { .. } => EvolutionShape::Instances,
         }
     }
 
@@ -139,7 +154,7 @@ impl ClientQuery<'_> {
     #[must_use]
     pub const fn q(&self) -> Option<&Filter<Written>> {
         match self {
-            ClientQuery::EntityQuery(params) => params.q.as_ref(),
+            ClientQuery::EntityQuery(params) | ClientQuery::LinkedEntityQuery(params) => params.q.as_ref(),
             ClientQuery::TemporalQuery(params) => params.q.as_ref(),
             ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalRetrieve { .. } => None,
         }
@@ -150,7 +165,7 @@ impl ClientQuery<'_> {
     #[must_use]
     pub fn dataset_ids(&self) -> Option<&[DatasetSelector]> {
         match self {
-            ClientQuery::EntityQuery(params) => params.dataset_id.as_deref(),
+            ClientQuery::EntityQuery(params) | ClientQuery::LinkedEntityQuery(params) => params.dataset_id.as_deref(),
             ClientQuery::EntityRetrieve { params, .. } => params.dataset_id.as_deref(),
             ClientQuery::TemporalQuery(params) | ClientQuery::TemporalRetrieve { params, .. } => params.dataset_id.as_deref(),
         }
@@ -175,9 +190,9 @@ impl ClientQuery<'_> {
     #[must_use]
     pub fn forwarded_dataset_ids(&self, split: SplitEntities) -> Option<&[DatasetSelector]> {
         let decided_over_every_dataset = match (self, split) {
-            (ClientQuery::EntityQuery(params), SplitEntities::Split) => params.selects_over_every_dataset(),
+            (ClientQuery::EntityQuery(params) | ClientQuery::LinkedEntityQuery(params), SplitEntities::Split) => params.selects_over_every_dataset(),
             (ClientQuery::TemporalQuery(params), SplitEntities::Split) => params.selects_over_every_dataset(),
-            (ClientQuery::EntityQuery(_) | ClientQuery::TemporalQuery(_), SplitEntities::Complete)
+            (ClientQuery::EntityQuery(_) | ClientQuery::LinkedEntityQuery(_) | ClientQuery::TemporalQuery(_), SplitEntities::Complete)
             | (ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalRetrieve { .. }, SplitEntities::Split | SplitEntities::Complete) => false,
         };
         if decided_over_every_dataset { None } else { self.dataset_ids() }
@@ -188,7 +203,7 @@ impl ClientQuery<'_> {
     #[must_use]
     pub const fn scope_q(&self) -> Option<&ScopeQuery> {
         match self {
-            ClientQuery::EntityQuery(params) => params.scope_q.as_ref(),
+            ClientQuery::EntityQuery(params) | ClientQuery::LinkedEntityQuery(params) => params.scope_q.as_ref(),
             ClientQuery::TemporalQuery(params) => params.scope_q.as_ref(),
             ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalRetrieve { .. } => None,
         }
@@ -200,7 +215,7 @@ impl ClientQuery<'_> {
     #[must_use]
     pub const fn split_entities(&self) -> Option<bool> {
         match self {
-            ClientQuery::EntityQuery(params) => params.split_entities,
+            ClientQuery::EntityQuery(params) | ClientQuery::LinkedEntityQuery(params) => params.split_entities,
             ClientQuery::TemporalQuery(params) => params.split_entities,
             ClientQuery::EntityRetrieve { .. } | ClientQuery::TemporalRetrieve { .. } => None,
         }

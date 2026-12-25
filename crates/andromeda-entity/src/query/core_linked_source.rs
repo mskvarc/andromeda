@@ -13,7 +13,7 @@
 use crate::{
     error::EntityError,
     port::retrieved_entity::RetrievedEntity,
-    query::{EntityQueryService, linked_graph::LinkedReading, remote_linked::RemoteLinkedEntitySource},
+    query::{EntityQueryService, declared_types::expanded_types, linked_graph::LinkedReading, remote_linked::RemoteLinkedEntitySource},
 };
 use andromeda_linked_retrieval::{
     candidate::LinkedCandidate,
@@ -119,7 +119,8 @@ impl<'s> CoreLinkedSource<'s> {
         let Some(remote) = self.remote else {
             return RemoteRead::nothing();
         };
-        match remote.fetch_linked(&candidate.id, depth, held, self.reading.context).await {
+        let declared = expanded_types(self.service.engine(), self.reading.context, &[(&candidate.id, &candidate.declared)]).await;
+        match remote.fetch_linked(&candidate.id, &declared.concat(), depth, held, self.reading.context).await {
             Ok(RemoteResolution { entities, mut failures }) => {
                 for failure in &failures {
                     tracing::warn!("Linked entity {} was not fully resolved: {} ({})", failure.id, failure.detail, failure.kind);
@@ -415,6 +416,7 @@ mod tests {
     #[derive(Debug, PartialEq, Eq)]
     struct RemoteCall {
         id: Identifier,
+        types: Vec<String>,
         remaining_depth: NonZeroU32,
         visited: Vec<Identifier>,
     }
@@ -467,12 +469,14 @@ mod tests {
         async fn fetch_linked(
             &self,
             id: &Identifier,
+            types: &[EntityTypeName],
             remaining_depth: NonZeroU32,
             held: HeldIdentifiers<'_>,
             context: &ContextSpec,
         ) -> Result<RemoteResolution<ReceivedState>, EntityError> {
             self.calls().push(RemoteCall {
                 id: id.clone(),
+                types: types.iter().map(ToString::to_string).collect(),
                 remaining_depth,
                 visited: held.identifiers().cloned().collect(),
             });
@@ -657,8 +661,8 @@ mod tests {
 
     /// Clause 4.5.23.1: a Relationship annotated with an `objectType` declares
     /// its object an Internal Linked Entity, so an id the local store does not
-    /// hold is asked of the remainder of the system, with the levels still to
-    /// resolve, and with the already-walked identifiers so the remote side does
+    /// hold is asked of the remainder of the system by the type declared, with the
+    /// levels still to resolve, and with the already-walked identifiers so the remote side does
     /// not send back what the requester already holds.
     #[tokio::test]
     async fn an_absent_annotated_candidate_is_fetched_with_the_remaining_depth_and_the_visited_ids() {
@@ -672,6 +676,7 @@ mod tests {
             *source.calls(),
             vec![RemoteCall {
                 id: uri("urn:ngsi-ld:T:B"),
+                types: vec!["https://uri.etsi.org/ngsi-ld/default-context/Thing".to_owned()],
                 remaining_depth: level(2),
                 visited: vec![uri("urn:ngsi-ld:T:A")],
             }]

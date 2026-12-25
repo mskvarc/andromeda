@@ -82,6 +82,9 @@ pub(crate) struct ForwardedGetConditions<'a> {
     pub(crate) acted_on: ActedOnAnswer,
     /// What the pages of an answer are of.
     pub(crate) pages: AnswerPages,
+    /// The entities a query names and selects no other than, so that an answer holding
+    /// them all is complete; `None` where the end of an answer is known by its pages alone.
+    pub(crate) named: Option<&'a [Identifier]>,
     /// The answers the registration being asked reads together with others whose
     /// request doesn't differ; `None` for one that is asked on its own, and for
     /// the fan-out as a whole.

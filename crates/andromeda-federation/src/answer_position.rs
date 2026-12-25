@@ -71,6 +71,11 @@ impl AnswerPosition {
             .collect()
     }
 
+    /// Whether every entity of `named` is gathered, so that no page can add another.
+    pub(crate) fn holds_all(&self, named: Option<&[Identifier]>) -> bool {
+        named.is_some_and(|named| named.iter().all(|id| self.gathered.contains(id)))
+    }
+
     /// Record `request`, answering `false` when it names a page already
     /// requested.
     pub(crate) fn first_request_of(&mut self, request: &NextPage) -> bool {
