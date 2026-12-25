@@ -11,7 +11,8 @@ use andromeda_ngsi_ld_model::attribute::one_or_many::OneOrMany;
 use std::sync::Arc;
 
 /// Whether a target may be asked of the remainder of the distributed system
-/// when the local store does not hold it (clause 4.5.23.1).
+/// when the local store does not hold it (clause 4.5.23.1), and with that whether the
+/// Relationship shows one that only a Context Source holds.
 ///
 /// Only a Relationship annotated with an `objectType` declares its object an
 /// Internal Linked Entity that a Context Source may hold; a target the local
@@ -26,6 +27,15 @@ pub enum RemoteEligibility {
 }
 
 impl RemoteEligibility {
+    /// The eligibility of the targets of a Relationship instance, by its `object_type`.
+    #[must_use]
+    pub const fn of<T>(object_type: Option<&T>) -> RemoteEligibility {
+        match object_type {
+            Some(_) => RemoteEligibility::Eligible,
+            None => RemoteEligibility::LocalOnly,
+        }
+    }
+
     /// The eligibility of a target two edges name: one annotated edge is
     /// enough to make it eligible.
     #[must_use]
@@ -54,10 +64,7 @@ impl DeclaredTypes {
     /// Whether they make a target eligible.
     #[must_use]
     pub const fn eligibility(&self) -> RemoteEligibility {
-        match self.0 {
-            Some(_) => RemoteEligibility::Eligible,
-            None => RemoteEligibility::LocalOnly,
-        }
+        RemoteEligibility::of(self.0.as_ref())
     }
 
     /// The types, none for an instance that declares none.

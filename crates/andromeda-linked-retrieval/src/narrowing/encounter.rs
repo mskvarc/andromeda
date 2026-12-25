@@ -3,7 +3,8 @@
 //!
 //! Clause 5.7.1.5 brings a target along only through "the returned
 //! Attributes", so a Relationship the list in force removes reaches nothing,
-//! and whatever was reachable only through it leaves the payload. A flat join
+//! and whatever was reachable only through it leaves the payload. One that does
+//! not show its Entity (clause 4.5.23.1) reaches nothing either. A flat join
 //! writes each Linked Entity once, "unless a target URI has been previously
 //! encountered" (clause 4.5.23.3), so the first encounter decides its list. The
 //! walk is breadth-first, so the first encounter is the shallowest, which
@@ -75,7 +76,7 @@ impl<'g> FlatEncounters<'g> {
                 if rule.member(attribute).is_skip() || roots.contains(&edge.target) || encounters.contains_key(&edge.target) {
                     continue;
                 }
-                let Some(node) = graph.nodes.get(&edge.target) else {
+                let Some(node) = graph.shown(edge.target.as_uri(), edge.eligibility()) else {
                     continue;
                 };
                 let target_rule = rule.through(attribute);

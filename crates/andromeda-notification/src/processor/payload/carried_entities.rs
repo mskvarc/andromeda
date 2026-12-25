@@ -135,7 +135,7 @@ mod tests {
     use iri_rs::IriBuf;
     use pretty_assertions::assert_eq;
     use sonic_rs::{JsonValueTrait, Value, json};
-    use std::{num::NonZeroU32, sync::Arc};
+    use std::{collections::HashSet, num::NonZeroU32, sync::Arc};
 
     fn entity(document: &Value) -> Entity {
         sonic_rs::from_str(&document.to_string()).expect("the entity decodes")
@@ -187,6 +187,7 @@ mod tests {
             nodes: [("urn:ngsi-ld:City:Paris".parse().expect("an identifier"), entity(document))]
                 .into_iter()
                 .collect(),
+            held_elsewhere: HashSet::new(),
             edges,
             failures: Vec::new(),
             depth: NonZeroU32::MIN,

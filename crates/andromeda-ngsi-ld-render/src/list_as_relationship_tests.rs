@@ -26,7 +26,7 @@ use andromeda_ngsi_ld_query::projection::attribute_iri_index::AttributeIriIndex;
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use pretty_assertions::assert_eq;
 use sonic_rs::{JsonContainerTrait, Value, json};
-use std::num::NonZeroU32;
+use std::{collections::HashSet, num::NonZeroU32};
 
 /// The version every case is written for, the last one before 1.8.
 const TARGET: SpecVersion = SpecVersion::new(1, 7);
@@ -77,6 +77,7 @@ fn graph(root: &Entity) -> LinkedGraph<Entity> {
     LinkedGraph {
         roots: ids,
         nodes: nodes.into_iter().map(|node| (node.id.clone(), node)).collect(),
+        held_elsewhere: HashSet::new(),
         edges,
         failures: Vec::new(),
         depth: NonZeroU32::MIN,

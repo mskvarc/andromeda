@@ -4,7 +4,7 @@
 //! A flat join (clause 4.5.23.3) appends each reachable Linked Entity once, in
 //! first-encounter order, narrowed by the list its first encounter decided. An
 //! inline join (clause 4.5.23.2) nests a copy of the target under every
-//! Relationship instance naming it, each narrowed by its own path's list. That
+//! Relationship instance that retrieves it, each narrowed by its own path's list. That
 //! is the reading of "unless a URI has been previously encountered" (clauses
 //! 5.7.1.5 and 5.7.2.5) that loses no data. A target already open on the path from the root stays a plain URI,
 //! since following it would loop (clause 4.5.23.1). In both shapes a Linked
@@ -15,6 +15,7 @@
 //! inline cursors the plan hands it, and asks a [`MemberRule`] for each member.
 
 use crate::{
+    edge::RemoteEligibility,
     graph::LinkedGraph,
     join::RetrievingJoin,
     narrowing::{encounter::FlatEncounters, member::MemberRule},
@@ -162,17 +163,18 @@ pub struct OpenEntity<'a, R: LinkedRepresentation> {
 
 impl<'a, R: LinkedRepresentation> OpenEntity<'a, R> {
     /// The copy of `target` to nest under this entity's attribute keyed
-    /// `attribute`, with the cursor it is written from, or `None` when the
-    /// target stays a plain URI: the attribute is not returned, the target was
-    /// not resolved within the depth, it is open on the path (a loop), or its
-    /// list leaves it no member.
+    /// `attribute`, by an instance of `eligibility`, with the cursor it is written
+    /// from, or `None` when the target stays a plain URI: the attribute is not
+    /// returned, the target was not resolved within the depth, a Context Source
+    /// alone holds it and the instance has no `objectType`, it is open on the path
+    /// (a loop), or its list leaves it no member.
     #[must_use]
-    pub fn nested<'o>(&'o self, attribute: &str, target: &Uri) -> Option<(&'a R::Node, InlineCursor<'o, R>)> {
+    pub fn nested<'o>(&'o self, attribute: &str, target: &Uri, eligibility: RemoteEligibility) -> Option<(&'a R::Node, InlineCursor<'o, R>)> {
         let cursor = &self.cursor;
         if cursor.rule.member(attribute).is_skip() || cursor.depth >= cursor.graph.depth.get() || self.path.as_ref().is_some_and(|path| path.holds(target)) {
             return None;
         }
-        let node = cursor.graph.nodes.get(target)?;
+        let node = cursor.graph.shown(target, eligibility)?;
         let rule = cursor.rule.through(attribute);
         if rule.empties::<R>(node) {
             return None;

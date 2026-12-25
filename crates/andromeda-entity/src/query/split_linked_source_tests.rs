@@ -37,7 +37,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_representation::{join_mode::JoinMode, linked_resolution_failure::LinkedResolutionFailure, sys_attrs::SysAttrsInclusion};
 use andromeda_ngsi_ld_request::{deferred_split_filters::DeferredSplitFilters, error::ParameterError};
-use std::num::NonZeroU32;
+use std::{collections::HashSet, num::NonZeroU32};
 
 /// Which Entities a test joins from, and how.
 struct Join<'j> {
@@ -381,6 +381,29 @@ async fn each_level_is_assembled_and_costs_each_source_one_request() {
         ]
     );
     pretty_assertions::assert_eq!(tenant.sent(), [sent(0, &["urn:r:1", "urn:r:2"], "Room"), sent(1, &["urn:f:1"], "Floor")]);
+}
+
+/// Clause 4.5.23.1 has a Relationship without an `objectType` show "a locally stored
+/// Entity". Room 1 is stored here in part, Room 2 is at the source alone, and the holder of
+/// a root nested Room 3 without a type.
+#[tokio::test]
+async fn an_entity_stored_here_in_part_is_not_held_elsewhere() {
+    let room = |n: u8| link(&format!("urn:r:{n}"), "Room");
+    let at_source = |n: u8| part(&format!("urn:r:{n}"), "Room", &[("humidity", property(60))]);
+    let tenant = Tenant::of(
+        Store {
+            entities: vec![
+                part("urn:s:1", "Sensor", &[("room", room(1)), ("wing", room(2)), ("far", room(3))]),
+                part("urn:r:1", "Room", &[("temperature", property(20))]),
+            ],
+            ..Store::default()
+        },
+        Sources::from(vec![Source::of_rooms(vec![at_source(1), at_source(2)])]),
+    );
+    let carried = [received(part("urn:r:3", "Room", &[("level", property(1))]))];
+    let graph = joined(&tenant, &Join { carried: &carried, ..split() }, None).await;
+    pretty_assertions::assert_eq!(graph.nodes.len(), 3);
+    pretty_assertions::assert_eq!(graph.held_elsewhere, HashSet::from(["urn:r:2".parse().expect("an identifier")]));
 }
 
 /// What the holder of a root nested is one view of a Linked Entity. It stands for Room 2,

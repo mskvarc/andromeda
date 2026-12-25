@@ -12,4 +12,6 @@ mod n_lnk_qry_9884;
 mod n_lnk_qry_9885;
 mod n_lnk_qry_9890;
 mod n_lnk_qry_9920;
+mod n_lnk_qry_9922;
+mod n_lnk_qry_9925;
 mod n_lnk_qry_9926;

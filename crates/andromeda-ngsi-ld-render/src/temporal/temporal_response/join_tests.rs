@@ -22,7 +22,7 @@ use andromeda_ngsi_ld_query::projection::{attribute_iri_index::AttributeIriIndex
 use iri_rs::IriBuf;
 use pretty_assertions::assert_eq;
 use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
-use std::{num::NonZeroU32, thread};
+use std::{collections::HashSet, num::NonZeroU32, thread};
 
 const NORMALIZED: TemporalRepresentation = TemporalRepresentation {
     format: TemporalFormat::Normalized,
@@ -86,6 +86,7 @@ fn graph(root: &TemporalBody, nodes: Vec<TemporalBody>, depth: u32) -> LinkedGra
     LinkedGraph {
         roots: ids,
         nodes: nodes.into_iter().map(|node| (node.id().clone(), node)).collect(),
+        held_elsewhere: HashSet::new(),
         edges,
         failures: Vec::new(),
         depth: NonZeroU32::new(depth).expect("a positive depth"),
@@ -100,9 +101,14 @@ fn joined_under(root: &TemporalBody, nodes: Vec<TemporalBody>, depth: u32, list:
 
 /// As [`joined_under`], the root itself narrowed by `projection`.
 fn joined_narrowed(root: &TemporalBody, nodes: Vec<TemporalBody>, depth: u32, list: ListInForce<'_>, projection: Option<StructuralProjection<'_>>) -> Vec<u8> {
+    written(root, &graph(root, nodes, depth), list, projection)
+}
+
+/// `root` written with the inline plan over `graph`, narrowed by `list`, the root itself
+/// by `projection`.
+fn written(root: &TemporalBody, graph: &LinkedGraph<TemporalBody>, list: ListInForce<'_>, projection: Option<StructuralProjection<'_>>) -> Vec<u8> {
     let index = index();
-    let graph = graph(root, nodes, depth);
-    let JoinPlan::Inline(plan) = JoinPlan::<TemporalEvolutions>::new(RetrievingJoin::Inline, &graph, MemberRule::new(list, &index)) else {
+    let JoinPlan::Inline(plan) = JoinPlan::<TemporalEvolutions>::new(RetrievingJoin::Inline, graph, MemberRule::new(list, &index)) else {
         panic!("an inline join plans inline");
     };
     let mut written = Vec::new();
@@ -123,6 +129,25 @@ fn parsed(bytes: &[u8]) -> Value {
 
 fn joined(root: &TemporalBody, nodes: Vec<TemporalBody>, depth: u32) -> Value {
     parsed(&joined_under(root, nodes, depth, ListInForce::Unrestricted))
+}
+
+/// Clause 4.5.23.1 decides for each instance: the evolution a context source alone holds
+/// is nested under the one with an `objectType`.
+#[test]
+fn an_evolution_a_source_alone_holds_is_nested_under_the_instances_declaring_it() {
+    let instance = |minute: u8| json!({"type": "Relationship", "object": "urn:ngsi-ld:T:B", "observedAt": format!("2024-01-01T00:0{minute}:00Z")});
+    let mut declaring = instance(1);
+    declaring["objectType"] = json!("Thing");
+    let root = thing("urn:ngsi-ld:T:A", json!({"parkedAt": [instance(0), declaring]}));
+    let mut graph = graph(&root, vec![linked("urn:ngsi-ld:T:B")], 1);
+    for (held_elsewhere, nested) in [
+        (HashSet::new(), [true, true]),
+        (graph.roots.iter().chain(graph.nodes.keys()).cloned().collect(), [false, true]),
+    ] {
+        graph.held_elsewhere = held_elsewhere;
+        let entity = parsed(&written(&root, &graph, ListInForce::Unrestricted, None));
+        assert_eq!([0, 1].map(|place| entity["parkedAt"][place].get("entity").is_some()), nested);
+    }
 }
 
 /// Clause 4.5.23 per instance: an Attribute that pointed at a different entity

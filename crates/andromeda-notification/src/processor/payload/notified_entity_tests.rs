@@ -16,7 +16,7 @@ use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use chrono::{TimeZone, Utc};
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
-use std::{num::NonZeroU32, slice::from_ref, sync::Arc};
+use std::{collections::HashSet, num::NonZeroU32, slice::from_ref, sync::Arc};
 
 /// An entity read from its compact document.
 fn entity(document: &Value) -> Entity {
@@ -147,6 +147,7 @@ fn an_inline_join_nests_the_linked_entity() {
         )]
         .into_iter()
         .collect(),
+        held_elsewhere: HashSet::new(),
         edges,
         failures: Vec::new(),
         depth: NonZeroU32::MIN,

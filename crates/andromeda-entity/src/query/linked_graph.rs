@@ -83,11 +83,14 @@ impl EntityQueryService {
         reading: LinkedReading<'_>,
         reached: Option<ReachedEntities>,
     ) -> Result<LinkedGraph<Entity>, EntityError> {
+        // Boxed: every read and notification that may join would carry the traversal inline.
         match reading.holding_in_branch() {
             LinkedHolding::Split if self.consults_sources(reading.target) => {
-                traverse_split(&mut AssemblingLinkedSource::new(self, reading, reached), roots, bounds).await
+                Box::pin(traverse_split(&mut AssemblingLinkedSource::new(self, reading, reached), roots, bounds)).await
             }
-            LinkedHolding::Split | LinkedHolding::Whole | LinkedHolding::Local => traverse(&CoreLinkedSource::new(self, reading), roots, bounds).await,
+            LinkedHolding::Split | LinkedHolding::Whole | LinkedHolding::Local => {
+                Box::pin(traverse(&CoreLinkedSource::new(self, reading), roots, bounds)).await
+            }
         }
     }
 }

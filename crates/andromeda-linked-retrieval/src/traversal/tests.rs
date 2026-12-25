@@ -363,3 +363,51 @@ async fn a_holder_answering_another_candidate_of_the_level_leaves_it_to_its_own_
         .map(|t2| t2.properties.iter().map(AttributeName::as_str).collect::<Vec<_>>());
     assert_eq!(kept, Some(vec!["fromT2"]));
 }
+
+/// Clause 4.5.23.1: a Relationship without an `objectType` retrieves what is stored here
+/// alone, so what it looked for in vain stays to be asked for at the first level that
+/// declares it. The holder is asked once, and the local store no second time.
+#[tokio::test]
+async fn an_entity_missed_here_is_fetched_where_a_deeper_level_declares_it() {
+    let declaring = |raw, next| {
+        let mut node = node(raw, &[("room", "R")]).annotated();
+        node.links.extend(next);
+        node
+    };
+    let onward = node("H", &[("next", "I")]).links;
+    let source = FakeSource::local([declaring("H", onward), declaring("I", Vec::new())]).federated([("R", RemoteAnswer::Nodes(vec![node("R", &[])]))]);
+    let root = node("A", &[("near", "R"), ("hall", "H")]);
+    for (depth, reached, reads) in [(1, &["H"][..], 1), (2, &["H", "I", "R"], 2), (3, &["H", "I", "R"], 2)] {
+        source.calls().clear();
+        let graph = walk(&source, &root, &TraversalBounds::of(level(depth), None)).await;
+        let mut found = resolved(&graph);
+        found.sort_unstable();
+        assert_eq!(found, ids(reached).iter().map(Identifier::as_str).collect::<Vec<_>>(), "{depth} levels");
+        let read: Vec<Call> = [ids(&["R", "H"]), ids(&["I"])].into_iter().take(reads).map(Call::Read).collect();
+        let fetched = Call::Fetch {
+            id: id("R"),
+            depth: depth.saturating_sub(1),
+            held: ids(&["A", "H", "I"]),
+        };
+        let asked = if depth == 1 { read } else { [read, vec![fetched]].concat() };
+        assert_eq!(*source.calls(), asked, "{depth} levels");
+    }
+}
+
+/// The holder of X resolves the Room below it. It is not told that the Room is held, which
+/// was only missed here, and nobody is asked for the Room again.
+#[tokio::test]
+async fn a_holder_is_not_told_that_a_missed_entity_is_held() {
+    let below = node("X", &[("room", "R")]).annotated();
+    let source = FakeSource::local([]).federated([("X", RemoteAnswer::Nodes(vec![below, node("R", &[])]))]);
+    let mut root = node("A", &[("near", "R")]);
+    root.links.extend(node("A", &[("next", "X")]).annotated().links);
+    let graph = walk(&source, &root, &TraversalBounds::of(level(2), None)).await;
+    assert_eq!(resolved(&graph), vec!["urn:ngsi-ld:T:X", "urn:ngsi-ld:T:R"]);
+    let fetched = Call::Fetch {
+        id: id("X"),
+        depth: 2,
+        held: ids(&["A"]),
+    };
+    assert_eq!(*source.calls(), [Call::Read(ids(&["R", "X"])), fetched]);
+}

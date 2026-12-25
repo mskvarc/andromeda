@@ -97,7 +97,7 @@ mod tests {
     use andromeda_ngsi_ld_query::projection::attribute_iri_index::AttributeIriIndex;
     use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
     use sonic_rs::{JsonContainerTrait, JsonValueTrait, Value, json};
-    use std::{num::NonZeroU32, thread};
+    use std::{collections::HashSet, num::NonZeroU32, thread};
 
     fn located_building(id: &str) -> Entity {
         sonic_rs::from_value(&json!({
@@ -240,6 +240,7 @@ mod tests {
         let graph = LinkedGraph {
             roots: ids,
             nodes: nodes.into_iter().map(|node| (node.id.clone(), node)).collect(),
+            held_elsewhere: HashSet::new(),
             edges,
             failures: Vec::new(),
             depth: NonZeroU32::new(CHAIN).expect("a positive depth"),

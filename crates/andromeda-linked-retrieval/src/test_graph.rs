@@ -18,7 +18,7 @@ use enumset::EnumSet;
 use indexmap::IndexMap;
 use iri_rs::IriBuf;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::{Future, ready},
     mem::take,
     num::{NonZeroU32, NonZeroUsize},
@@ -333,6 +333,7 @@ pub(crate) fn graph(roots: &[Node], nodes: Vec<Node>, depth: u32) -> LinkedGraph
     LinkedGraph {
         roots: roots.iter().map(|root| root.id.clone()).collect(),
         nodes: nodes.into_iter().map(|node| (node.id.clone(), node)).collect(),
+        held_elsewhere: HashSet::new(),
         edges,
         failures: Vec::new(),
         depth: NonZeroU32::new(depth).expect("a positive depth"),

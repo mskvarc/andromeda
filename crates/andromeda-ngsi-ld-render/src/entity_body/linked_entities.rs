@@ -23,7 +23,7 @@ use crate::{
     },
     temporal::{temporal_entity_body::TemporalEntityBody, temporal_evolutions::TemporalEvolutions},
 };
-use andromeda_linked_retrieval::{plan::OpenEntity, typed::TypedEntities};
+use andromeda_linked_retrieval::{edge::RemoteEligibility, plan::OpenEntity, typed::TypedEntities};
 use andromeda_native_stack::on_sufficient_stack;
 use andromeda_ngsi_ld_lexicon::uri::Uri;
 use andromeda_ngsi_ld_model::{
@@ -74,13 +74,13 @@ impl Serialize for LinkedEntity<'_> {
 }
 
 impl<'a> AttributeJoin<'a> {
-    /// The copy of the entity `target` names that the plan nests here, written
-    /// in `format` under its own rule, or `None` when `target` stays a plain
-    /// URI.
-    fn linked_entity(&self, target: &Uri, format: ResponseFormat, walk: MemberWalk<'a>) -> Option<LinkedEntity<'a>> {
+    /// The copy of the entity `target` names that the plan nests under an instance
+    /// of `eligibility`, written in `format` under its own rule, or `None` when
+    /// `target` stays a plain URI.
+    fn linked_entity(&self, target: &Uri, eligibility: RemoteEligibility, format: ResponseFormat, walk: MemberWalk<'a>) -> Option<LinkedEntity<'a>> {
         match *self {
             AttributeJoin::Entity { open, attribute } => {
-                let (entity, cursor) = open.nested(attribute, target)?;
+                let (entity, cursor) = open.nested(attribute, target, eligibility)?;
                 Some(LinkedEntity::Entity(TypedEntity {
                     entity,
                     format,
@@ -95,7 +95,7 @@ impl<'a> AttributeJoin<'a> {
                 }))
             }
             AttributeJoin::Temporal { open, attribute } => {
-                let (body, cursor) = open.nested(attribute, target)?;
+                let (body, cursor) = open.nested(attribute, target, eligibility)?;
                 // An aggregated evolution names no Relationship instance, so
                 // none is nested; the join is refused with those formats.
                 let TemporalBody::Evolution(entity) = body else {
@@ -110,9 +110,17 @@ impl<'a> AttributeJoin<'a> {
         }
     }
 
-    /// Every nested copy of `targets`, in the order they are named.
-    fn linked_entities<'t>(&self, targets: impl IntoIterator<Item = &'t Uri>, format: ResponseFormat, walk: MemberWalk<'a>) -> Option<NestedEntities<'a>> {
-        let nested: Vec<LinkedEntity<'a>> = targets.into_iter().filter_map(|target| self.linked_entity(target, format, walk)).collect();
+    /// Every copy of `targets` nested under an instance of `eligibility`, in the
+    /// order they are named.
+    fn linked_entities<'t>(
+        &self,
+        targets: impl IntoIterator<Item = &'t Uri>,
+        eligibility: RemoteEligibility,
+        format: ResponseFormat,
+        walk: MemberWalk<'a>,
+    ) -> Option<NestedEntities<'a>> {
+        let nested = targets.into_iter().filter_map(|target| self.linked_entity(target, eligibility, format, walk));
+        let nested: Vec<LinkedEntity<'a>> = nested.collect();
         (!nested.is_empty()).then_some(NestedEntities::Many(nested))
     }
 }
@@ -145,9 +153,12 @@ impl Serialize for NestedEntities<'_> {
 /// The member mirrors how `object` is spelled rather than how many targets
 /// resolved: one URI nests one entity, an array of URIs nests an array.
 pub(crate) fn relationship_entities<'a>(relationship: &'a Relationship, format: ResponseFormat, walk: MemberWalk<'a>) -> Option<NestedEntities<'a>> {
+    let eligibility = RemoteEligibility::of(relationship.object_type.as_ref());
     let resolved = walk.join.zip(relationship.object.read()).and_then(|(join, object)| match object {
-        OneOrMany::One(target) => join.linked_entity(target, format, walk).map(|entity| NestedEntities::One(Box::new(entity))),
-        OneOrMany::Many(targets) => join.linked_entities(targets, format, walk),
+        OneOrMany::One(target) => join
+            .linked_entity(target, eligibility, format, walk)
+            .map(|entity| NestedEntities::One(Box::new(entity))),
+        OneOrMany::Many(targets) => join.linked_entities(targets, eligibility, format, walk),
     });
     resolved.or_else(|| relationship.entity.as_ref().map(|carried| carried_entities(carried, format, walk)))
 }
@@ -160,10 +171,11 @@ pub(crate) fn list_relationship_entities<'a>(
     format: ResponseFormat,
     walk: MemberWalk<'a>,
 ) -> Option<NestedEntities<'a>> {
+    let eligibility = RemoteEligibility::of(list_relationship.object_type.as_ref());
     let resolved = walk
         .join
         .zip(list_relationship.object_list.read())
-        .and_then(|(join, object_list)| join.linked_entities(object_list, format, walk));
+        .and_then(|(join, object_list)| join.linked_entities(object_list, eligibility, format, walk));
     resolved.or_else(|| list_relationship.entity_list.as_ref().map(|carried| carried_entities(carried, format, walk)))
 }
 
@@ -179,12 +191,15 @@ pub(crate) fn list_as_relationship_entities<'a>(
     format: ResponseFormat,
     walk: MemberWalk<'a>,
 ) -> Option<NestedEntities<'a>> {
+    let eligibility = RemoteEligibility::of(list_relationship.object_type.as_ref());
     let resolved = walk
         .join
         .zip(list_relationship.object_list.read())
         .and_then(|(join, object_list)| match object_list.as_slice() {
-            [only] => join.linked_entity(only, format, walk).map(|entity| NestedEntities::One(Box::new(entity))),
-            targets => join.linked_entities(targets, format, walk),
+            [only] => join
+                .linked_entity(only, eligibility, format, walk)
+                .map(|entity| NestedEntities::One(Box::new(entity))),
+            targets => join.linked_entities(targets, eligibility, format, walk),
         });
     resolved.or_else(|| list_relationship.entity_list.as_ref().map(|carried| carried_entities(carried, format, walk)))
 }

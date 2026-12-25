@@ -3,9 +3,9 @@
 //! Where Entities are split, "the Entity first has to be assembled by the Context
 //! Broker" (clause 4.3.6.7), so no holder answers for one, let alone for what it
 //! links to. A source assembles the Entities of one level at a time, from the part
-//! of its own store and from those of the remainder of the system alike, and tells
-//! neither apart. Which Entities a level asks for, and by which types, is the
-//! traversal's decision.
+//! of its own store and from those of the remainder of the system alike. Which Entities a level asks for, and by which types, is the
+//! traversal's decision. A source tells which of them the local store holds no part of,
+//! since a Relationship without an `objectType` does not reach those (clause 4.5.23.1).
 
 use crate::{edge::LinkedEdge, representation::LinkedRepresentation, split_traversal::SplitCandidate};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -22,6 +22,9 @@ pub struct AssembledLevel<N> {
     /// The Entities a holder answered a part of, keyed by identifier in the order
     /// they were asked for.
     pub nodes: IndexMap<Identifier, N>,
+    /// Those of the nodes only a Relationship with an `objectType` reaches, since a
+    /// Context Source alone holds them.
+    pub held_elsewhere: HashSet<Identifier>,
     /// Every edge those nodes name.
     pub edges: Vec<LinkedEdge>,
     /// What the remainder of the system left unanswered. An Entity can be among the

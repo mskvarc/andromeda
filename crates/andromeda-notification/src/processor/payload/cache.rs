@@ -264,7 +264,7 @@ mod tests {
     };
     use sonic_rs::json;
     use std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, HashSet},
         iter,
         num::NonZeroU32,
         panic::AssertUnwindSafe,
@@ -321,6 +321,7 @@ mod tests {
         LinkedGraph {
             roots: Vec::new(),
             nodes: iter::empty().collect(),
+            held_elsewhere: HashSet::new(),
             edges: Vec::new(),
             failures: Vec::new(),
             depth: NonZeroU32::MIN,

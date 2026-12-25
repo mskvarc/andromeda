@@ -89,14 +89,18 @@ impl<'s> AssemblingLinkedSource<'s> {
         };
         let compaction = VersionCompaction::new(&compactor, &written);
         let mut nodes = IndexMap::with_capacity(candidates.len());
+        let mut held_elsewhere = HashSet::new();
         let mut edges = Vec::new();
         for candidate in candidates {
-            let Some((state, system_times)) = self.entity(candidate) else {
+            let Some((state, system_times)) = self.entity(&candidate.id, candidate.eligibility) else {
                 continue;
             };
             match compaction.compact_state(state, system_times).await {
                 Ok(entity) => {
                     TypedEntities::edges(&entity, &mut edges);
+                    if self.entity(&candidate.id, RemoteEligibility::LocalOnly).is_none() {
+                        held_elsewhere.insert(candidate.id.clone()); // clone: as the key of the node
+                    }
                     nodes.insert(candidate.id.clone(), entity); // clone: the level keys its nodes by owned identifiers
                 }
                 // Clause 6.3.17: a payload the broker cannot read is an invalid
@@ -105,7 +109,12 @@ impl<'s> AssemblingLinkedSource<'s> {
                 Err(error) => tracing::debug!("Failed to compact linked entity {}: {}", candidate.id, error),
             }
         }
-        Ok(AssembledLevel { nodes, edges, failures })
+        Ok(AssembledLevel {
+            nodes,
+            held_elsewhere,
+            edges,
+            failures,
+        })
     }
 
     /// Those of `candidates` that are new, or have gained a type, since their holders
@@ -151,18 +160,18 @@ impl<'s> AssemblingLinkedSource<'s> {
         self.service.registered_targets(named).await
     }
 
-    /// The Entity `candidate` names as the Relationships naming it reach it, with its
+    /// The Entity `id` as a Relationship of `eligibility` reaches it, with its
     /// entity-level system times: assembled, or else as the holder of a root nested
     /// it. One nested so is reached whatever the Relationships declare.
-    fn entity(&self, candidate: &SplitCandidate) -> Option<(&EntityState, EntitySystemTimes)> {
-        let carried = self.reading.carried.iter().find(|carried| *carried.state.id() == candidate.id);
+    fn entity(&self, id: &Identifier, eligibility: RemoteEligibility) -> Option<(&EntityState, EntitySystemTimes)> {
+        let carried = self.reading.carried.iter().find(|carried| carried.state.id() == id);
         // Clause 5.7.2.4 discards an Entity whose `expiresAt` has passed.
         let carried = carried.filter(|nested| !nested.state.expired_at(Utc::now()));
-        let declaration = match (candidate.eligibility, carried) {
+        let declaration = match (eligibility, carried) {
             (RemoteEligibility::LocalOnly, None) => TargetDeclaration::Undeclared,
             (RemoteEligibility::LocalOnly, Some(_)) | (RemoteEligibility::Eligible, _) => TargetDeclaration::Internal,
         };
-        let assembled = self.reached.entity(&candidate.id, declaration);
+        let assembled = self.reached.entity(id, declaration);
         assembled.or_else(|| carried.map(|nested| (&nested.state, nested.system_times)))
     }
 }

@@ -13,7 +13,12 @@ use andromeda_ngsi_ld_lexicon::{coerced_term::CoercedTerm, identifier::Identifie
 use andromeda_ngsi_ld_representation::linked_resolution_failure::{LinkedResolutionFailure, LinkedResolutionFailureKind};
 use indexmap::IndexMap;
 use pretty_assertions::assert_eq;
-use std::{collections::HashMap, future::ready, num::NonZeroU32, slice::from_ref};
+use std::{
+    collections::{HashMap, HashSet},
+    future::ready,
+    num::NonZeroU32,
+    slice::from_ref,
+};
 
 /// One holder's part of an entity.
 struct Part {
@@ -74,6 +79,7 @@ impl SplitLinkedSource for Assembler {
             .push(candidates.iter().map(|candidate| (candidate.id.clone(), declared(candidate))).collect());
         let mut level = AssembledLevel {
             nodes: IndexMap::new(),
+            held_elsewhere: HashSet::new(),
             edges: Vec::new(),
             failures: Vec::new(),
         };
@@ -89,6 +95,14 @@ impl SplitLinkedSource for Assembler {
             }
             if let Some(whole) = whole {
                 Nodes::edges(&whole, &mut level.edges);
+                if self
+                    .parts
+                    .iter()
+                    .filter(|part| part.node.id == candidate.id)
+                    .all(|part| part.led_to_by.is_some())
+                {
+                    level.held_elsewhere.insert(candidate.id.clone());
+                }
                 level.nodes.insert(candidate.id.clone(), whole);
             }
         }
@@ -144,6 +158,7 @@ async fn each_level_is_assembled_before_the_next_is_read_off_it() {
     };
     let graph = walk(&mut source, &node("A", &[("next", "B")]).declaring("Room"), 2, &[]).await;
     assert_eq!(resolved(&graph), [entry("B", &["C", "D"]), entry("C", &[]), entry("D", &["E"])]);
+    assert_eq!(graph.held_elsewhere, HashSet::from([id("D")]), "the store holds a part of B");
     assert_eq!(source.asked, [vec![asked("B", &["Room"])], vec![asked("C", &[]), asked("D", &["Floor"])]]);
 }
 

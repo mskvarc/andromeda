@@ -93,6 +93,8 @@ impl Declarations {
 struct Walk<N> {
     /// The Entities resolved, level by level.
     nodes: IndexMap<Identifier, N>,
+    /// Those of them a Context Source alone holds.
+    held_elsewhere: HashSet<Identifier>,
     /// Every edge they name.
     edges: Vec<LinkedEdge>,
     /// The Entities a Relationship declared a type of that a level before it had asked
@@ -118,7 +120,12 @@ pub async fn traverse_split<S: SplitLinkedSource>(source: &mut S, roots: RootEdg
     let mut failures: Vec<LinkedResolutionFailure> = Vec::new();
     loop {
         let mut unanswered = Vec::new();
-        let Walk { nodes, edges, overtaken } = walk(source, &graph_edges, &excluded, bounds.depth, &mut declarations, &mut unanswered).await?;
+        let Walk {
+            nodes,
+            held_elsewhere,
+            edges,
+            overtaken,
+        } = walk(source, &graph_edges, &excluded, bounds.depth, &mut declarations, &mut unanswered).await?;
         // The Relationship that declared the type has an `objectType`.
         let overtaken: Vec<SplitCandidate> = overtaken.iter().map(|id| declarations.candidate(id, RemoteEligibility::Eligible)).collect();
         let gained = if overtaken.is_empty() {
@@ -136,6 +143,7 @@ pub async fn traverse_split<S: SplitLinkedSource>(source: &mut S, roots: RootEdg
             return Ok(LinkedGraph {
                 roots: ids,
                 nodes,
+                held_elsewhere,
                 edges: graph_edges,
                 failures,
                 depth: bounds.depth,
@@ -156,6 +164,7 @@ async fn walk<S: SplitLinkedSource>(
     failures: &mut Vec<LinkedResolutionFailure>,
 ) -> Result<Walk<SplitNodeOf<S>>, S::Error> {
     let mut nodes = IndexMap::new();
+    let mut held_elsewhere = HashSet::new();
     let mut edges: Vec<LinkedEdge> = Vec::new();
     let mut overtaken = IndexSet::new();
     // The Entities asked for, by the Relationships that reached them.
@@ -185,15 +194,22 @@ async fn walk<S: SplitLinkedSource>(
         asked.extend(candidates.iter().map(|candidate| (candidate.id.clone(), candidate.eligibility))); // clone: the guard outlives the level
         let AssembledLevel {
             nodes: resolved,
+            held_elsewhere: at_sources,
             edges: named,
             failures: unanswered,
         } = source.assemble_level(&candidates).await?;
         before = Some(edges.len());
         nodes.extend(resolved);
+        held_elsewhere.extend(at_sources);
         edges.extend(named);
         failures.extend(unanswered);
     }
-    Ok(Walk { nodes, edges, overtaken })
+    Ok(Walk {
+        nodes,
+        held_elsewhere,
+        edges,
+        overtaken,
+    })
 }
 
 #[cfg(test)]
