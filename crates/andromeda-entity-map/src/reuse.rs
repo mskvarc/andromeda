@@ -10,7 +10,10 @@
 
 use crate::{considered_part::ConsideredPart, error::EntityMapError, query_scoping::hold_selection_to_map, service::ReferencedEntityMap};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::entity_map::EntityMap;
+use andromeda_ngsi_ld_model::{
+    entity_map::EntityMap,
+    entity_map_fingerprint::{RequestFingerprint, WindowComparison},
+};
 use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::NameStage};
 use andromeda_ngsi_ld_request::query::selection_mut::SelectionMut;
 
@@ -56,6 +59,9 @@ pub enum EntityMapUse {
         /// The entities of it the request considers, the only ones a page
         /// prepared for the request may shed.
         considered: ConsideredPart,
+        /// Whether the request reads the window the map was created for. Over another
+        /// one an entity left out may still match the request the map stands for.
+        window: WindowComparison,
     },
     /// No live map is in play and one is wanted: the map is minted before
     /// the read, so every forwarded request can carry its location, filled
@@ -68,7 +74,8 @@ pub enum EntityMapUse {
 
 impl EntityMapUse {
     /// Decide from the referenced map, if the request named one, and the flag,
-    /// minting the fresh map with `mint` when one is wanted.
+    /// minting the fresh map with `mint` when one is wanted. `fingerprint`
+    /// describes the request.
     ///
     /// # Errors
     ///
@@ -78,10 +85,12 @@ impl EntityMapUse {
     pub fn decide(
         referenced: Option<ReferencedEntityMap>,
         flag: EntityMapFlag,
+        fingerprint: &RequestFingerprint,
         mint: impl FnOnce() -> Result<EntityMap, EntityMapError>,
     ) -> Result<EntityMapUse, EntityMapError> {
         Ok(match referenced {
             Some(ReferencedEntityMap::Live(map)) => EntityMapUse::Reuse {
+                window: fingerprint.compare_window(map.request_fingerprint.as_ref()),
                 map,
                 considered: ConsideredPart::Whole,
             },
@@ -97,7 +106,7 @@ impl EntityMapUse {
     /// them.
     pub fn hold_selection<S: NameStage>(&mut self, written: &[EntityConstraint<S>], selection: SelectionMut<'_>) {
         match self {
-            EntityMapUse::Reuse { map, considered } => {
+            EntityMapUse::Reuse { map, considered, .. } => {
                 *considered = ConsideredPart::of(map, written);
                 hold_selection_to_map(map, selection);
             }
@@ -138,7 +147,10 @@ mod tests {
         service::ReferencedEntityMap,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_model::entity_map::EntityMap;
+    use andromeda_ngsi_ld_model::{
+        entity_map::EntityMap,
+        entity_map_fingerprint::{MapRequestKind, QueryFingerprint, RequestFingerprint, WindowComparison},
+    };
     use chrono::{TimeZone, Utc};
 
     fn map(id: &str) -> EntityMap {
@@ -147,6 +159,35 @@ mod tests {
             Utc.with_ymd_and_hms(2030, 1, 1, 0, 0, 0).single().expect("valid instant"),
             [],
         )
+    }
+
+    /// A query whose temporal query digests to `window`.
+    fn request(window: Option<[u8; 32]>) -> RequestFingerprint {
+        RequestFingerprint::new(QueryFingerprint::new(MapRequestKind::QueryTemporal, [0; 32]), [0; 32]).over_window(window)
+    }
+
+    /// Clause 5.5.14 lets a follow-up read another window than the request that
+    /// created the map. A map that does not say which it was created for is not taken
+    /// for one of the same, unless the follow-up reads none either.
+    #[test]
+    fn a_reused_map_knows_whether_the_request_reads_its_window() -> Result<(), EntityMapError> {
+        for (created, follow_up, expected) in [
+            (Some(request(Some([1; 32]))), request(Some([1; 32])), WindowComparison::Same),
+            (Some(request(Some([1; 32]))), request(Some([2; 32])), WindowComparison::Another),
+            (Some(request(None)), request(Some([1; 32])), WindowComparison::Another),
+            (None, request(Some([1; 32])), WindowComparison::Another),
+            (None, request(None), WindowComparison::Same),
+        ] {
+            let mut referenced = map("urn:ngsi-ld:EntityMap:live");
+            referenced.request_fingerprint = created;
+            let referenced = ReferencedEntityMap::Live(Box::new(referenced));
+            let decided = EntityMapUse::decide(Some(referenced), EntityMapFlag::NotRequested, &follow_up, || Ok(fresh()))?;
+            assert!(
+                matches!(decided, EntityMapUse::Reuse { window, .. } if window == expected),
+                "{created:?} {follow_up:?}"
+            );
+        }
+        Ok(())
     }
 
     fn live() -> ReferencedEntityMap {
@@ -181,7 +222,7 @@ mod tests {
     #[test]
     fn a_live_map_is_reused_and_never_re_minted() -> Result<(), EntityMapError> {
         for flag in [EntityMapFlag::Requested, EntityMapFlag::NotRequested] {
-            let decided = EntityMapUse::decide(Some(live()), flag, || Ok(fresh()))?;
+            let decided = EntityMapUse::decide(Some(live()), flag, &request(None), || Ok(fresh()))?;
             assert!(matches!(&decided, EntityMapUse::Reuse { map, .. } if map.id.as_str() == "urn:ngsi-ld:EntityMap:live"));
             assert!(!decided.mints());
             assert!(decided.reused().is_some());
@@ -193,7 +234,7 @@ mod tests {
     #[test]
     fn an_unavailable_map_is_recreated_whatever_the_flag() -> Result<(), EntityMapError> {
         for flag in [EntityMapFlag::Requested, EntityMapFlag::NotRequested] {
-            let decided = EntityMapUse::decide(Some(ReferencedEntityMap::Unavailable), flag, || Ok(fresh()))?;
+            let decided = EntityMapUse::decide(Some(ReferencedEntityMap::Unavailable), flag, &request(None), || Ok(fresh()))?;
             assert!(decided.mints());
             assert!(decided.reused().is_none());
             pretty_assertions::assert_eq!(decided.minting().map(|map| map.id.as_str()), Some("urn:ngsi-ld:EntityMap:fresh"));
@@ -203,9 +244,9 @@ mod tests {
 
     #[test]
     fn without_a_reference_the_flag_decides() -> Result<(), EntityMapError> {
-        assert!(EntityMapUse::decide(None, EntityMapFlag::Requested, || Ok(fresh()))?.mints());
+        assert!(EntityMapUse::decide(None, EntityMapFlag::Requested, &request(None), || Ok(fresh()))?.mints());
         assert!(matches!(
-            EntityMapUse::decide(None, EntityMapFlag::NotRequested, || Ok(fresh()))?,
+            EntityMapUse::decide(None, EntityMapFlag::NotRequested, &request(None), || Ok(fresh()))?,
             EntityMapUse::None
         ));
         Ok(())

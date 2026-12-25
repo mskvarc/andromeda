@@ -1,4 +1,4 @@
-//! The three `entity_maps` columns recording the request that created a map,
+//! The four `entity_maps` columns recording the request that created a map,
 //! in the form the table holds them.
 
 use crate::entity_map::{
@@ -8,10 +8,11 @@ use crate::entity_map::{
 use andromeda_ngsi_ld_model::entity_map_fingerprint::{QueryFingerprint, REQUEST_DIGEST_BYTES, RequestFingerprint};
 use andromeda_postgresql_stored_values::entity_map_request_kind::EntityMapRequestKindCode;
 
-/// The `request_kind`, `query_digest` and `inputs_digest` columns of one map.
+/// The `request_kind`, `query_digest`, `inputs_digest` and `window_digest`
+/// columns of one map.
 ///
-/// The table holds all three or none of them; a value read back with only some
-/// set is not a record the broker wrote.
+/// The table holds all of the first three or none, and the last only beside
+/// them; a value read back with others set is not a record the broker wrote.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RequestRecord {
     /// The stored code of the operation that created the map.
@@ -20,6 +21,8 @@ pub(crate) struct RequestRecord {
     pub(crate) query_digest: Option<Vec<u8>>,
     /// The SHA-256 digest of the creating request's other inputs.
     pub(crate) inputs_digest: Option<Vec<u8>>,
+    /// The SHA-256 digest of the creating request's temporal query.
+    pub(crate) window_digest: Option<Vec<u8>>,
 }
 
 impl RequestRecord {
@@ -30,20 +33,25 @@ impl RequestRecord {
             kind: fingerprint.map(|fingerprint| stored_kind(fingerprint.kind()).code()),
             query_digest: fingerprint.map(|fingerprint| fingerprint.query().digest().to_vec()),
             inputs_digest: fingerprint.map(|fingerprint| fingerprint.inputs().to_vec()),
+            window_digest: fingerprint.and_then(RequestFingerprint::window).map(|window| window.to_vec()),
         }
     }
 
     /// The fingerprint the columns record, or `None` when none of them is set.
     pub(crate) fn fingerprint(&self) -> Result<Option<RequestFingerprint>, StoredEntityMapError> {
+        let window = self.window_digest.as_deref();
         match (self.kind, self.query_digest.as_deref(), self.inputs_digest.as_deref()) {
-            (None, None, None) => Ok(None),
+            (None, None, None) if window.is_none() => Ok(None),
             (Some(kind), Some(query), Some(inputs)) => {
                 let kind = request_kind(EntityMapRequestKindCode::try_from(kind).map_err(StoredEntityMapError::RequestKind)?);
                 let query = <[u8; REQUEST_DIGEST_BYTES]>::try_from(query).map_err(|_| StoredEntityMapError::QueryDigestLength(query.len()))?;
                 let inputs = <[u8; REQUEST_DIGEST_BYTES]>::try_from(inputs).map_err(|_| StoredEntityMapError::InputsDigestLength(inputs.len()))?;
-                Ok(Some(RequestFingerprint::new(QueryFingerprint::new(kind, query), inputs)))
+                let window = window
+                    .map(|window| <[u8; REQUEST_DIGEST_BYTES]>::try_from(window).map_err(|_| StoredEntityMapError::WindowDigestLength(window.len())))
+                    .transpose()?;
+                Ok(Some(RequestFingerprint::new(QueryFingerprint::new(kind, query), inputs).over_window(window)))
             }
-            (Some(_), _, _) | (_, Some(_), _) | (_, _, Some(_)) => Err(StoredEntityMapError::PartialRequestRecord),
+            (None | Some(_), None | Some(_), None | Some(_)) => Err(StoredEntityMapError::PartialRequestRecord),
         }
     }
 }
@@ -55,16 +63,28 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     fn fingerprint() -> RequestFingerprint {
-        RequestFingerprint::new(QueryFingerprint::new(MapRequestKind::RetrieveTemporal, [0xab; 32]), [0xcd; 32])
+        RequestFingerprint::new(QueryFingerprint::new(MapRequestKind::RetrieveTemporal, [0xab; 32]), [0xcd; 32]).over_window(Some([0xef; 32]))
     }
 
     #[test]
-    fn a_recorded_request_is_written_as_its_code_and_both_digests_and_reads_back() {
+    fn a_recorded_request_is_written_as_its_code_and_its_digests_and_reads_back() {
         let record = RequestRecord::of(Some(&fingerprint()));
         assert_eq!(record.kind, Some(4));
         assert_eq!(record.query_digest, Some(vec![0xab; 32]));
         assert_eq!(record.inputs_digest, Some(vec![0xcd; 32]));
+        assert_eq!(record.window_digest, Some(vec![0xef; 32]));
         assert_eq!(record.fingerprint().expect("decodes"), Some(fingerprint()));
+    }
+
+    /// A map stored without its window, or created by a request that carries no
+    /// temporal query, reads back as one that does not know it.
+    #[test]
+    fn a_request_without_a_window_digest_reads_back_without_one() {
+        let record = RequestRecord {
+            window_digest: None,
+            ..RequestRecord::of(Some(&fingerprint()))
+        };
+        assert_eq!(record.fingerprint().expect("decodes"), Some(fingerprint().over_window(None)));
     }
 
     #[test]
@@ -75,7 +95,8 @@ mod tests {
             RequestRecord {
                 kind: None,
                 query_digest: None,
-                inputs_digest: None
+                inputs_digest: None,
+                window_digest: None,
             }
         );
         assert_eq!(record.fingerprint().expect("decodes"), None);
@@ -104,6 +125,11 @@ mod tests {
             ..RequestRecord::of(Some(&fingerprint()))
         };
         assert!(matches!(inputs.fingerprint(), Err(StoredEntityMapError::InputsDigestLength(33))));
+        let window = RequestRecord {
+            window_digest: Some(vec![0; 16]),
+            ..RequestRecord::of(Some(&fingerprint()))
+        };
+        assert!(matches!(window.fingerprint(), Err(StoredEntityMapError::WindowDigestLength(16))));
     }
 
     #[test]
@@ -120,6 +146,11 @@ mod tests {
                 kind: Some(1),
                 query_digest: None,
                 inputs_digest: None,
+                window_digest: None,
+            },
+            RequestRecord {
+                window_digest: Some(vec![0; 32]),
+                ..RequestRecord::of(None)
             },
         ];
         for record in partial {

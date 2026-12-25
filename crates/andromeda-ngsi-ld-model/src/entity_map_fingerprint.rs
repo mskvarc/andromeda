@@ -10,6 +10,10 @@
 //! purge reuses a map without being one of the operations the clause names, so
 //! it is held to the first digest alone. The fingerprint is never a member of
 //! the clause 5.2.39 representation.
+//!
+//! The temporal query is excepted, so a third digest remembers it apart: no
+//! follow-up is refused for another one, but what it leaves out says nothing of
+//! the request the map stands for.
 
 /// The operation that created an `EntityMap` (clause 5.5.14 lists the four).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -35,6 +39,16 @@ pub enum RequestComparison {
     /// A different operation, whose parameters are not comparable: a
     /// retrieval under a map a query created carries no query filters.
     DifferentOperation,
+}
+
+/// How the temporal query of a follow-up relates to the one a map was created for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowComparison {
+    /// Both read the same time property over the same interval, or neither carries a
+    /// temporal query.
+    Same,
+    /// They read another one, or the map does not say which it was created for.
+    Another,
 }
 
 /// The bytes of each digest of a map's request record, a SHA-256 output.
@@ -90,14 +104,23 @@ pub struct RequestFingerprint {
     query: QueryFingerprint,
     /// The SHA-256 over the canonical record of the request's other inputs.
     inputs: [u8; REQUEST_DIGEST_BYTES],
+    /// The SHA-256 over the canonical record of the request's temporal query, `None`
+    /// for a request that carries none and for one whose window was not recorded.
+    window: Option<[u8; REQUEST_DIGEST_BYTES]>,
 }
 
 impl RequestFingerprint {
     /// A fingerprint of the request whose query is `query` and whose other
-    /// inputs digest to `inputs`.
+    /// inputs digest to `inputs`, without a temporal query.
     #[must_use]
     pub const fn new(query: QueryFingerprint, inputs: [u8; REQUEST_DIGEST_BYTES]) -> RequestFingerprint {
-        RequestFingerprint { query, inputs }
+        RequestFingerprint { query, inputs, window: None }
+    }
+
+    /// The fingerprint of the same request whose temporal query digests to `window`.
+    #[must_use]
+    pub const fn over_window(self, window: Option<[u8; REQUEST_DIGEST_BYTES]>) -> RequestFingerprint {
+        RequestFingerprint { window, ..self }
     }
 
     /// The operation that created the map.
@@ -118,7 +141,26 @@ impl RequestFingerprint {
         &self.inputs
     }
 
-    /// Compare a follow-up request's fingerprint with the creating one.
+    /// The SHA-256 over the canonical record of the request's temporal query, when it
+    /// is known to carry one.
+    #[must_use]
+    pub const fn window(&self) -> Option<&[u8; REQUEST_DIGEST_BYTES]> {
+        self.window.as_ref()
+    }
+
+    /// Compare the window this request reads with the one the request `created` read,
+    /// `None` for a map that records no request.
+    #[must_use]
+    pub fn compare_window(&self, created: Option<&RequestFingerprint>) -> WindowComparison {
+        if self.window == created.and_then(|created| created.window) {
+            WindowComparison::Same
+        } else {
+            WindowComparison::Another
+        }
+    }
+
+    /// Compare a follow-up request's fingerprint with the creating one, whatever
+    /// window each reads (clause 5.5.14).
     #[must_use]
     pub fn compare(&self, follow_up: &RequestFingerprint) -> RequestComparison {
         match self.query.compare(&follow_up.query) {

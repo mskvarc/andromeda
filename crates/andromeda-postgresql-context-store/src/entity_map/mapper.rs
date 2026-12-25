@@ -22,6 +22,9 @@ pub enum StoredEntityMapError {
     /// The control record's inputs digest is not 32 bytes.
     #[error("a stored entity map inputs digest is {0} bytes, not 32")]
     InputsDigestLength(usize),
+    /// The control record's window digest is not 32 bytes.
+    #[error("a stored entity map window digest is {0} bytes, not 32")]
+    WindowDigestLength(usize),
     /// The control record sets some of its request columns but not all of them.
     #[error("a stored entity map records only part of its creating request")]
     PartialRequestRecord,
@@ -137,7 +140,8 @@ mod tests {
                 &control(RequestRecord {
                     kind: Some(1),
                     query_digest: None,
-                    inputs_digest: None
+                    inputs_digest: None,
+                    window_digest: None
                 }),
                 Vec::new(),
                 Vec::new()

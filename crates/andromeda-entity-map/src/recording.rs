@@ -18,6 +18,7 @@ use crate::{
     service::EntityMapService,
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::entity_map_fingerprint::WindowComparison;
 use std::future::Future;
 
 /// Lists the entities this broker itself contributes to the map a read runs
@@ -100,8 +101,8 @@ impl EntityMapService {
     /// map's identifier (Table 6.5.3.1-1 `entityMap`).
     ///
     /// Clause 5.5.14: a reused map records the maps its sources answered with
-    /// and, when this page decided which entities match, sheds the ones it
-    /// found no longer matching (clause 4.3.6.7); a minted one names this
+    /// and, when this page decided which entities match over the window the map was
+    /// created for, sheds the ones it found no longer matching (clause 4.3.6.7); a minted one names this
     /// broker and every registration that returned an entity, each entity
     /// attributed to the sources that hold it (clause 5.2.39). A read under no
     /// map records nothing and names none.
@@ -122,10 +123,17 @@ impl EntityMapService {
         L: LocalMapEntities + Sync,
     {
         match map_use {
-            EntityMapUse::Reuse { map, considered } => {
+            EntityMapUse::Reuse { map, considered, window } => {
                 self.record_linked_maps(&map.id, linked_maps(&contributions))
                     .await
                     .map_err(RecordingFailure::Store)?;
+                // Clause 5.5.14 excepts the temporal query from what a follow-up
+                // repeats, so an entity without an instance in another window may
+                // still match the request the map stands for.
+                match window {
+                    WindowComparison::Same => {}
+                    WindowComparison::Another => return Ok(Some(map.id)),
+                }
                 // Clause 5.5.9.3: the entities of a reused map are rechecked
                 // while the page is prepared, and the ones that no longer fit
                 // the query leave the map instead of being offered to the pages
@@ -180,7 +188,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::{
         entity_map::EntityMap,
-        entity_map_fingerprint::{MapRequestKind, QueryFingerprint, RequestFingerprint},
+        entity_map_fingerprint::{MapRequestKind, QueryFingerprint, RequestFingerprint, WindowComparison},
     };
     use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written};
     use andromeda_ngsi_ld_request::query::selection_mut::SelectionMut;
@@ -302,6 +310,7 @@ mod tests {
         EntityMapUse::Reuse {
             map: Box::new(map),
             considered: ConsideredPart::Whole,
+            window: WindowComparison::Same,
         }
     }
 
@@ -464,6 +473,31 @@ mod tests {
         pretty_assertions::assert_eq!(stored.entity_ids().count(), 3);
         pretty_assertions::assert_eq!(stored.linked_map_for(&registration), Some(&linked));
         assert!(local.asked_for().is_empty(), "an undecided page lists nothing to recheck");
+        Ok(())
+    }
+
+    /// Clause 5.5.14 lets a temporal follow-up read another window. What it leaves
+    /// out has no instance there, which says nothing of the request the map stands
+    /// for, so the map keeps it, whoever decided the match.
+    #[tokio::test]
+    async fn a_page_over_another_window_sheds_nothing() -> Result<(), EntityMapError> {
+        for matches in [PageMatches::PerSource, PageMatches::Merged(Vec::new())] {
+            let service = service();
+            let map = map_of("urn:ngsi-ld:EntityMap:8", [identifier("urn:a"), identifier("urn:b")]);
+            service.store(&map).await?;
+            let map_use = EntityMapUse::Reuse {
+                map: Box::new(map),
+                considered: ConsideredPart::Whole,
+                window: WindowComparison::Another,
+            };
+
+            let local = Local::answering(Err("a page over another window lists nothing"));
+            let recorded = service.record_read(map_use, Vec::new(), &local, matches).await;
+            assert!(matches!(recorded, Ok(Some(_))));
+
+            let stored = service.retrieve(&identifier("urn:ngsi-ld:EntityMap:8")).await?;
+            pretty_assertions::assert_eq!(stored.entity_ids().count(), 2);
+        }
         Ok(())
     }
 

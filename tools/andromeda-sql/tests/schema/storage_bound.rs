@@ -40,7 +40,7 @@ const PROJECTED_URI_COLUMNS: [&str; 2] = ["value_uri", "value_long_uri"];
 const PROJECTED_URI_CONSTRAINTS: [&str; 2] = ["chk_ca_value_uri_length", "chk_ca_value_long_uri_length"];
 
 /// The digest columns of `entity_maps`, held to [`REQUEST_DIGEST_BYTES`].
-const ENTITY_MAP_DIGEST_COLUMNS: [&str; 2] = ["query_digest", "inputs_digest"];
+const ENTITY_MAP_DIGEST_COLUMNS: [&str; 3] = ["query_digest", "inputs_digest", "window_digest"];
 
 /// The version columns of `tenant_extension_versions`, held to
 /// [`EXTENSION_VERSION_BYTE_LIMIT`].

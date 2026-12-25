@@ -120,7 +120,7 @@ impl EntityMapService {
             Some(identifier) => Some(self.referenced(identifier).await?),
             None => None,
         };
-        let decided = EntityMapUse::decide(referenced, flag, || self.local_map(Vec::new(), lifetime, *fingerprint))?;
+        let decided = EntityMapUse::decide(referenced, flag, fingerprint, || self.local_map(Vec::new(), lifetime, *fingerprint))?;
         if let Some(map) = decided.reused() {
             EntityMapService::require_same_request(map, map.request_fingerprint.as_ref().map(|created| created.compare(fingerprint)))?;
         }

@@ -156,7 +156,7 @@ mod tests {
     use andromeda_entity_map::{considered_part::ConsideredPart, reuse::EntityMapUse};
     use andromeda_linked_retrieval::admission::TemporalJoin;
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-    use andromeda_ngsi_ld_model::{entity_map::EntityMap, query::body::Query};
+    use andromeda_ngsi_ld_model::{entity_map::EntityMap, entity_map_fingerprint::WindowComparison, query::body::Query};
     use andromeda_ngsi_ld_query::filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, language_targeting::LanguageTargeting};
     use andromeda_ngsi_ld_request::query::temporal::{admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
     use chrono::{TimeDelta, Utc};
@@ -173,6 +173,7 @@ mod tests {
         let mut map_use = EntityMapUse::Reuse {
             map: Box::new(map),
             considered: ConsideredPart::Whole,
+            window: WindowComparison::Same,
         };
         let admission = FilterAdmission {
             complexity: FilterComplexityLimits::PARSED,

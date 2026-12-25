@@ -86,6 +86,7 @@ pub(crate) async fn insert_map_row(connection: &mut PgConnection, map: &EntityMa
             EntityMaps::RequestKind,
             EntityMaps::QueryDigest,
             EntityMaps::InputsDigest,
+            EntityMaps::WindowDigest,
         ])
         .values([
             Expr::val(map.id.as_str()),
@@ -93,6 +94,7 @@ pub(crate) async fn insert_map_row(connection: &mut PgConnection, map: &EntityMa
             Expr::val(request.kind),
             Expr::val(request.query_digest),
             Expr::val(request.inputs_digest),
+            Expr::val(request.window_digest),
         ])
         .map_err(|error| persistence_error::<EntityMapError>(error))?;
     insert
@@ -110,6 +112,7 @@ pub(crate) async fn read_live_control(pool: &PgPool, id: &Identifier) -> Result<
         .column((EntityMaps::Table, EntityMaps::RequestKind))
         .column((EntityMaps::Table, EntityMaps::QueryDigest))
         .column((EntityMaps::Table, EntityMaps::InputsDigest))
+        .column((EntityMaps::Table, EntityMaps::WindowDigest))
         .from(EntityMaps::Table)
         .and_where(Expr::col((EntityMaps::Table, EntityMaps::Id)).eq(id.as_str()))
         .and_where(live())
@@ -131,6 +134,9 @@ pub(crate) async fn read_live_control(pool: &PgPool, id: &Identifier) -> Result<
                     .map_err(|error| persistence_error::<EntityMapError>(error))?,
                 inputs_digest: row
                     .try_get::<Option<Vec<u8>>, _>("inputs_digest")
+                    .map_err(|error| persistence_error::<EntityMapError>(error))?,
+                window_digest: row
+                    .try_get::<Option<Vec<u8>>, _>("window_digest")
                     .map_err(|error| persistence_error::<EntityMapError>(error))?,
             },
         })

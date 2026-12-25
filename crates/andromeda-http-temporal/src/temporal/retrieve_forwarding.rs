@@ -121,9 +121,11 @@ pub(crate) async fn resolve_retrieve_map(
         .expand_attribute_names(params.attrs.as_deref().unwrap_or_default(), context, AttrsAdmission::ReifiedScopeAdmitted)
         .await
         .with_instance(instance)?;
+    let window = params.window().map_err(TemporalError::from).with_instance(instance)?;
     let fingerprint = under_follow_up_context(context, |context| {
         fingerprint_of(FingerprintedRequest::RetrieveTemporal {
             attrs: &attrs,
+            window,
             inputs: &FollowUpInputs::of_temporal(params, context),
         })
     })

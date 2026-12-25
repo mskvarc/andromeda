@@ -12,8 +12,9 @@
 //! as [`FollowUpInputs`] records them. The identifiers and `idPattern` (both a
 //! specification of Entity identifiers, so a source holding a map may be asked
 //! for one mapped id where its map was created for a pattern),
-//! `limit`/`offset`/`count`, the temporal window and every representation
-//! parameter are part of neither. Types are compared as the IRIs they expand
+//! `limit`/`offset`/`count` and every representation parameter are part of
+//! neither. Nor is the temporal window, which a third digest remembers apart: a
+//! follow-up over another one is answered, and takes no entity out of the map. Types are compared as the IRIs they expand
 //! to, so a compact name that expands to another IRI under another `@context`
 //! is another selector.
 //!
@@ -27,13 +28,14 @@
 //! names, so it is held to the first digest alone ([`purge_fingerprint_of`]).
 
 use crate::{entity_map_invariant::EntityMapInvariant, error::EntityMapError};
-use andromeda_ngsi_ld_model::entity_map_fingerprint::{MapRequestKind, QueryFingerprint, RequestFingerprint};
+use andromeda_ngsi_ld_lexicon::time::rendering::instant_text;
+use andromeda_ngsi_ld_model::entity_map_fingerprint::{MapRequestKind, QueryFingerprint, REQUEST_DIGEST_BYTES, RequestFingerprint};
 use andromeda_ngsi_ld_query::{
     entity_selection::EntitySelection,
     filter::reading::filter_reading::FilterReading,
     name_stage::Expanded,
     query_identity::{IdentifierScope, QueryIdentity},
-    temporal::compiled::CompiledTemporalQuery,
+    temporal::{compiled::CompiledTemporalQuery, window::TemporalWindow},
     type_selection::TypeSelection,
 };
 use andromeda_ngsi_ld_request::follow_up_inputs::FollowUpInputs;
@@ -77,39 +79,63 @@ pub enum FingerprintedRequest<'a> {
     RetrieveTemporal {
         /// The expanded attribute list.
         attrs: &'a [IriBuf],
+        /// The window the request reads.
+        window: TemporalWindow,
         /// Every other input of the request.
         inputs: &'a FollowUpInputs<'a>,
     },
 }
 
-/// The digests of a request's compiled query and of its other inputs, tagged
-/// with its operation.
+/// The digests of a request's compiled query, of its other inputs and of its
+/// temporal query, tagged with its operation.
 ///
 /// # Errors
 ///
 /// An identity or a record of inputs that cannot be written as bytes, which is
 /// an invariant violation of a value the request boundary already validated.
 pub fn fingerprint_of(request: FingerprintedRequest<'_>) -> Result<RequestFingerprint, EntityMapError> {
-    let (kind, identity, inputs) = match request {
+    let (kind, identity, inputs, window) = match request {
         FingerprintedRequest::QueryEntities { selection, csf, inputs } => (
             MapRequestKind::QueryEntities,
             QueryIdentity::of(selection, csf, IdentifierScope::Excepted),
             inputs,
+            None,
         ),
         FingerprintedRequest::QueryTemporal { query, csf, inputs } => (
             MapRequestKind::QueryTemporal,
             QueryIdentity::of_temporal(query, csf, IdentifierScope::Excepted),
             inputs,
+            Some(TemporalWindow {
+                interval: query.filtered_interval(),
+                timeproperty: query.window.timeproperty,
+            }),
         ),
         FingerprintedRequest::RetrieveEntity { entity_type, attrs, inputs } => {
-            (MapRequestKind::RetrieveEntity, QueryIdentity::of_retrieval(entity_type, attrs), inputs)
+            (MapRequestKind::RetrieveEntity, QueryIdentity::of_retrieval(entity_type, attrs), inputs, None)
         }
-        FingerprintedRequest::RetrieveTemporal { attrs, inputs } => (MapRequestKind::RetrieveTemporal, QueryIdentity::of_retrieval(None, attrs), inputs),
+        FingerprintedRequest::RetrieveTemporal { attrs, window, inputs } => {
+            (MapRequestKind::RetrieveTemporal, QueryIdentity::of_retrieval(None, attrs), inputs, Some(window))
+        }
     };
     let record = inputs
         .record()
         .map_err(|error| EntityMapError::from(EntityMapInvariant::FollowUpInputsUnwritable(error)))?;
-    Ok(RequestFingerprint::new(query_fingerprint(kind, &identity)?, Sha256::digest(record).into()))
+    Ok(RequestFingerprint::new(query_fingerprint(kind, &identity)?, Sha256::digest(record).into()).over_window(window.map(window_digest)))
+}
+
+/// The digest of the temporal query that reads `window`: its time property,
+/// `timerel`, `timeAt` and `endTimeAt`, a line each, the last three empty where the
+/// request leaves them out. An instant has the one spelling the broker gives it, so
+/// two a client spells differently are the same.
+fn window_digest(window: TemporalWindow) -> [u8; REQUEST_DIGEST_BYTES] {
+    let (timerel, time_at, end_time_at) = window.interval.parts();
+    let record = [
+        window.timeproperty.to_string(),
+        timerel.map_or_default(|timerel| timerel.to_string()),
+        time_at.map_or_default(instant_text),
+        end_time_at.map_or_default(instant_text),
+    ];
+    Sha256::digest(record.join("\n")).into()
 }
 
 /// The digest of the Query Entities a purge runs (clause 5.6.21.4), which is
@@ -140,9 +166,9 @@ mod tests {
         fingerprint::{FingerprintedRequest, fingerprint_of, purge_fingerprint_of},
     };
     use andromeda_ngsi_ld_geometry::{geo_rel::GeoRel, geometry::Geometry};
-    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, temporal_format::TemporalFormat, time_prop::TimeProp};
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, temporal_format::TemporalFormat};
     use andromeda_ngsi_ld_model::{
-        entity_map_fingerprint::{MapRequestKind, QueryFingerprint, RequestComparison, RequestFingerprint},
+        entity_map_fingerprint::{MapRequestKind, QueryFingerprint, RequestComparison, RequestFingerprint, WindowComparison},
         query::body::Query,
     };
     use andromeda_ngsi_ld_query::{
@@ -155,12 +181,7 @@ mod tests {
         namespace_expander::{EXAMPLE_NAMESPACE, NamespaceExpander},
         projection::attrs_selection::{AttrsAdmission, expand_attrs_admitted},
         scope::scope_query::ScopeQuery,
-        temporal::{
-            compiled::CompiledTemporalQuery,
-            instance_selection::InstanceSelection,
-            representation::Representation,
-            window::{TemporalWindow, TimeInterval},
-        },
+        temporal::{compiled::CompiledTemporalQuery, instance_selection::InstanceSelection, representation::Representation},
         type_selection::expansion::expand_type_selection,
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
@@ -170,6 +191,7 @@ mod tests {
         query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters},
     };
     use iri_rs::iri;
+    use sha2::{Digest, Sha256};
     use std::mem;
 
     /// An expander mapping every compact name to `https://other.example/`.
@@ -201,18 +223,13 @@ mod tests {
             .build()
     }
 
-    /// The temporal query `selection` compiles to, its `attrs` held by its
-    /// instance selection, as the temporal compilation holds them.
-    fn temporal(mut selection: EntitySelection) -> CompiledTemporalQuery {
+    /// The temporal query `selection` compiles to over the window of `params`, its
+    /// `attrs` held by its instance selection, as the temporal compilation holds them.
+    fn temporal(mut selection: EntitySelection, params: &TemporalQueryParameters) -> CompiledTemporalQuery {
         let attrs = mem::take(&mut selection.attrs);
         CompiledTemporalQuery::builder()
             .entities(selection)
-            .window(
-                TemporalWindow::builder()
-                    .timeproperty(TimeProp::Observed)
-                    .interval(TimeInterval::After("2020-01-01T00:00:00Z".parse().expect("an instant")))
-                    .build(),
-            )
+            .window(params.window().expect("a valid window"))
             .instances(InstanceSelection::builder().attr_filter(attrs).build())
             .representation(
                 Representation::builder()
@@ -273,7 +290,7 @@ mod tests {
         )
         .await;
         fingerprint_of(FingerprintedRequest::QueryTemporal {
-            query: &temporal(selection),
+            query: &temporal(selection, &params),
             csf: None,
             inputs: &FollowUpInputs::of_temporal(&params, ContextReference::new(CONTEXT)),
         })
@@ -320,7 +337,7 @@ mod tests {
         let params = TemporalQueryParameters::try_from(query).expect("a valid test fixture");
         let selection = compiled(&params.selectors(), None, None, None, &EXAMPLE_NAMESPACE).await;
         fingerprint_of(FingerprintedRequest::QueryTemporal {
-            query: &temporal(selection),
+            query: &temporal(selection, &params),
             csf: None,
             inputs: &FollowUpInputs::of_temporal(&params, ContextReference::new(CONTEXT)),
         })
@@ -504,6 +521,39 @@ mod tests {
             created.compare(&temporal_query("type=Vehicle&q=speed%3E1&timerel=before&timeAt=2030-01-01T00:00:00Z").await?),
             RequestComparison::Changed
         );
+        Ok(())
+    }
+
+    /// Clause 4.11: the window of a temporal query is its time property and the
+    /// interval `timerel`, `timeAt` and `endTimeAt` make, whatever its instants are
+    /// spelled like and however many instances are asked for.
+    #[tokio::test]
+    async fn a_window_is_its_time_property_and_its_instants() -> Result<(), EntityMapError> {
+        let after = "type=Vehicle&timerel=after&timeAt=2020-01-01T00:00:00Z";
+        let created = temporal_query(after).await?;
+        for (follow_up, expected) in [
+            (after, WindowComparison::Same),
+            (
+                "type=Vehicle&timerel=after&timeAt=2020-01-01T00:00:00.000Z&timeproperty=observedAt",
+                WindowComparison::Same,
+            ),
+            ("type=Vehicle&timerel=after&timeAt=2020-01-01T00:00:00Z&lastN=2&limit=1", WindowComparison::Same),
+            ("type=Vehicle&timerel=after&timeAt=2020-01-01T00:00:00.001Z", WindowComparison::Another),
+            ("type=Vehicle&timerel=before&timeAt=2020-01-01T00:00:00Z", WindowComparison::Another),
+            (
+                "type=Vehicle&timerel=after&timeAt=2020-01-01T00:00:00Z&timeproperty=modifiedAt",
+                WindowComparison::Another,
+            ),
+            (
+                "type=Vehicle&timerel=between&timeAt=2020-01-01T00:00:00Z&endTimeAt=2021-01-01T00:00:00Z",
+                WindowComparison::Another,
+            ),
+        ] {
+            pretty_assertions::assert_eq!(temporal_query(follow_up).await?.compare_window(Some(&created)), expected, "{follow_up}");
+        }
+        let digest: [u8; 32] = Sha256::digest(b"observedAt\nafter\n2020-01-01T00:00:00Z\n").into();
+        pretty_assertions::assert_eq!(created.window(), Some(&digest));
+        pretty_assertions::assert_eq!(entity_query("type=Vehicle").await?.window(), None);
         Ok(())
     }
 

@@ -30,6 +30,9 @@ pub enum EntityMaps {
     /// that clause 5.5.14 holds a follow-up to; NULL exactly when
     /// `request_kind` is.
     InputsDigest,
+    /// The 32-byte SHA-256 digest of the creating request's temporal query; NULL
+    /// for a request without one and where it was not recorded.
+    WindowDigest,
 }
 
 /// The `entity_map_entries` table - one (entity, source) pair per row.
@@ -75,6 +78,7 @@ mod tests {
         assert_eq!(EntityMaps::RequestKind.to_string(), "request_kind");
         assert_eq!(EntityMaps::QueryDigest.to_string(), "query_digest");
         assert_eq!(EntityMaps::InputsDigest.to_string(), "inputs_digest");
+        assert_eq!(EntityMaps::WindowDigest.to_string(), "window_digest");
         assert_eq!(EntityMapEntries::Table.to_string(), "entity_map_entries");
         assert_eq!(EntityMapEntries::EntityId.to_string(), "entity_id");
         assert_eq!(EntityMapLinks::Table.to_string(), "entity_map_links");
