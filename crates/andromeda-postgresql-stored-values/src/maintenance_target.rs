@@ -15,9 +15,9 @@ compact_code_registry! {
     /// is a target of its own too, labelled with the heap's name and a
     /// `_repack` suffix.
     MaintenanceTargetCode {
-        frozen_at: (1, 1, 1),
-        frozen_prefix: 55,
-        frozen_digest: 0x3fa9_82f9_158a_fe4d,
+        frozen_at: (1, 1, 2),
+        frozen_prefix: 58,
+        frozen_digest: 0x2e4d_57ce_6141_69ea,
         codes: {
             /// The current attributes' grain primary key index.
             PkCaGrain = 1, "pk_ca_grain";

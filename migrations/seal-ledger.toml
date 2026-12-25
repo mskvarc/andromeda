@@ -300,3 +300,111 @@ sha256 = "ab337fbe4e666d170d9455c2691ff6f3cb1781e7edc5bc3654a9565f39d3ece5"
 set = "branch"
 name = "0058_value_object_instances_by_attribute.sql"
 sha256 = "cf98ecd5e3e9cfcbd33bc8ee53870cb82f47809615c9ed8c245fbe60a922a3c0"
+
+[[release]]
+version = "v1.1.2"
+
+[[release.migration]]
+set = "branch"
+name = "0059_instance_writes_checked_for_new_entities.sql"
+sha256 = "8450dbeb1056f5acbe12a5d38f8a0a71cb4381bae41e38d006925889d8491cd6"
+
+[[release.migration]]
+set = "tenant"
+name = "0060_instance_writes_checked_for_new_attribute_names.sql"
+sha256 = "7dac27eb465dc7cd542a680ddccb0e72b0b9d384f85c1c5b9d0ee67248178a5e"
+
+[[release.migration]]
+set = "branch"
+name = "0061_entity_location_rows.sql"
+sha256 = "24ede864bd130be5f836e64a4e6d782abc77cf7b0d3b69bd3a054b58dfcdbaef"
+
+[[release.migration]]
+set = "branch"
+name = "0062_hoisted_geometry_checks_validated.sql"
+sha256 = "1bbde0420b006a38bebe26765b0737728260a92e355cf4ff0ebb7493b16f6aab"
+
+[[release.migration]]
+set = "platform"
+name = "0063_entity_location_maintenance_targets.sql"
+sha256 = "b79e8f7fbbf460c00999658368aa89e30c3146ff9cdf6fb83ae0bfc969e1d989"
+
+[[release.migration]]
+set = "platform"
+name = "0064_entity_location_maintenance_targets_validated.sql"
+sha256 = "38556e4b330b1e63b712d7eec34d2ab2a272ccde0bd2064bed0bbc84c3529799"
+
+[[release.migration]]
+set = "branch"
+name = "0065_current_attribute_ordinal_ceiling.sql"
+sha256 = "af95a88c98f24adb2a854b12401fb88f49a5f19e174b3190b4887a73f429511d"
+
+[[release.migration]]
+set = "branch"
+name = "0066_current_attribute_ordinal_ceiling_validated.sql"
+sha256 = "2be5026d04424fe8be5c7fdb0d6d4a6e6f3bb810d8197d8f07c6106661498e14"
+
+[[release.migration]]
+set = "tenant"
+name = "0067_registration_geometry_members.sql"
+sha256 = "b764aed5ac0a52a4b085d2293af514060fde6747279103a05cf08705febe8dd8"
+
+[[release.migration]]
+set = "tenant"
+name = "0068_registration_geometry_members_validated.sql"
+sha256 = "b762ad3e4cbf95125ef83de580b7acfab168e1117713686f769ea9e4bfb98554"
+
+[[release.migration]]
+set = "tenant"
+name = "0069_encoded_geometry_conversion.sql"
+sha256 = "bf31a594221c6df61ac6e95f1d8162889a73841dd5c35720aac4cfb20ada576a"
+
+[[release.migration]]
+set = "branch"
+name = "0070_encoded_geometry_conversion_in_branch_rows.sql"
+sha256 = "257ee44cf6c577b726746243b947561082dceb1ac8413ddecc0ab54f9610a42d"
+
+[[release.migration]]
+set = "tenant"
+name = "0071_encoded_geometry_conversion_dropped.sql"
+sha256 = "859ff9577773466fa81a5fc8447e554c5013d1e6e6450b25ae8b5a55ea682692"
+
+[[release.migration]]
+set = "tenant"
+name = "0072_registration_and_snapshot_periods.sql"
+sha256 = "a776610c15b05a4b1e7688796aa97a78324aab7688f2dca85912be09766d76a4"
+
+[[release.migration]]
+set = "tenant"
+name = "0073_registration_and_snapshot_periods_validated.sql"
+sha256 = "8aae46db58d139346d18223c01cd4eeb630645598732a264a23208f7d80df8fe"
+
+[[release.migration]]
+set = "tenant"
+name = "0074_literal_datatype_conversion.sql"
+sha256 = "2cfa980b61bf5f77d470441e7200d846e8cad4a534bcd588897851124a83fc57"
+
+[[release.migration]]
+set = "branch"
+name = "0075_literal_datatype_conversion_in_branch_rows.sql"
+sha256 = "7c44fe819ff56ef28351a9a48036bd1fd1781ff3d3e7b5ee9369091fa54cb795"
+
+[[release.migration]]
+set = "tenant"
+name = "0076_literal_datatype_conversion_dropped.sql"
+sha256 = "729a70b26dd737aa56a138b48d10151fcb81915b1e11f98fd445041387026588"
+
+[[release.migration]]
+set = "tenant"
+name = "0077_subscription_placement_terms.sql"
+sha256 = "4b20fed0ac929a138c53684c4e063e2cd7bde8f5a2759b013f0829eaab60a76f"
+
+[[release.migration]]
+set = "tenant"
+name = "0078_entity_map_temporal_windows.sql"
+sha256 = "bee4500e8259f20600fb88452e2277cc6972675a3949dc2b2bb707901b979ff1"
+
+[[release.migration]]
+set = "tenant"
+name = "0079_entity_map_temporal_windows_validated.sql"
+sha256 = "3c38b936df9fd933640159f1566d74e4c7fc7d15f25bac1fc28e5a4d5d88040b"
