@@ -191,7 +191,6 @@ impl FederationService {
             if targets.is_empty() {
                 return Ok(ForwardReadOutcome::empty());
             }
-            let matched = targets.len();
             let answers = self
                 .fan_out_walk::<ReceivedAnswer>(
                     targets,
@@ -208,7 +207,7 @@ impl FederationService {
                     budget,
                 )
                 .await?;
-            Ok(self.answered_states(read_outcome(answers, matched)).await)
+            Ok(self.answered_states(read_outcome(answers)).await)
         }
         .await;
         timer.finish_result(&result);
@@ -329,7 +328,6 @@ impl FederationService {
             if targets.is_empty() {
                 return Ok(ForwardReadOutcome::empty());
             }
-            let matched = targets.len();
             let shape = shape_of(client_query);
             let answers = self
                 .fan_out_read(
@@ -347,7 +345,7 @@ impl FederationService {
                     },
                 )
                 .await;
-            let mut outcome = self.answered_states(read_outcome(answers, matched)).await;
+            let mut outcome = self.answered_states(read_outcome(answers)).await;
             for answer in &mut outcome.results {
                 settle(shape, entity_id, answer);
             }

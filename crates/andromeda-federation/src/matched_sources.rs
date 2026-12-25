@@ -11,7 +11,8 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 /// any one answer.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct MatchedSources {
-    /// How many registrations matched and were (or would have been) contacted.
+    /// How many registrations that hold data of their own matched, however many reads
+    /// each was (or would have been) sent.
     pub registrations: usize,
     /// The error status of the one exclusive or redirect registration that
     /// holds all the data, when it declined the request in a way Table

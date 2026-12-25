@@ -10,10 +10,8 @@ use crate::{
     FederationService,
     error::FederationError,
     expanded_registration_filters::ExpandedRegistrationFilters,
-    forwarded_query::client_query::ClientQuery,
+    forwarded_query::{client_query::ClientQuery, purge_selection::PurgeSelection},
     forwarded_write::PlannedWrite,
-    forwarding_context::BodyPresence,
-    forwarding_url::forwarding_url,
     multi_status_body::MultiStatusBody,
     operation::ForwardingOperation,
     outcome::{ForwardedWriteOutcome, ForwardedWriteResult},
@@ -24,6 +22,7 @@ use crate::{
     term_resolver::TermResolver,
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_fan_out::bounded::fan_out_unordered;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
@@ -32,6 +31,7 @@ use andromeda_ngsi_ld_model::{
 };
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
+use futures::StreamExt;
 use std::slice;
 use tracing::debug;
 use url::form_urlencoded;
@@ -68,44 +68,31 @@ pub struct ForwardPurgeRequest<'a> {
     pub triggering: TriggeringRequest<'a>,
 }
 
-/// What one registration answered to a forwarded purge.
+/// What one purge forwarded to a registration came to. A registration is sent several
+/// where its entries narrow the types to different identifiers, or where the names of
+/// its entities fit no URL together.
 pub struct ForwardedPurgeResult {
     /// The forwarding attempt.
     pub result: ForwardedWriteResult,
-    /// The entities a failure of this registration is reported against
-    /// (Table 5.2.17-1 needs an `entityId` per error): the locally selected
-    /// identifiers the registration covers, else the identifiers its
-    /// information names, else the registration itself.
+    /// The entities a failure of this purge is reported against (Table 5.2.17-1
+    /// needs an `entityId` per error): the ones it asked for, as far as they are
+    /// known here, else its registration.
     pub reported_ids: Vec<Identifier>,
 }
 
-/// The client's query without the `local` parameter.
-fn forwarded_query_string(query_string: &str) -> String {
+/// The parameters of the client's query that every source is sent alike: all but
+/// `local`, which binds this broker's own forwarding decision (clause 6.3.18), and
+/// the `id`, `idPattern` and `type` its registration narrows.
+fn unnarrowed_parameters(query_string: &str) -> String {
+    let is_kept = |name: &str| !matches!(name, "local" | "id" | "idPattern" | "type");
     let mut serializer = form_urlencoded::Serializer::new(String::new());
-    serializer.extend_pairs(form_urlencoded::parse(query_string.as_bytes()).filter(|(name, _)| name != "local"));
+    serializer.extend_pairs(form_urlencoded::parse(query_string.as_bytes()).filter(|(name, _)| is_kept(name)));
     serializer.finish()
 }
 
-/// The client's query with `local` and its own `id` dropped and the map-narrowed
-/// identifiers put in their place (clause 5.5.14).
-///
-/// Under a referenced Entity Map the local phase was held to the intersection of
-/// the client's identifiers and the map's (clause 5.5.14), so the forwarded
-/// DELETE must carry that same narrowed set rather than the client's verbatim
-/// list; the other filters (`type`, `q`, `attrs`, `drop`/`keep`) travel
-/// unchanged so each source purges exactly what the map fixed.
-fn narrowed_query_string(query_string: &str, narrowed_ids: Option<&[Identifier]>) -> String {
-    let mut serializer = form_urlencoded::Serializer::new(String::new());
-    serializer.extend_pairs(form_urlencoded::parse(query_string.as_bytes()).filter(|(name, _)| name != "local" && name != "id"));
-    if let Some(ids) = narrowed_ids.filter(|ids| !ids.is_empty()) {
-        serializer.append_pair("id", &ids.iter().map(Identifier::as_str).collect::<Vec<_>>().join(","));
-    }
-    serializer.finish()
-}
-
-/// The identifiers a registration's purge failure is reported against.
-fn reported_ids(csr: &ContextSourceRegistration, local_ids: &[Identifier]) -> Vec<Identifier> {
-    let covered = local_ids
+/// Those of `local_ids` that `csr` covers.
+fn covered_ids(csr: &ContextSourceRegistration, local_ids: &[Identifier]) -> Vec<Identifier> {
+    local_ids
         .iter()
         .filter(|id| {
             let entity = EntitySpecification::of_entity(&[], id);
@@ -116,7 +103,12 @@ fn reported_ids(csr: &ContextSourceRegistration, local_ids: &[Identifier]) -> Ve
             .covers(csr)
         })
         .cloned()
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+/// The identifiers a failure to purge anything of `csr` is reported against: the
+/// locally selected ones it covers, else the ones its information names, else its own.
+fn reported_ids(csr: &ContextSourceRegistration, covered: Vec<Identifier>) -> Vec<Identifier> {
     if !covered.is_empty() {
         return covered;
     }
@@ -151,6 +143,11 @@ impl FederationService {
             debug!("Loop detected in Via header chain, skipping purge forwarding");
             return Ok(Vec::new());
         }
+        // Clause 5.5.14: a map fixes the entities to be considered, so a purge under
+        // one that names none of them has nothing to ask a source for.
+        if request.entity_map.referenced().is_some() && request.query.id.as_deref().is_none_or(<[Identifier]>::is_empty) {
+            return Ok(Vec::new());
+        }
         let resolver = TermResolver::new(&self.engine, request.context);
         let client_query = ClientQuery::EntityQuery(request.query);
         // Clause 5.5.14 (and clause 5.12, last paragraph): a referenced map fixes
@@ -177,44 +174,39 @@ impl FederationService {
                 },
             )
             .await?;
-        let query_string = match request.entity_map.referenced() {
-            Some(_) => narrowed_query_string(request.query_string, request.query.id.as_deref()),
-            None => forwarded_query_string(request.query_string),
-        };
+        let rest = unnarrowed_parameters(request.query_string);
 
         let mut results = Vec::new();
         let mut planned = Vec::new();
-        let mut reported = Vec::new();
         for csr in csrs {
-            let ids = reported_ids(&csr, request.local_ids);
+            let covered = covered_ids(&csr, request.local_ids);
             if ForwardingOperation::PurgeEntity.matches(&csr) {
-                // Clause 4.3.6.6: the purge selection's names are spelled in the
-                // registration's forwarding context.
-                let url = match self
-                    .spelled_query_string(&csr, request.context, &resolver, &query_string, BodyPresence::Absent)
-                    .await
-                {
-                    Ok(spelled) => forwarding_url(csr.access.endpoint.url(), &["entities"], Some(&spelled)),
-                    Err(error) => Err(error),
-                };
                 // Clause 5.5.14: the source is told the map it is linked to under
                 // the map in use, so it joins the same unitary sequence the query
                 // that built the map did.
                 let linked_map = request.entity_map.location_for(&csr.id).cloned();
-                reported.push((csr.id.clone(), ids)); // clone: the report is keyed by the registration the write contacts
-                planned.push(PlannedWrite {
-                    registration: csr,
+                let write = |url| PlannedWrite {
+                    registration: csr.clone(), // clone: one write for each purge the registration is sent
                     url,
                     method: reqwest::Method::DELETE,
                     body: None,
                     attributes: Vec::new(),
                     context: request.context,
                     triggering: request.triggering,
-                    linked_map,
+                    linked_map: linked_map.clone(), // clone: every write names the map
                     multi_status: MultiStatusBody::of(ForwardingOperation::PurgeEntity),
-                });
+                };
+                match self.purges(&csr, client_query, request.context, &resolver, &rest).await {
+                    Ok(purges) => {
+                        let (urls, selections): (Vec<_>, Vec<_>) = purges.into_iter().unzip();
+                        let reported = PurgeSelection::reported_ids(&selections, &covered, &csr.id);
+                        planned.extend(urls.into_iter().map(|url| write(Ok(url))).zip(reported));
+                    }
+                    Err(error) => planned.push((write(Err(error)), reported_ids(&csr, covered))),
+                }
             } else if is_proxied(&csr) {
                 let mode = proxied_mode(&csr);
+                let reported_ids = reported_ids(&csr, covered);
                 results.push(ForwardedPurgeResult {
                     result: ForwardedWriteResult {
                         registration_id: csr.id,
@@ -222,24 +214,24 @@ impl FederationService {
                         outcome: ForwardedWriteOutcome::NotAdvertised,
                         attributes: Vec::new(),
                     },
-                    reported_ids: ids,
+                    reported_ids,
                 });
             }
         }
-        for result in self.execute_writes(planned).await {
-            let reported_ids = reported
-                .iter()
-                .find(|(registration, _)| *registration == result.registration_id)
-                .map_or_default(|(_, ids)| ids.clone());
-            results.push(ForwardedPurgeResult { result, reported_ids });
-        }
+        let sent = fan_out_unordered(planned, self.csr_concurrency.get(), |(write, reported_ids)| async move {
+            ForwardedPurgeResult {
+                result: self.execute_write(write).await,
+                reported_ids,
+            }
+        });
+        results.extend(sent.collect::<Vec<_>>().await);
         Ok(results)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::provision_purge::{forwarded_query_string, narrowed_query_string, reported_ids};
+    use crate::provision_purge::{covered_ids, reported_ids, unnarrowed_parameters};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use sonic_rs::{Value, json};
@@ -263,35 +255,25 @@ mod tests {
         .expect("valid registration")
     }
 
+    /// The registration narrows `id`, `idPattern` and `type`, and `local` is this
+    /// broker's own; every other parameter travels as the client wrote it.
     #[test]
-    fn the_local_parameter_is_not_forwarded_and_the_rest_of_the_query_is() {
-        pretty_assertions::assert_eq!(forwarded_query_string("type=Vehicle&local=false&q=speed%3E5"), "type=Vehicle&q=speed%3E5");
-        pretty_assertions::assert_eq!(forwarded_query_string("local=true"), "");
-    }
-
-    /// Clause 5.5.14: under a referenced map the forwarded DELETE carries the
-    /// map-narrowed identifiers, not the client's verbatim `id`, while the other
-    /// filters travel unchanged.
-    #[test]
-    fn the_narrowed_identifiers_replace_the_clients_own() {
-        let narrowed = [uri("urn:ngsi-ld:Vehicle:1"), uri("urn:ngsi-ld:Vehicle:2")];
+    fn a_source_is_sent_every_parameter_its_registration_does_not_narrow() {
         pretty_assertions::assert_eq!(
-            narrowed_query_string("type=Vehicle&id=urn:ngsi-ld:Vehicle:9&local=false&q=speed%3E5", Some(&narrowed)),
-            "type=Vehicle&q=speed%3E5&id=urn%3Angsi-ld%3AVehicle%3A1%2Curn%3Angsi-ld%3AVehicle%3A2"
+            unnarrowed_parameters("type=Vehicle&id=urn:v:1&idPattern=urn:v:.*&local=false&q=speed%3E5&drop=speed&datasetId=urn:d:1"),
+            "q=speed%3E5&drop=speed&datasetId=urn%3Ad%3A1"
         );
-        // With no narrowed identifiers the client's `id` is still dropped: the
-        // map fixed the set and the peer scopes by the map it is told.
-        pretty_assertions::assert_eq!(narrowed_query_string("type=Vehicle&id=urn:ngsi-ld:Vehicle:9", None), "type=Vehicle");
+        pretty_assertions::assert_eq!(unnarrowed_parameters("local=true"), "");
     }
 
     #[test]
     fn a_failure_is_reported_against_the_covered_local_ids_then_the_declared_ids_then_the_registration() {
         let by_id = registration(&json!({"entities": [{"id": "urn:ngsi-ld:Vehicle:1", "type": "https://example.org/Vehicle"}]}));
         let local = [uri("urn:ngsi-ld:Vehicle:1"), uri("urn:ngsi-ld:Vehicle:2")];
-        pretty_assertions::assert_eq!(reported_ids(&by_id, &local), vec![uri("urn:ngsi-ld:Vehicle:1")]);
-        pretty_assertions::assert_eq!(reported_ids(&by_id, &[]), vec![uri("urn:ngsi-ld:Vehicle:1")]);
+        pretty_assertions::assert_eq!(reported_ids(&by_id, covered_ids(&by_id, &local)), vec![uri("urn:ngsi-ld:Vehicle:1")]);
+        pretty_assertions::assert_eq!(reported_ids(&by_id, covered_ids(&by_id, &[])), vec![uri("urn:ngsi-ld:Vehicle:1")]);
         let by_type = registration(&json!({"entities": [{"type": "https://example.org/Vehicle"}]}));
-        pretty_assertions::assert_eq!(reported_ids(&by_type, &[]), vec![uri("urn:ngsi-ld:csr:1")]);
-        pretty_assertions::assert_eq!(reported_ids(&by_type, &local), local.to_vec());
+        pretty_assertions::assert_eq!(reported_ids(&by_type, covered_ids(&by_type, &[])), vec![uri("urn:ngsi-ld:csr:1")]);
+        pretty_assertions::assert_eq!(reported_ids(&by_type, covered_ids(&by_type, &local)), local.to_vec());
     }
 }

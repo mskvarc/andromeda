@@ -8,8 +8,11 @@
 //! cannot tell that a registration triggered the request and so cannot enforce
 //! those constraints itself. Clause 4.3.6.3 makes each information block a
 //! self-contained coverage statement, so the narrowing is per block: one
-//! registration produces one forwarded query for each of its blocks that covers
+//! registration produces a forwarded query for each of its blocks that covers
 //! part of the request, never a single query carrying the union of every block.
+//! A block that narrows its types to different identifiers produces one for each
+//! such constraint, since clause 5.12 matches an entry of it by its own type
+//! together with its own `id` or `idPattern`.
 //! The `datasetId` is a member of the registration, so every block's query names
 //! the same ones. The rest of the client's parameters travel unchanged, except
 //! the filters that read attributes, which clauses 5.7.2.4 and 5.7.4.4 remove
@@ -31,31 +34,31 @@ use crate::{
     forwarded_names::ForwardedNames,
     forwarded_parameter::ForwardedParameter,
     forwarded_query::{
-        block_footprint::{AttrCoverage, BlockSelection, block_attrs, covered_type},
+        block_footprint::{AttrCoverage, BlockSelection},
         block_queries::BlockQueries,
-        client_query::{ClientQuery, TemporalTraversal},
+        client_query::ClientQuery,
         dataset_ids::dataset_ids_parameter,
+        registration_forwarding::RegistrationForwarding,
     },
     source_paging::{SourcePage, TemporalAnswer},
     source_walk::SOURCE_PAGE_SIZE,
     split_entities::SplitEntities,
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::{
-    registration::{ContextSourceRegistration, dataset_overlap::DatasetOverlap, info::RegistrationInfo},
-    registration_matching::entity_specification::EntitySpecification,
-};
-use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written};
+use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, dataset_overlap::DatasetOverlap, info::RegistrationInfo};
 use std::num::NonZeroU32;
 use url::form_urlencoded;
 
 pub mod block_footprint;
 pub(crate) mod block_queries;
 pub mod client_query;
+mod covered_types;
 pub(crate) mod dataset_ids;
 pub(crate) mod entity_map_creation;
 mod filter_parameters;
 pub(crate) mod id_chunks;
+pub(crate) mod purge_selection;
+mod registration_forwarding;
 mod temporal_parameters;
 
 /// The `options` token asking a source for its system-generated attributes
@@ -72,7 +75,7 @@ pub struct ForwardedQuery {
 }
 
 impl ForwardedQuery {
-    /// Narrow `client` to `registration`, one forwarded query per information
+    /// Narrow `client` to `registration`, the forwarded queries of every information
     /// block that covers part of the request; an empty result when no block
     /// covers any of the types, identifiers or attributes the client asked for,
     /// or when the registration lists none of the `datasetId`s the client named,
@@ -111,7 +114,7 @@ impl ForwardedQuery {
         let offered = |(_, block): &(usize, &RegistrationInfo)| answer.is_offered_by(block, client);
         for (place, block) in registration.coverage.information.iter().enumerate().filter(offered) {
             for selector in selectors.iter() {
-                if let Some(query) = forwarding.for_block(selector, block).await? {
+                for query in forwarding.for_block(selector, block).await? {
                     queries.push(query, place);
                 }
             }
@@ -180,7 +183,7 @@ impl ForwardedQuery {
         if let Some(entity_type) = selection.entity_type {
             self.push(ForwardedParameter::Type, entity_type.to_string());
         }
-        self.push_optional(ForwardedParameter::IdPattern, selection.id_pattern);
+        self.push_optional(ForwardedParameter::IdPattern, selection.id_pattern.as_ref().map(ToString::to_string));
     }
 
     /// Write the attribute list one block contributes, answering `false` when
@@ -227,169 +230,6 @@ impl ForwardedQuery {
                 held.iter().map(Identifier::as_str).collect::<Vec<_>>().join(","),
             );
         }
-    }
-}
-
-/// What every information block of one registration forwards alike: the
-/// client's query, the `datasetId`s the registration is asked for, and how its
-/// answer is paged and represented.
-struct RegistrationForwarding<'a, 'n> {
-    /// The client's query.
-    client: ClientQuery<'a>,
-    /// How the client's `datasetId`s meet the ones the registration lists
-    /// (clauses 4.3.6.1 and 5.12). Every block of the registration is asked
-    /// for the same ones, since the `datasetId` is a member of the
-    /// registration rather than of a block.
-    datasets: DatasetOverlap<'a>,
-    /// Whether a source is assumed to hold whole Entities.
-    split: SplitEntities,
-    /// The page a durable range consumer asks each source for.
-    source_page: Option<SourcePage>,
-    /// The representation a temporal source is asked for.
-    answer: TemporalAnswer,
-    /// The names spelled in the registration's forwarding context.
-    names: &'a ForwardedNames<'n>,
-}
-
-impl RegistrationForwarding<'_, '_> {
-    /// The part of one selector of the client's union (clause 5.2.33) that an
-    /// information block covers, or `None` when it covers none of the entities
-    /// that selector asked for (clause 4.3.6.3).
-    ///
-    /// # Errors
-    ///
-    /// Returns the errors of [`BlockSelection::of`].
-    async fn selection(&self, selector: &EntityConstraint<Written>, block: &RegistrationInfo) -> Result<Option<BlockSelection>, FederationError> {
-        BlockSelection::of(
-            block,
-            selector.named_ids(),
-            selector.id_pattern.as_ref(),
-            selector.type_selection.as_ref(),
-            self.names,
-        )
-        .await
-    }
-
-    /// The forwarded query one information block produces for one selector of
-    /// the client's union (clause 5.2.33), or `None` when the block covers none
-    /// of the entities or attributes that selector asked for (clause 4.3.6.3).
-    /// A retrieval has one selector and takes its entity from the operation.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FederationError::JsonLd`] when a client type or attribute
-    /// cannot be expanded against the request context.
-    async fn for_block(&self, selector: &EntityConstraint<Written>, block: &RegistrationInfo) -> Result<Option<ForwardedQuery>, FederationError> {
-        let mut query = ForwardedQuery::default();
-        match self.client {
-            ClientQuery::EntityQuery(params) => {
-                let Some(selection) = self.selection(selector, block).await? else {
-                    return Ok(None);
-                };
-                query.push_selection(selection);
-                query.push_source_page(self.source_page);
-                match self.split {
-                    SplitEntities::Complete => {
-                        if !query.push_block_attrs(block_attrs(block, params.attrs.as_deref(), self.names).await?) {
-                            return Ok(None);
-                        }
-                        query.push_q(params.q.as_ref(), params.json_keys.as_deref(), self.names).await?;
-                        query.push_q_join(params.q.as_ref(), params.join_level);
-                        query.push_geo(params.geo.0.as_ref(), self.names).await?;
-                        query.push_optional(ForwardedParameter::ScopeQ, params.scope_q.as_ref().map(ToString::to_string));
-                    }
-                    // Clause 5.7.2.4: the client's attribute filter is applied to
-                    // the aggregated entities, never by a source holding a part.
-                    // The block's declared attribute names are a registration
-                    // constraint, not a client filter, so they still travel.
-                    SplitEntities::Split => {
-                        if !query.push_block_attrs(block_attrs(block, None, self.names).await?) {
-                            return Ok(None);
-                        }
-                    }
-                }
-                query.push_csf(params.csf.as_ref(), self.names).await?;
-                query.push_dataset_ids(self.datasets);
-                query.push_system_attributes();
-            }
-            ClientQuery::EntityRetrieve { id, params } => {
-                // The entity is named by the caller; the block contributes only
-                // its attribute constraint, and only when it covers the entity.
-                if !EntitySpecification::of_entity(&[], id).matches_entity_axis(block) {
-                    return Ok(None);
-                }
-                // Clause 5.7.1.4: where the client specified a type, the target
-                // is the entity whose id "and, where specified type, is
-                // equivalent", so a block covering none of the selected types
-                // does not hold it, and the source is told the part it covers.
-                if let Some(entity_type) = params.entity_type.as_ref() {
-                    let Some(covered) = covered_type(entity_type, block, self.names).await? else {
-                        return Ok(None);
-                    };
-                    query.push(ForwardedParameter::Type, covered.to_string());
-                }
-                if !query.push_block_attrs(block_attrs(block, params.attrs.as_deref(), self.names).await?) {
-                    return Ok(None);
-                }
-                query.push_dataset_ids(self.datasets);
-                query.push_system_attributes();
-                query.push_traversal(params.join.map(|join| join.to_string()), params.join_level, params.contained_by.as_deref());
-            }
-            ClientQuery::TemporalQuery(params) => {
-                let Some(selection) = self.selection(selector, block).await? else {
-                    return Ok(None);
-                };
-                query.push_selection(selection);
-                query.push_source_page(self.source_page);
-                match self.split {
-                    SplitEntities::Complete => {
-                        if !query.push_block_attrs(block_attrs(block, params.attrs.as_deref(), self.names).await?) {
-                            return Ok(None);
-                        }
-                        query.push_q(params.q.as_ref(), params.json_keys.as_deref(), self.names).await?;
-                        query.push_temporal_q_join(params.q.as_ref());
-                        query.push_geo(params.geo.0.as_ref(), self.names).await?;
-                        query.push_optional(ForwardedParameter::ScopeQ, params.scope_q.as_ref().map(ToString::to_string));
-                    }
-                    // Clause 5.7.4.4: as for entities, the attribute-reading
-                    // filters wait for the aggregation; the block's declared
-                    // attribute names still travel as a registration constraint.
-                    SplitEntities::Split => {
-                        if !query.push_block_attrs(block_attrs(block, None, self.names).await?) {
-                            return Ok(None);
-                        }
-                    }
-                }
-                query.push_csf(params.csf.as_ref(), self.names).await?;
-                query.push_dataset_ids(self.datasets);
-                query.push_temporal_parameters(params, self.answer);
-            }
-            ClientQuery::TemporalRetrieve { id, params, traversal } => {
-                // Table 6.19.3.1-1: the entity is named by the path and one
-                // history is no collection clause 4.12 pages, so the block
-                // contributes neither a selection nor a page, only its
-                // attribute constraint, and only when it covers the entity.
-                if !EntitySpecification::of_entity(&[], id).matches_entity_axis(block) {
-                    return Ok(None);
-                }
-                if !query.push_block_attrs(block_attrs(block, params.attrs.as_deref(), self.names).await?) {
-                    return Ok(None);
-                }
-                query.push_dataset_ids(self.datasets);
-                query.push_temporal_parameters(params, self.answer);
-                // Clause 4.5.23: only a continuation asks its holder to walk
-                // Linked Entities; a client's own retrieval has them walked
-                // here, and a holder not serving the extension refuses the
-                // parameters.
-                match traversal {
-                    TemporalTraversal::Continued => {
-                        query.push_traversal(params.join.map(|join| join.to_string()), params.join_level, params.contained_by.as_deref());
-                    }
-                    TemporalTraversal::WalkedHere => {}
-                }
-            }
-        }
-        Ok(Some(query))
     }
 }
 
@@ -521,6 +361,7 @@ mod tests {
 
     const VEHICLE: &str = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
     const DEVICE: &str = "https://uri.etsi.org/ngsi-ld/default-context/Device";
+    const OTHER: &str = "https://uri.etsi.org/ngsi-ld/default-context/Other";
     const SPEED: &str = "https://uri.etsi.org/ngsi-ld/default-context/speed";
     const FUEL: &str = "https://uri.etsi.org/ngsi-ld/default-context/fuel";
     const VEHICLE_X: &str = "urn:ngsi-ld:Vehicle:X";
@@ -610,7 +451,7 @@ mod tests {
 
     /// Clause 5.12, fourth bullet: a client pattern matches a block only
     /// through an `id` it matches, so a block registering another `id` is not
-    /// asked, and one registering a matching `id` is asked with the pattern.
+    /// asked, and one registering a matching `id` is asked for that one entity.
     #[tokio::test]
     async fn a_client_pattern_reaches_only_the_blocks_whose_registered_id_it_matches() {
         let query = entity_query("type=Vehicle&idPattern=urn:ngsi-ld:Vehicle:1.*");
@@ -621,7 +462,8 @@ mod tests {
         let matching = registration(&json!([{"entities": [{"type": VEHICLE, "id": "urn:ngsi-ld:Vehicle:12"}]}]));
         let forwarded = narrow(ClientQuery::EntityQuery(&query), &matching, SplitEntities::Complete).await;
         pretty_assertions::assert_eq!(forwarded.len(), 1);
-        pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::IdPattern), Some("urn:ngsi-ld:Vehicle:1.*"));
+        pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::Id), Some("urn:ngsi-ld:Vehicle:12"));
+        pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::IdPattern), None);
         pretty_assertions::assert_eq!(forwarded[0].value_of(ForwardedParameter::Type), Some("Vehicle"));
     }
 
@@ -682,6 +524,159 @@ mod tests {
         let matching = registration(&json!([{"entities": [{"type": VEHICLE, "id": "urn:ngsi-ld:Vehicle:12"}]}]));
         let forwarded = narrow(ClientQuery::TemporalQuery(&query), &matching, SplitEntities::Complete).await;
         pretty_assertions::assert_eq!(forwarded.len(), 1);
+    }
+
+    /// The type, identifiers and pattern each query for `client` names.
+    async fn selected(client: ClientQuery<'_>, registration: &ContextSourceRegistration) -> Vec<(Option<String>, Option<String>, Option<String>)> {
+        let forwarded = narrow(client, registration, SplitEntities::Complete).await;
+        let value = |query: &ForwardedQuery, parameter| query.value_of(parameter).map(str::to_owned);
+        forwarded
+            .iter()
+            .map(|query| {
+                (
+                    value(query, ForwardedParameter::Type),
+                    value(query, ForwardedParameter::Id),
+                    value(query, ForwardedParameter::IdPattern),
+                )
+            })
+            .collect()
+    }
+
+    /// A selection by type, identifiers and pattern, an empty one left out.
+    fn selection(entity_type: &str, ids: &str, pattern: &str) -> (Option<String>, Option<String>, Option<String>) {
+        let written = |value: &str| (!value.is_empty()).then(|| value.to_owned());
+        (written(entity_type), written(ids), written(pattern))
+    }
+
+    /// Clause 5.12 matches an entry by its own type together with its own
+    /// `idPattern`, so a query names the pattern of the type it asks for, and types
+    /// under different patterns are asked for apart, in a temporal query too.
+    #[tokio::test]
+    async fn each_type_is_asked_for_by_its_own_pattern() {
+        let block = registration(&json!([{"entities": [
+            {"type": VEHICLE, "idPattern": "urn:v:.*"},
+            {"type": DEVICE, "idPattern": "urn:d:.*"},
+            {"type": OTHER, "idPattern": "urn:v:.*"}
+        ]}]));
+        for (asked, expected) in [
+            ("type=Vehicle", vec![selection("Vehicle", "", "urn:v:.*")]),
+            ("type=Device", vec![selection("Device", "", "urn:d:.*")]),
+            ("type=Other,Vehicle", vec![selection("Other,Vehicle", "", "urn:v:.*")]),
+            (
+                "type=Device,Vehicle",
+                vec![selection("Vehicle", "", "urn:v:.*"), selection("Device", "", "urn:d:.*")],
+            ),
+            (
+                "attrs=speed",
+                vec![selection("Vehicle,Other", "", "urn:v:.*"), selection("Device", "", "urn:d:.*")],
+            ),
+            ("type=*", vec![selection("*", "", "urn:v:.*"), selection("*", "", "urn:d:.*")]),
+            ("type=Device&idPattern=urn:d:1.*", vec![selection("Device", "", "urn:d:1.*")]),
+        ] {
+            let query = entity_query(asked);
+            pretty_assertions::assert_eq!(selected(ClientQuery::EntityQuery(&query), &block).await, expected, "{asked}");
+            let query = temporal_query(&format!("{asked}&timerel=before&timeAt=2030-01-01T00:00:00Z"));
+            pretty_assertions::assert_eq!(selected(ClientQuery::TemporalQuery(&query), &block).await, expected, "temporal {asked}");
+        }
+    }
+
+    /// Clause 5.12: an entry without an `id` or `idPattern` registers every entity
+    /// of its types, whatever the entries beside it name. Identifiers of several
+    /// types travel in one request.
+    #[tokio::test]
+    async fn a_type_registered_whole_is_narrowed_by_no_other_entry() {
+        let block = registration(&json!([{"entities": [
+            {"type": VEHICLE, "id": VEHICLE_X},
+            {"type": DEVICE},
+            {"type": DEVICE, "id": "urn:d:1"},
+            {"type": OTHER, "id": "urn:o:1", "idPattern": "urn:o:.*"},
+            {"type": VEHICLE, "idPattern": "urn:v:.*"}
+        ]}]));
+        for (asked, expected) in [
+            ("type=Device", vec![selection("Device", "", "")]),
+            ("type=Other", vec![selection("Other", "urn:o:1", "")]),
+            ("type=Vehicle", vec![selection("Vehicle", VEHICLE_X, ""), selection("Vehicle", "", "urn:v:.*")]),
+            (
+                "attrs=speed",
+                vec![
+                    selection("Vehicle,Other", &format!("{VEHICLE_X},urn:o:1"), ""),
+                    selection("Device", "", ""),
+                    selection("Vehicle", "", "urn:v:.*"),
+                ],
+            ),
+            ("type=*", vec![selection("*", "", "")]),
+        ] {
+            let query = entity_query(asked);
+            pretty_assertions::assert_eq!(selected(ClientQuery::EntityQuery(&query), &block).await, expected, "{asked}");
+        }
+    }
+
+    /// An entity of both types of a conjunction is registered by the entries of
+    /// either (clause 5.12), so they alone supply the patterns it is asked for by.
+    #[tokio::test]
+    async fn a_conjunction_is_asked_for_by_the_entries_of_its_types() {
+        let block = registration(&json!([
+            {"entities": [
+                {"type": OTHER, "idPattern": "urn:o:.*"},
+                {"type": VEHICLE, "idPattern": "urn:v:.*"},
+                {"type": DEVICE, "idPattern": "urn:d:.*"}
+            ]},
+            {"entities": [{"type": OTHER}]}
+        ]));
+        let query = entity_query("type=(Vehicle;Device)");
+        pretty_assertions::assert_eq!(
+            selected(ClientQuery::EntityQuery(&query), &block).await,
+            [selection("(Vehicle;Device)", "", "urn:v:.*"), selection("(Vehicle;Device)", "", "urn:d:.*"),]
+        );
+    }
+
+    /// Clause 5.12 judges each alternative of a type selection on its own: an entry
+    /// matches a conjunction by naming all of its types, and a type by naming it.
+    #[tokio::test]
+    async fn an_alternation_is_narrowed_to_the_conjunctions_and_types_a_block_registers() {
+        let query = entity_query("type=(Vehicle;Device),Other");
+        for (entities, expected) in [
+            (
+                json!([{"type": [VEHICLE, DEVICE]}, {"type": OTHER}]),
+                vec![selection("(Vehicle;Device),Other", "", "")],
+            ),
+            (json!([{"type": OTHER}]), vec![selection("Other", "", "")]),
+            (json!([{"type": [VEHICLE, DEVICE]}]), vec![selection("(Vehicle;Device)", "", "")]),
+            (json!([{"type": VEHICLE}, {"type": DEVICE}]), vec![]),
+            (
+                json!([{"type": [VEHICLE, DEVICE], "idPattern": "urn:b:.*"}, {"type": OTHER, "id": "urn:o:1"}]),
+                vec![selection("(Vehicle;Device)", "", "urn:b:.*"), selection("Other", "urn:o:1", "")],
+            ),
+        ] {
+            let block = registration(&json!([{"entities": entities}]));
+            pretty_assertions::assert_eq!(selected(ClientQuery::EntityQuery(&query), &block).await, expected, "{entities}");
+        }
+    }
+
+    /// Clauses 4.3.6.1 and 5.12: a client's pattern that matches a registered `id`
+    /// leaves that one entity to ask for. It stands for a registered pattern, and for
+    /// a type registered whole.
+    #[tokio::test]
+    async fn a_client_pattern_is_narrowed_to_the_registered_identifiers_it_matches() {
+        let block = registration(&json!([{"entities": [
+            {"type": VEHICLE, "id": "urn:v:1"},
+            {"type": VEHICLE, "id": "urn:w:1"},
+            {"type": DEVICE, "id": "urn:v:2"},
+            {"type": DEVICE, "idPattern": "urn:.*"},
+            {"type": OTHER}
+        ]}]));
+        for (asked, expected) in [
+            ("type=Vehicle&idPattern=urn:v:.*", vec![selection("Vehicle", "urn:v:1", "")]),
+            ("type=Device&idPattern=urn:v:.*", vec![selection("Device", "", "urn:v:.*")]),
+            ("type=Vehicle&idPattern=urn:x:.*", vec![]),
+            (
+                "attrs=speed&idPattern=urn:v:.*",
+                vec![selection("Vehicle", "urn:v:1", ""), selection("Device,Other", "", "urn:v:.*")],
+            ),
+        ] {
+            let query = entity_query(asked);
+            pretty_assertions::assert_eq!(selected(ClientQuery::EntityQuery(&query), &block).await, expected, "{asked}");
+        }
     }
 
     /// Clause 5.7.2.4: under split entities the client's value, geo, scope and
@@ -863,7 +858,7 @@ mod tests {
     /// request is sent to its source.
     #[tokio::test]
     async fn a_block_covering_none_of_the_selectors_yields_no_query() {
-        let reg = registration(&json!([{"entities": [{"type": "https://uri.etsi.org/ngsi-ld/default-context/Other"}]}]));
+        let reg = registration(&json!([{"entities": [{"type": OTHER}]}]));
         let query = union_query(vec![typed("Vehicle"), typed("Device")]);
         let forwarded = narrow(ClientQuery::EntityQuery(&query), &reg, SplitEntities::Complete).await;
         pretty_assertions::assert_eq!(strings(&forwarded), Vec::<String>::new());
@@ -1219,13 +1214,14 @@ mod tests {
     }
 
     /// The wildcard and a conjunction cannot be narrowed member by member, so
-    /// they are forwarded whole; an alternation is narrowed per block, so each
+    /// they are forwarded whole to a block registering one of the types; an
+    /// alternation is narrowed per block, so each
     /// covering block forwards its own covered name.
     #[tokio::test]
     async fn only_a_flat_alternation_of_types_is_narrowed_per_block() {
-        let reg = registration(&json!([{"entities": [{"type": VEHICLE}]}, {"entities": [{"type": "https://example.org/Car"}]}]));
+        let both = registration(&json!([{"entities": [{"type": VEHICLE}]}, {"entities": [{"type": DEVICE}]}]));
         let conjunction = entity_query("type=%28Vehicle%3BDevice%29");
-        let forwarded = narrow(ClientQuery::EntityQuery(&conjunction), &reg, SplitEntities::Complete).await;
+        let forwarded = narrow(ClientQuery::EntityQuery(&conjunction), &both, SplitEntities::Complete).await;
         // Both blocks forward the conjunction whole, so the two queries are
         // identical and collapse to one.
         pretty_assertions::assert_eq!(forwarded.len(), 1);
@@ -1233,6 +1229,7 @@ mod tests {
 
         // The alternation names Car by its aliased IRI, so the request context
         // spells it under that alias for the leaf to compact back to `Car`.
+        let reg = registration(&json!([{"entities": [{"type": VEHICLE}]}, {"entities": [{"type": "https://example.org/Car"}]}]));
         let alternation = entity_query("type=Vehicle,Car,Device");
         let forwarded = narrow_aliased(
             ClientQuery::EntityQuery(&alternation),

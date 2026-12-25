@@ -27,7 +27,7 @@ use crate::entity::{
 use andromeda_entity::side_effect::SideEffectPlacement;
 use andromeda_extensions::enabled::EnabledExtensions;
 use andromeda_failure_classification::classified_report::ClassifiedReport;
-use andromeda_federation::request::TriggeringRequest;
+use andromeda_federation::{error::FederationError, request::TriggeringRequest};
 use andromeda_http_extraction::{context::ContextUrl, context_target, query::ValidatedQuery};
 use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
@@ -37,7 +37,7 @@ use andromeda_ngsi_ld_request::query::entity::{
     purge::{PurgeEntitiesParameters, PurgeSelection},
 };
 use axum::{Extension, http::Uri as RequestUri};
-use std::slice;
+use std::{collections::HashSet, slice};
 
 /// The dataset scope of a purge, gated by the `purge_dataset_scope` extension.
 ///
@@ -68,18 +68,34 @@ fn purge_dataset_scope(
     Ok(scope)
 }
 
-/// Fold the forwarded purges into the clause 5.2.16 result: every failed
-/// registration contributes one clause 5.2.17 error per entity it is reported
-/// against, naming the registration.
+/// Fold the forwarded purges into the clause 5.2.16 result: every failed purge
+/// contributes one clause 5.2.17 error per entity it is reported against, naming its
+/// registration. Several that failed at one registration name an entity once.
 fn merge_forwarded_purges(result: &mut BatchOperationResult, forwarded: &[ForwardedPurgeResult]) {
-    for entry in forwarded {
+    let mut reported = HashSet::new();
+    for entry in forwarded.iter().filter(|entry| entry.result.is_failure()) {
         for id in &entry.reported_ids {
+            if !reported.insert((&entry.result.registration_id, id)) {
+                continue;
+            }
             if let Some(error) = forwarded_write_error(id.as_uri().clone(), &entry.result.registration_id, &entry.result.outcome) {
                 // clone: each error owns the identifier it is reported against
                 result.errors.push(error);
             }
         }
     }
+}
+
+/// The error of the one source every purge in `forwarded` went to, when each of them
+/// failed there (clause 6.3.17). `None` where one succeeded, or where several sources
+/// were asked, which is a partial success instead.
+fn lone_source_failure(forwarded: &[ForwardedPurgeResult]) -> Option<FederationError> {
+    let (first, others) = forwarded.split_first()?;
+    let failed_alone = |other: &ForwardedPurgeResult| other.result.registration_id == first.result.registration_id && other.result.is_failure();
+    if !others.iter().all(failed_alone) {
+        return None;
+    }
+    single_source_failure(slice::from_ref(&first.result))
 }
 
 /// Purge Entities (clause 5.6.21): 204 when every matched entity was purged,
@@ -216,11 +232,80 @@ pub(crate) async fn delete_by_query(
     // Clause 6.3.17: a purge that did nothing here and failed at its single
     // proxied source carries that source's error; anything else is partial.
     if entity_ids.is_empty()
-        && let [single] = forwarded.as_slice()
-        && let Some(error) = single_source_failure(slice::from_ref(&single.result))
+        && let Some(error) = lone_source_failure(&forwarded)
     {
         return Err(ProblemResponse::classified(classify_forwarding_error(&error), uri));
     }
     merge_forwarded_purges(&mut result, &forwarded);
     Ok(entity_map.attach_to(multi_status(result)))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::entity::{
+        BatchOperationResult,
+        ForwardedPurgeResult,
+        delete_by_query::{lone_source_failure, merge_forwarded_purges},
+    };
+    use andromeda_federation::{
+        answer_body::AnswerBody,
+        error::FederationError,
+        outcome::{ForwardedWriteOutcome, ForwardedWriteResult},
+    };
+    use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
+
+    fn purge(registration: &str, status: u16) -> ForwardedPurgeResult {
+        let body = AnswerBody::Absent;
+        ForwardedPurgeResult {
+            result: ForwardedWriteResult {
+                registration_id: registration.parse().expect("a valid identifier"),
+                mode: ForwardingMode::Redirect,
+                outcome: if status < 300 {
+                    ForwardedWriteOutcome::Completed { status, body }
+                } else {
+                    ForwardedWriteOutcome::RemoteHttpFailure { status, body }
+                },
+                attributes: Vec::new(),
+            },
+            reported_ids: vec!["urn:v:1".parse().expect("a valid identifier")],
+        }
+    }
+
+    #[test]
+    fn an_entity_is_reported_once_for_each_registration_that_failed_it() {
+        let mut result = BatchOperationResult {
+            success: Vec::new(),
+            errors: Vec::new(),
+        };
+        merge_forwarded_purges(
+            &mut result,
+            &[purge("urn:r:1", 503), purge("urn:r:1", 500), purge("urn:r:1", 204), purge("urn:r:2", 503)],
+        );
+        let registrations: Vec<_> = result
+            .errors
+            .iter()
+            .filter_map(|error| error.registration_id.as_ref())
+            .map(ToString::to_string)
+            .collect();
+        pretty_assertions::assert_eq!(registrations, ["urn:r:1", "urn:r:2"]);
+    }
+
+    /// Clause 5.6.21.4: a purge some part of which succeeded is a partial success, so
+    /// the error of a lone source is the answer only where every purge it was sent failed.
+    #[test]
+    fn a_lone_source_fails_the_purge_only_with_all_it_was_sent() {
+        let (one, other) = ("urn:r:1", "urn:r:2");
+        for (forwarded, fails) in [
+            (vec![purge(one, 503)], true),
+            (vec![purge(one, 503), purge(one, 503)], true),
+            (vec![purge(one, 503), purge(one, 204)], false),
+            (vec![purge(one, 204), purge(one, 503)], false),
+            (vec![purge(one, 204)], false),
+            (vec![purge(one, 503), purge(other, 503)], false),
+            (Vec::new(), false),
+        ] {
+            let failure = lone_source_failure(&forwarded);
+            pretty_assertions::assert_eq!(matches!(failure, Some(FederationError::BadGateway { .. })), fails, "{failure:?}");
+        }
+    }
 }

@@ -5,42 +5,36 @@
 //! - Coverage: a client's term is kept when its expanded IRI equals a block selector's stored type IRI or a declared attribute IRI, the same comparison the registration selection makes, so a selected block is narrowed consistently.
 //! - Spelling: every name the forwarded request carries is written in the registration's forwarding context (the client's own terms reworded when that context is another one, clause 4.3.6.6), and a block's stored IRIs compacted to the term that context spells them with. A name the context abbreviates none of is forwarded as its full IRI, which a source still resolves (clause 4.5.1).
 
-use crate::{error::FederationError, federation_invariant::FederationInvariant, forwarded_names::ForwardedNames};
-use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::{
-    registration::info::RegistrationInfo,
-    registration_matching::{
-        entity_specification::{EntitySpecification, TypeConstraint},
-        registered_entities::{named_types, registered_ids},
-    },
-};
-use andromeda_ngsi_ld_query::{name_stage::Written, pattern::Pattern, type_selection::TypeSelection};
-use std::iter;
+use crate::{error::FederationError, forwarded_names::ForwardedNames, forwarded_query::covered_types::CoveredTypes};
+use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::{entity_info::EntityInfo, registration::info::RegistrationInfo, registration_matching::registered_entities::registered_ids};
+use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written, pattern::Pattern, type_selection::TypeSelection};
+use indexmap::IndexSet;
 
 /// The entity selection one block contributes to a forwarded request: the
 /// identifiers, id pattern and type it narrows the client's selection to, or
 /// supplies when the client constrained none of them.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(super) struct BlockSelection {
     /// The identifiers to write as `id`.
     pub(super) ids: Vec<Identifier>,
     /// The pattern to write as `idPattern`.
-    pub(super) id_pattern: Option<String>,
+    pub(super) id_pattern: Option<Pattern>,
     /// The type selector to write as `type`, spelled in the forwarding context.
     pub(super) entity_type: Option<TypeSelection<Written>>,
 }
 
 impl BlockSelection {
-    /// The entity selection `block` contributes for a client that named `ids`,
-    /// `id_pattern` and `entity_type`, or `None` when the block covers none of
-    /// the entities the client selected.
+    /// The entity selections `block` contributes for one selector of the client's
+    /// union (clause 5.2.33), none when the block covers none of the entities that
+    /// selector asked for.
     ///
-    /// The client's identifiers and type are narrowed to what the block covers,
-    /// and a client pattern is kept for a block it may match (clause 5.12);
-    /// where the client constrained neither, the block supplies its own
-    /// identifiers (or its id pattern) and its declared types, so a forwarded
-    /// request always names the block's footprint even when the client's query
-    /// was broader (clause 4.3.6.1).
+    /// The client's identifiers and types are narrowed to what the block covers.
+    /// Where it named no identifier, the block supplies its own identifiers and
+    /// patterns and its declared types, so a forwarded request always names the
+    /// block's footprint even when the client's query was broader (clause 4.3.6.1).
+    /// A request has one `idPattern`, so the client's stands for every pattern the
+    /// block registers, any two of which clause 5.12 takes as matching.
     ///
     /// # Errors
     ///
@@ -49,47 +43,129 @@ impl BlockSelection {
     /// type does not spell as a name in the forwarding context.
     pub(super) async fn of(
         block: &RegistrationInfo,
-        ids: Option<&[Identifier]>,
-        id_pattern: Option<&Pattern>,
-        entity_type: Option<&TypeSelection<Written>>,
+        selector: &EntityConstraint<Written>,
         names: &ForwardedNames<'_>,
-    ) -> Result<Option<BlockSelection>, FederationError> {
-        let mut selection = BlockSelection::default();
-        if let Some(ids) = ids.filter(|ids| !ids.is_empty()) {
-            let Some(covered) = covered_ids(ids, block) else {
-                return Ok(None);
-            };
-            selection.ids = covered;
-            selection.id_pattern = id_pattern.map(ToString::to_string);
-        } else if let Some(pattern) = id_pattern {
-            // Clause 5.12: a pattern on either side, or none registered, is
-            // taken as matching; a registered `id` must match the pattern.
-            let specification = EntitySpecification {
-                types: TypeConstraint::Any,
-                ids: &[],
-                id_pattern: Some(pattern),
-            };
-            if !specification.matches_entity_axis(block) {
-                return Ok(None);
-            }
-            selection.id_pattern = Some(pattern.to_string());
-        } else {
-            let (block_ids, block_pattern) = block_identifiers(block);
-            if block_ids.is_empty() {
-                selection.id_pattern = block_pattern;
-            } else {
-                selection.ids = block_ids;
-            }
-        }
-        selection.entity_type = match entity_type {
-            Some(entity_type) => match covered_type(entity_type, block, names).await? {
-                Some(covered) => Some(covered),
-                None => return Ok(None),
+    ) -> Result<Vec<BlockSelection>, FederationError> {
+        let ids = match selector.named_ids().filter(|ids| !ids.is_empty()) {
+            Some(ids) => match covered_ids(ids, block) {
+                Some(covered) => covered,
+                None => return Ok(Vec::new()),
             },
-            None => block_types(block, names)?,
+            None => Vec::new(),
         };
-        Ok(Some(selection))
+        let types = match &selector.type_selection {
+            Some(entity_type) => match CoveredTypes::of_client(entity_type, block, names).await? {
+                Some(covered) => covered,
+                None => return Ok(Vec::new()),
+            },
+            None => CoveredTypes::registered(block, names)?,
+        };
+        match block.entities.as_deref() {
+            Some(entries) if ids.is_empty() => Ok(registered_selections(entries, &types, selector.id_pattern.as_ref())),
+            Some(_) | None => Ok(vec![BlockSelection {
+                ids,
+                id_pattern: selector.id_pattern.clone(), // clone: the selection outlives the client's query
+                entity_type: types.into_selection(),
+            }]),
+        }
     }
+}
+
+/// What one entry of a block narrows the identifiers of its types to, an `id`
+/// before an `idPattern` beside it (clause 5.2.8).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EntryIdentifiers<'b> {
+    /// Nothing: it registers every entity of its types.
+    Every,
+    /// Its `id`.
+    Named(&'b Identifier),
+    /// Its `idPattern`.
+    Matching(&'b Pattern),
+}
+
+impl<'b> EntryIdentifiers<'b> {
+    /// What `entry` narrows them to.
+    const fn of(entry: &'b EntityInfo) -> EntryIdentifiers<'b> {
+        match (&entry.id, &entry.id_pattern) {
+            (Some(id), _) => EntryIdentifiers::Named(id),
+            (None, Some(pattern)) => EntryIdentifiers::Matching(pattern),
+            (None, None) => EntryIdentifiers::Every,
+        }
+    }
+
+    /// What `entry` narrows those of a client's `pattern` to, `None` where it
+    /// registers another entity by its `id` (clause 5.12).
+    fn under(entry: &'b EntityInfo, pattern: Option<&'b Pattern>) -> Option<EntryIdentifiers<'b>> {
+        let registered = EntryIdentifiers::of(entry);
+        match (registered, pattern) {
+            (EntryIdentifiers::Every | EntryIdentifiers::Named(_) | EntryIdentifiers::Matching(_), None) => Some(registered),
+            (EntryIdentifiers::Named(id), Some(pattern)) => pattern.is_match(id.as_str()).then_some(registered),
+            (EntryIdentifiers::Every | EntryIdentifiers::Matching(_), Some(pattern)) => Some(EntryIdentifiers::Matching(pattern)),
+        }
+    }
+
+    /// Whether one request can carry both: identifiers are listed together, and a
+    /// request has one `idPattern`.
+    fn travel_together(&self, other: &EntryIdentifiers<'_>) -> bool {
+        match self {
+            EntryIdentifiers::Every => *other == EntryIdentifiers::Every,
+            EntryIdentifiers::Named(_) => match other {
+                EntryIdentifiers::Named(_) => true,
+                EntryIdentifiers::Every | EntryIdentifiers::Matching(_) => false,
+            },
+            EntryIdentifiers::Matching(_) => self == other,
+        }
+    }
+}
+
+/// The selections `entries`, those of one block, contribute for `types` when the
+/// client named no identifier, those of its `pattern` alone where it gave one.
+///
+/// Clause 5.12 matches an entry by its own type together with its own `id` or
+/// `idPattern`, so the types are asked for apart where the entries narrow them
+/// apart, and a type an entry leaves as wide as the client asked is narrowed by none
+/// of the others.
+fn registered_selections(entries: &[EntityInfo], types: &CoveredTypes, pattern: Option<&Pattern>) -> Vec<BlockSelection> {
+    let as_asked = pattern.map_or(EntryIdentifiers::Every, EntryIdentifiers::Matching);
+    let mut groups: Vec<(EntryIdentifiers<'_>, Vec<&EntityInfo>)> = Vec::new();
+    for entry in entries.iter().filter(|entry| types.are_registered_by(entry)) {
+        let Some(identifiers) = EntryIdentifiers::under(entry, pattern) else {
+            continue;
+        };
+        match groups.iter_mut().find(|(known, _)| known.travel_together(&identifiers)) {
+            Some((_, alike)) => alike.push(entry),
+            None => groups.push((identifiers, vec![entry])),
+        }
+    }
+    let whole: Vec<&EntityInfo> = groups
+        .iter()
+        .filter(|(identifiers, _)| *identifiers == as_asked)
+        .flat_map(|(_, alike)| alike)
+        .copied()
+        .collect();
+    groups
+        .iter()
+        .filter_map(|(identifiers, alike)| {
+            let others: &[&EntityInfo] = if *identifiers == as_asked { &[] } else { &whole };
+            let types = types.registered_apart(alike, others)?;
+            let (ids, id_pattern) = match identifiers {
+                EntryIdentifiers::Every => (Vec::new(), None),
+                EntryIdentifiers::Named(_) => (named_ids(alike.iter().copied().filter(|entry| types.are_registered_by(entry))), None),
+                EntryIdentifiers::Matching(pattern) => (Vec::new(), Some((*pattern).clone())),
+            };
+            Some(BlockSelection {
+                ids,
+                id_pattern,
+                entity_type: types.into_selection(),
+            })
+        })
+        .collect()
+}
+
+/// The identifiers `entries` name, each once.
+fn named_ids<'b>(entries: impl Iterator<Item = &'b EntityInfo>) -> Vec<Identifier> {
+    let ids: IndexSet<&Identifier> = entries.filter_map(|entry| entry.id.as_ref()).collect();
+    ids.into_iter().cloned().collect() // clone: the selection outlives the block it is read from
 }
 
 /// The attribute list a block contributes to a forwarded request.
@@ -179,101 +255,6 @@ async fn covered_attrs(client_attrs: &[AttributeName], declared: &[&AttributeNam
         }
     }
     Ok(covered)
-}
-
-/// The part of the client's type selector the block covers, spelled in the
-/// forwarding context, or `None` when it covers none of it.
-///
-/// Only a flat alternation of names can be narrowed; the wildcard and a lone
-/// conjunction are forwarded whole, because removing a member would change what
-/// they select rather than restrict it, and an alternation holding a
-/// conjunction is covered by none of the block's flat leaves. Each leaf is
-/// expanded to its IRI and kept when a block selector admits that IRI,
-/// matching the registration selection exactly.
-///
-/// # Errors
-///
-/// Returns [`FederationError::JsonLd`] when a client type cannot be expanded
-/// against the request context, and [`FederationError::Internal`] when a type
-/// does not spell as a name in the forwarding context.
-pub(super) async fn covered_type(
-    entity_type: &TypeSelection<Written>,
-    block: &RegistrationInfo,
-    names: &ForwardedNames<'_>,
-) -> Result<Option<TypeSelection<Written>>, FederationError> {
-    if block.entities.is_none() {
-        return Ok(Some(names.type_selection(entity_type).await?));
-    }
-    let TypeSelection::Alternatives(alternatives) = entity_type else {
-        return Ok(Some(names.type_selection(entity_type).await?));
-    };
-    let conjunctions: Vec<&[EntityTypeName]> = alternatives.iter().collect();
-    if matches!(conjunctions.as_slice(), [lone] if lone.len() > 1) {
-        return Ok(Some(names.type_selection(entity_type).await?));
-    }
-    let Some(leaves) = conjunctions
-        .iter()
-        .map(|conjunction| match conjunction {
-            [only] => Some(only),
-            [] | [_, _, ..] => None,
-        })
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
-    let mut covered = Vec::new();
-    for name in leaves {
-        let iri = names.resolver().expand_type(name.as_str()).await?;
-        let leaf = iri
-            .as_str()
-            .parse::<EntityTypeName>()
-            .map_err(|error| FederationError::from(FederationInvariant::ForwardedName(error)))?;
-        if named_types(block, iter::once(&leaf)).next().is_some() {
-            covered.push(TypeSelection::single(names.entity_type(name).await?));
-        }
-    }
-    Ok(TypeSelection::any_of(covered))
-}
-
-/// The block's explicitly named identifiers, or, when it names none, the
-/// single id pattern its entity selectors constrain identifiers by.
-fn block_identifiers(block: &RegistrationInfo) -> (Vec<Identifier>, Option<String>) {
-    let Some(selectors) = block.entities.as_deref() else {
-        return (Vec::new(), None);
-    };
-    let ids = selectors.iter().filter_map(|selector| selector.id.clone()).collect::<Vec<_>>();
-    if !ids.is_empty() {
-        return (ids, None);
-    }
-    let pattern = selectors.iter().find_map(|selector| selector.id_pattern.as_ref().map(ToString::to_string));
-    (Vec::new(), pattern)
-}
-
-/// The block's declared types as one selector: the single type, or the
-/// alternation of every distinct type its entity selectors name (clause 4.17).
-///
-/// Registered types are stored expanded; each is compacted through the
-/// forwarding context to the term a source recognises, falling back to the full
-/// IRI a context cannot shorten.
-///
-/// # Errors
-///
-/// Returns [`FederationError::Internal`] when a type does not spell as a name
-/// in the forwarding context.
-fn block_types(block: &RegistrationInfo, names: &ForwardedNames<'_>) -> Result<Option<TypeSelection<Written>>, FederationError> {
-    let Some(selectors) = block.entities.as_deref() else {
-        return Ok(None);
-    };
-    let mut spelled: Vec<EntityTypeName> = Vec::new();
-    for selector in selectors {
-        for name in selector.type_.names() {
-            let compact = names.compact_type(name)?;
-            if !spelled.contains(&compact) {
-                spelled.push(compact);
-            }
-        }
-    }
-    Ok(TypeSelection::any_of(spelled.into_iter().map(TypeSelection::single)))
 }
 
 #[cfg(test)]

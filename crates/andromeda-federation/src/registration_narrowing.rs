@@ -11,8 +11,15 @@ use crate::{
     FederationService,
     error::FederationError,
     forwarded_names::ForwardedNames,
-    forwarded_query::{ForwardedQuery, block_queries::BlockQueries, client_query::ClientQuery},
+    forwarded_query::{
+        ForwardedQuery,
+        block_queries::BlockQueries,
+        client_query::ClientQuery,
+        id_chunks::FORWARDED_URL_BUDGET,
+        purge_selection::PurgeSelection,
+    },
     forwarding_context::BodyPresence,
+    forwarding_url::forwarding_url,
     read_fan_out::{ForwardedRead, expand_registration_targets},
     registration_payload::forwarding_decision,
     source_paging::{SourcePage, TemporalAnswer},
@@ -49,7 +56,7 @@ pub(crate) struct Narrowing<'a> {
 
 /// The forwarded queries one registration receives.
 pub(crate) enum RegistrationQueries {
-    /// One query per information block that covers part of the request
+    /// The queries of each information block that covers part of the request
     /// (clause 4.3.6.3), each spelled in the registration's forwarding context.
     Narrowed(BlockQueries),
     /// No request can be prepared for the registration, because its admitted
@@ -158,27 +165,42 @@ impl FederationService {
         Ok(RegistrationQueries::Narrowed(queries))
     }
 
-    /// A query string the client wrote, with every name-bearing parameter
-    /// spelled in the forwarding context of a request to `registration` that
-    /// has `presence` of a body (clause 4.3.6.6).
+    /// The purges the source of `registration` is sent for the entities `client`
+    /// selects, each with its URL: it names those of them one block covers, beside
+    /// `rest`, the other parameters the client wrote, every name spelled in the
+    /// forwarding context of a request without a body (clauses 4.3.6.1 and 4.3.6.6).
+    /// Entities whose names fit no URL together are spread over several.
     ///
     /// # Errors
     ///
-    /// Returns the failure to decide the registration's forwarding context, and
-    /// the failures of [`ForwardedNames::query_string`].
-    pub(crate) async fn spelled_query_string(
+    /// Returns the failure to decide the registration's forwarding context, the
+    /// failures of [`PurgeSelection::of_registration`] and
+    /// [`ForwardedNames::query_string`], and [`FederationError::Internal`] when the
+    /// endpoint is no base of a URL.
+    pub(crate) async fn purges(
         &self,
         registration: &ContextSourceRegistration,
+        client: ClientQuery<'_>,
         inbound: &ContextSpec,
         resolver: &TermResolver<'_>,
-        raw: &str,
-        presence: BodyPresence,
-    ) -> Result<String, FederationError> {
-        let decision = forwarding_decision(registration, inbound, presence)?;
+        rest: &str,
+    ) -> Result<Vec<(Url, PurgeSelection)>, FederationError> {
+        let decision = forwarding_decision(registration, inbound, BodyPresence::Absent)?;
         let naming = decision.context.naming(inbound);
-        ForwardedNames::prepare(&self.engine, resolver, &naming, decision.context.rewording())
-            .await?
-            .query_string(raw)
-            .await
+        let names = ForwardedNames::prepare(&self.engine, resolver, &naming, decision.context.rewording()).await?;
+        let rest = names.query_string(rest).await?;
+        let entities = |query: &str| forwarding_url(registration.access.endpoint.url(), &["entities"], Some(query));
+        let beside = entities(&rest)?;
+        let fits = |selection: &PurgeSelection| beside.as_str().len() + 1 + selection.to_query_string().len() <= FORWARDED_URL_BUDGET;
+        let mut purges = Vec::new();
+        for selection in PurgeSelection::of_registration(client, registration, &names).await? {
+            for purge in selection.spread(&fits) {
+                let selected = purge.to_query_string();
+                let written = [selected.as_str(), rest.as_str()];
+                let query = written.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("&");
+                purges.push((entities(&query)?, purge));
+            }
+        }
+        Ok(purges)
     }
 }

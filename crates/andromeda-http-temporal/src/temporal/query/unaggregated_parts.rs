@@ -253,8 +253,9 @@ fn shows_something_left_out(latest: &TemporalHistory, datasets: &DatasetFilter, 
 /// `answers` hold more often than its aggregates do, in place of the
 /// aggregates, and the warnings it had not given.
 ///
-/// A registration is sent one read per information block that covers the
-/// query, the same reads in both requests. An entity fewer of them aggregated
+/// A registration is sent a read for each information block that covers the
+/// query, or several where the block narrows its types to different identifiers, the
+/// same reads in both requests. An entity fewer of them aggregated
 /// than hold it is aggregated without the Attributes of one of its blocks, and
 /// so is one that fewer of them give an aggregate of than hold an instance
 /// `left_out` says there was to aggregate.

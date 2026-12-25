@@ -6,6 +6,7 @@
 use crate::{
     FederationService,
     entity_map::{EntityMapQuery, ForwardEntityMapRequest, ForwardedEntityMap},
+    error::FederationError,
     expanded_registration_filters::ExpandedRegistrationFilters,
     fixed_registration_store::offline_service,
     mock_source::{answer_in_turn, endpoint, received},
@@ -14,7 +15,7 @@ use crate::{
 };
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode};
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
 use sonic_rs::{Value, json};
 use wiremock::{MockServer, ResponseTemplate};
@@ -59,6 +60,11 @@ fn registration(source: &MockServer, operation: &str, information: &Value) -> Co
 
 /// Forward the creation of a map for `query` under the core context.
 async fn create(service: &FederationService, query: EntityMapQuery<'_>) -> ForwardReadOutcome<ForwardedEntityMap> {
+    try_create(service, query).await.expect("the creation is forwarded")
+}
+
+/// What forwarding the creation of a map for `query` under the core context comes to.
+async fn try_create(service: &FederationService, query: EntityMapQuery<'_>) -> Result<ForwardReadOutcome<ForwardedEntityMap>, FederationError> {
     service
         .forward_entity_map_query(ForwardEntityMapRequest {
             query,
@@ -67,7 +73,6 @@ async fn create(service: &FederationService, query: EntityMapQuery<'_>) -> Forwa
             triggering: TriggeringRequest::default(),
         })
         .await
-        .expect("the creation is forwarded")
 }
 
 /// The query strings `source` received, sorted, since the creations of one
@@ -209,4 +214,39 @@ async fn a_temporal_creation_keeps_its_window_and_names_only_what_the_registrati
         vec!["type=Vehicle&attrs=speed&timerel=before&timeAt=2022-01-01T00%3A00%3A00Z&lastN=2".to_owned()]
     );
     pretty_assertions::assert_eq!(contributed(&outcome), vec![(vec![REMOTE_VEHICLE], Some(REMOTE_MAP))]);
+}
+
+/// Clause 6.3.17: the error of the one source that holds the data is the creation's,
+/// however many creations its registration is sent. One it answered stands, and the
+/// other is a warning.
+#[tokio::test]
+async fn a_lone_redirect_source_asked_twice_fails_the_creation_when_it_answers_neither() {
+    let map = json!({"id": REMOTE_MAP, "type": "EntityMap", "expiresAt": "2099-01-01T00:00:00Z", "entityMap": {REMOTE_VEHICLE: ["@none"]}});
+    let created = || ResponseTemplate::new(201).set_body_json(&map);
+    let status = |status: u16| ResponseTemplate::new(status);
+    let query = entity_query("type=Vehicle,Building");
+    let outcome_of = async |answers: [ResponseTemplate; 2]| {
+        let source = MockServer::builder().start().await;
+        answer_in_turn(&source, "GET", "/ngsi-ld/v1/entityMaps", answers).await;
+        let mut registration = registration(
+            &source,
+            "createEntityMapQueryEntity",
+            &json!([{"entities": [{"type": VEHICLE, "idPattern": "urn:v:.*"}, {"type": BUILDING, "idPattern": "urn:b:.*"}]}]),
+        );
+        registration.access.mode = Some(ForwardingMode::Redirect);
+        let outcome = try_create(&offline_service(vec![registration]), EntityMapQuery::Entities(&query)).await;
+        pretty_assertions::assert_eq!(received(&source).await.len(), 2);
+        outcome
+    };
+    assert!(matches!(outcome_of([status(500), status(500)]).await, Err(FederationError::BadGateway { .. })));
+    let declined = outcome_of([status(501), status(501)]).await.expect("the 501 is relayed");
+    pretty_assertions::assert_eq!(declined.sources.single_source_status, Some(501));
+    let partial = outcome_of([created(), status(500)]).await.expect("one creation stands");
+    let mut contributed: Vec<_> = partial
+        .results
+        .iter()
+        .map(|contribution| (contribution.entity_ids.len(), contribution.warnings.len()))
+        .collect();
+    contributed.sort_unstable();
+    pretty_assertions::assert_eq!(contributed, [(0, 1), (1, 0)]);
 }

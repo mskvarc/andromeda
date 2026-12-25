@@ -7,7 +7,7 @@ use crate::{
         forwarding_source::{create_entity_locally, register, serve, source_endpoint, source_path, stub, stub_count, unregister},
         provision::entities::{
             entity_sources::{Coverage, vehicle_id_registration},
-            purge_entities::purge_request::{purge_rule, purge_vehicles},
+            purge_entities::purge_request::purge_vehicles,
         },
     },
     entity_operations::send_create_entity,
@@ -26,7 +26,9 @@ use ngsi_ld::{
 /// Pins: Verify that, when one has an exclusive registration on a Context Broker, one is able to purge entities based
 /// on type on both Context Broker and Context Source
 /// Clause: 4.3.3, 4.3.6.3, 5.6.21
-/// Expected: the exclusive source is registered for the created entity (clauses 4.3.6.3, 5.6.1.4, 5.5.13)
+/// Expected: the exclusive source is registered for the created entity (clauses 4.3.6.3, 5.6.1.4, 5.5.13), so the purge
+/// it receives names that entity and the type, and nothing else: "all constraints specified in the registration shall be
+/// respected" (clause 4.3.6.1), and a purge of the type alone would delete Vehicles the source never registered
 #[gtest]
 #[tokio::test]
 async fn d017_01_exc_purge_entities_on_both_context_broker_and_context_source() -> Result<()> {
@@ -62,9 +64,16 @@ async fn d017_01_exc_purge_entities_on_both_context_broker_and_context_source() 
         .build()?;
     let writer = broker.with_context(vocabulary.context())?.with_context_delivery(ContextDelivery::LdJsonBody);
     send_create_entity(&writer, &speed).await.any_answer();
-    stub(&source, purge_rule(&namespace, "/broker1"), StatusCode::NO_CONTENT, None).await?;
+    let rule = || {
+        ForkRule::parameters(
+            Method::DELETE,
+            &source_path(&namespace, "/broker1/ngsi-ld/v1/entities"),
+            &[("type", "Vehicle"), ("id", &namespace.urn_text("Vehicle", 1))],
+        )
+    };
+    stub(&source, rule(), StatusCode::NO_CONTENT, None).await?;
     purge_vehicles(&broker, &vocabulary).await?;
-    expect_that!(stub_count(&source, &purge_rule(&namespace, "/broker1")).await?, gt(0));
+    expect_that!(stub_count(&source, &rule()).await?, gt(0));
     let retrieved = broker.with_responses().entities().retrieve(&id).locality(Locality::Local).send().await;
     expect_that!(&retrieved, answered(StatusCode::NOT_FOUND));
     unregister(&broker, &namespace, 1).await

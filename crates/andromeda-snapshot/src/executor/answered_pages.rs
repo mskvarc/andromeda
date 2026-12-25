@@ -26,9 +26,10 @@
 //! (clause 6.3.17). So has one whose empty pages name a next one for as many
 //! entities as the query may gather.
 //!
-//! A registration is sent one read for each information block that covers the
-//! query, so a page holds an entity once for each of its reads at most, and an
-//! entity met less often than that may be new to one of them.
+//! A registration can be sent several reads, for the information blocks that cover
+//! the query and the identifiers each narrows its types to, so a page holds an
+//! entity once for each of its reads at most, and an entity met less often than
+//! that may be new to one of them.
 
 use andromeda_federation::{incomplete_answer::page_repeated, outcome::ForwardedTemporalEntities, result_budget::ResultLimits};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;

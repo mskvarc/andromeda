@@ -3,7 +3,8 @@
 //! The rule reads the request target lower-cased, comparing without case: the path is the stub's path followed by any
 //! number of `/`, and a stub naming query tokens requires a query holding each token. A stub's `attrs` rule restricts
 //! every `attrs` parameter of the query to the listed names, separated by `,` or `%2C`; an empty list admits only an
-//! empty `attrs`. A percent-encoded `:` or `@` reads as the character it encodes.
+//! empty `attrs`. A percent-encoded `:` or `@` reads as the character it encodes. A stub naming its parameters requires
+//! those, decoded, and no other.
 
 use http::Method;
 use sonic_rs::{JsonValueTrait, Value};
@@ -33,6 +34,11 @@ enum TargetRule {
     Literal {
         /// The query the target holds, lower-cased.
         query: String,
+    },
+    /// The path followed by `/` alone, then a query of exactly these parameters, in any order.
+    Parameters {
+        /// The names and values the query holds, decoded, lower-cased and sorted.
+        parameters: Vec<(String, String)>,
     },
 }
 
@@ -102,6 +108,26 @@ impl ForkRule {
         }
     }
 
+    /// The stub of `method` on the resource `path` whose query holds `parameters`, each once, and no other.
+    pub(crate) fn parameters(method: Method, path: &str, parameters: &[(&str, &str)]) -> ForkRule {
+        ForkRule {
+            method,
+            path: path.to_lowercase(),
+            target: TargetRule::Parameters {
+                parameters: ForkRule::compared(parameters.iter().copied()),
+            },
+        }
+    }
+
+    /// `parameters` lower-cased and sorted, so that two queries of the same ones compare equal.
+    fn compared(parameters: impl Iterator<Item = (impl AsRef<str>, impl AsRef<str>)>) -> Vec<(String, String)> {
+        let mut compared: Vec<_> = parameters
+            .map(|(name, value)| (name.as_ref().to_lowercase(), value.as_ref().to_lowercase()))
+            .collect();
+        compared.sort_unstable();
+        compared
+    }
+
     /// Whether `rest` is the remainder of a target after the stub's path that names the same resource.
     fn only_slashes(rest: &str) -> bool {
         rest.chars().all(|character| character == '/')
@@ -167,6 +193,9 @@ impl Match for ForkRule {
             },
             TargetRule::Literal { query: literal } => {
                 path == self.path && query.is_some_and(|query| query.strip_prefix(literal.as_str()).is_some_and(ForkRule::only_slashes))
+            }
+            TargetRule::Parameters { parameters } => {
+                path.strip_prefix(&self.path).is_some_and(ForkRule::only_slashes) && ForkRule::compared(request.url.query_pairs()) == *parameters
             }
         }
     }

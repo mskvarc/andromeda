@@ -29,6 +29,7 @@ use andromeda_ngsi_ld_model::{
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
 };
 use futures::{StreamExt, future::join_all, stream};
+use std::collections::HashSet;
 use url::Url;
 
 /// One forwarded read, resolved to the request it sends: a GET (queryEntity or
@@ -201,27 +202,41 @@ pub(crate) fn expand_registration_targets<Q>(registration: ContextSourceRegistra
     }
 }
 
-/// Fold the answers of the contacted registrations into the outcome of the
-/// read, `matched` of them exclusive, redirect or inclusive.
+/// Whether the one exclusive or redirect registration that holds all of the data
+/// answered none of the reads it was sent, so that its error is the operation's
+/// (clause 6.3.17 and Table 6.4.3.2-3).
 ///
-/// An auxiliary source only supplements the data the others hold (clause
-/// 4.3.6.2), so it never makes an exclusive or redirect source share the
-/// data, and its answers take no part in deciding whether one does. Only a
+/// A registration is one source however many reads it is sent. An auxiliary one only
+/// supplements the data the others hold (clause 4.3.6.2), so it shares none.
+pub(crate) fn is_failed_lone_source<T>(answers: &[SourceAnswer<T>]) -> bool {
+    let mut primary = primary_answers(answers).peekable();
+    let Some(only) = primary.peek().map(|answer| (&answer.registration, answer.mode)) else {
+        return false;
+    };
+    matches!(only.1, ForwardingMode::Exclusive | ForwardingMode::Redirect)
+        && primary.all(|answer| answer.registration == *only.0 && answer.standing != AnswerStanding::Answered)
+}
+
+/// The answers of the registrations that hold data of their own.
+fn primary_answers<T>(answers: &[SourceAnswer<T>]) -> impl Iterator<Item = &SourceAnswer<T>> {
+    answers.iter().filter(|answer| answer.mode != ForwardingMode::Auxiliary)
+}
+
+/// Fold the answers of the contacted registrations into the outcome of the
+/// read.
+///
+/// Table 6.4.3.2-3: a registered source alone holding the data answers 501 when it
+/// cannot serve the representation, and that answer is the operation's
+/// ([`is_failed_lone_source`]). An inclusive source declining is a clause 6.3.17
+/// warning instead, because the rest of the data is still served. Only a
 /// registration sent a single read keeps the map its source answered with, as
 /// [`link_sole_reads`] describes.
-pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>, matched: usize) -> ForwardReadOutcome<T> {
+pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>) -> ForwardReadOutcome<T> {
     link_sole_reads(&mut answers);
-    let mut primary = answers.iter().filter(|answer| answer.mode != ForwardingMode::Auxiliary);
-    let single_source_status = match (primary.next(), primary.next()) {
-        // Table 6.4.3.2-3: a registered source alone holding the data answers
-        // 501 when it cannot serve the representation, and that answer is
-        // the operation's. An inclusive source declining is a clause 6.3.17
-        // warning instead, because the rest of the data is still served.
-        (Some(only), None) if matched == 1 && matches!(only.mode, ForwardingMode::Exclusive | ForwardingMode::Redirect) => {
-            only.standing.declined_representation()
-        }
-        (None | Some(_), _) => None,
-    };
+    let single_source_status = is_failed_lone_source(&answers)
+        .then(|| primary_answers(&answers).find_map(|answer| answer.standing.declined_representation()))
+        .flatten();
+    let registrations = primary_answers(&answers).map(|answer| &answer.registration).collect::<HashSet<_>>().len();
     let refusing = registrations_standing(&answers, AnswerStanding::is_refusal);
     let failing = registrations_standing(&answers, AnswerStanding::is_failure);
     let entries = answers.iter().filter(|answer| answer.entry.is_some()).enumerate();
@@ -231,7 +246,7 @@ pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>, m
     ForwardReadOutcome {
         results: answers.into_iter().filter_map(|answer| answer.entry).collect(),
         sources: MatchedSources {
-            registrations: matched,
+            registrations,
             single_source_status,
             refusing,
             failing,
@@ -336,18 +351,15 @@ mod tests {
     /// answered with 404, while a registration sent one read keeps its own.
     #[test]
     fn a_registration_sent_several_reads_keeps_none_of_the_maps_they_answered_with() {
-        let outcome = read_outcome(
-            vec![
-                read_of("blocks", Some("urn:ngsi-ld:EntityMap:vehicles")),
-                read_of("sole", Some("urn:ngsi-ld:EntityMap:sole")),
-                read_of("blocks", Some("urn:ngsi-ld:EntityMap:buildings")),
-                read_of("unmapped", None),
-                read_of("unmapped", Some("urn:ngsi-ld:EntityMap:unmapped")),
-                not_found("missing"),
-                read_of("missing", Some("urn:ngsi-ld:EntityMap:missing")),
-            ],
-            4,
-        );
+        let outcome = read_outcome(vec![
+            read_of("blocks", Some("urn:ngsi-ld:EntityMap:vehicles")),
+            read_of("sole", Some("urn:ngsi-ld:EntityMap:sole")),
+            read_of("blocks", Some("urn:ngsi-ld:EntityMap:buildings")),
+            read_of("unmapped", None),
+            read_of("unmapped", Some("urn:ngsi-ld:EntityMap:unmapped")),
+            not_found("missing"),
+            read_of("missing", Some("urn:ngsi-ld:EntityMap:missing")),
+        ]);
         pretty_assertions::assert_eq!(
             outcome.results,
             vec![
@@ -373,7 +385,7 @@ mod tests {
             standing: AnswerStanding::ErrorStatus(500),
             ..read_of("failed", None)
         };
-        let outcome = read_outcome(vec![refused("blocks"), read_of("served", None), refused("blocks"), failed, refused("sole")], 4);
+        let outcome = read_outcome(vec![refused("blocks"), read_of("served", None), refused("blocks"), failed, refused("sole")]);
         pretty_assertions::assert_eq!(outcome.sources.refusing, vec![registration("blocks"), registration("sole")]);
         pretty_assertions::assert_eq!(outcome.sources.failing, vec![registration("failed")]);
     }
@@ -392,7 +404,7 @@ mod tests {
             entered(AnswerStanding::PassedOver),
             entered(AnswerStanding::Answered),
         ];
-        let outcome = read_outcome(answers, 4);
+        let outcome = read_outcome(answers);
         pretty_assertions::assert_eq!((outcome.results.len(), outcome.sources.passed_over), (3, vec![1]));
     }
 
@@ -401,24 +413,45 @@ mod tests {
     /// one of several sources, is not.
     #[test]
     fn a_lone_proxied_source_declining_the_representation_surfaces_its_501() {
-        let exclusive = read_outcome(vec![answer(ForwardingMode::Exclusive, AnswerStanding::ErrorStatus(501))], 1);
+        let exclusive = read_outcome(vec![answer(ForwardingMode::Exclusive, AnswerStanding::ErrorStatus(501))]);
         pretty_assertions::assert_eq!(exclusive.sources.single_source_status, Some(501));
-        let redirect = read_outcome(vec![answer(ForwardingMode::Redirect, AnswerStanding::ErrorStatus(501))], 1);
+        let redirect = read_outcome(vec![answer(ForwardingMode::Redirect, AnswerStanding::ErrorStatus(501))]);
         pretty_assertions::assert_eq!(redirect.sources.single_source_status, Some(501));
 
-        let inclusive = read_outcome(vec![answer(ForwardingMode::Inclusive, AnswerStanding::ErrorStatus(501))], 1);
+        let inclusive = read_outcome(vec![answer(ForwardingMode::Inclusive, AnswerStanding::ErrorStatus(501))]);
         pretty_assertions::assert_eq!(inclusive.sources.single_source_status, None);
-        let forbidden = read_outcome(vec![answer(ForwardingMode::Exclusive, AnswerStanding::ErrorStatus(403))], 1);
+        let forbidden = read_outcome(vec![answer(ForwardingMode::Exclusive, AnswerStanding::ErrorStatus(403))]);
         pretty_assertions::assert_eq!(forbidden.sources.single_source_status, None);
-        let several = read_outcome(
-            vec![
-                answer(ForwardingMode::Exclusive, AnswerStanding::ErrorStatus(501)),
-                answer(ForwardingMode::Inclusive, AnswerStanding::Answered),
-            ],
-            2,
-        );
+        let several = read_outcome(vec![
+            answer(ForwardingMode::Exclusive, AnswerStanding::ErrorStatus(501)),
+            read_of("other", None),
+        ]);
         pretty_assertions::assert_eq!(several.sources.single_source_status, None);
         pretty_assertions::assert_eq!(several.sources.registrations, 2);
+    }
+
+    /// Clause 4.3.6.3 sends one registration a read for each block and constraint it
+    /// covers the request by. It is one source all the same, so its 501 is the
+    /// operation's when it answered none of them, and one it did answer stands.
+    #[test]
+    fn a_lone_proxied_source_asked_twice_surfaces_its_501_unless_it_answered_once() {
+        let declined = || answer(ForwardingMode::Redirect, AnswerStanding::ErrorStatus(501));
+        let failed = || answer(ForwardingMode::Redirect, AnswerStanding::NoAnswer);
+        let answered = || answer(ForwardingMode::Redirect, AnswerStanding::Answered);
+        for (answers, status) in [
+            (vec![declined(), declined()], Some(501)),
+            (vec![failed(), declined()], Some(501)),
+            (vec![answered(), declined()], None),
+            (vec![failed(), failed()], None),
+        ] {
+            let standings: Vec<_> = answers.iter().map(|answer| answer.standing).collect();
+            let outcome = read_outcome(answers);
+            pretty_assertions::assert_eq!(
+                (outcome.sources.single_source_status, outcome.sources.registrations),
+                (status, 1),
+                "{standings:?}"
+            );
+        }
     }
 
     /// Clause 4.3.6.2: an auxiliary source answering beside the one exclusive
@@ -426,15 +459,12 @@ mod tests {
     /// the operation's answer.
     #[test]
     fn an_auxiliary_source_beside_a_lone_proxied_one_leaves_its_501_the_answer() {
-        let outcome = read_outcome(
-            vec![
-                answer(ForwardingMode::Auxiliary, AnswerStanding::Answered),
-                answer(ForwardingMode::Exclusive, AnswerStanding::ErrorStatus(501)),
-            ],
-            1,
-        );
+        let outcome = read_outcome(vec![
+            answer(ForwardingMode::Auxiliary, AnswerStanding::Answered),
+            answer(ForwardingMode::Exclusive, AnswerStanding::ErrorStatus(501)),
+        ]);
         pretty_assertions::assert_eq!(outcome.sources.single_source_status, Some(501));
-        let auxiliary_alone = read_outcome(vec![answer(ForwardingMode::Auxiliary, AnswerStanding::ErrorStatus(501))], 0);
+        let auxiliary_alone = read_outcome(vec![answer(ForwardingMode::Auxiliary, AnswerStanding::ErrorStatus(501))]);
         pretty_assertions::assert_eq!(auxiliary_alone.sources.single_source_status, None);
     }
 }

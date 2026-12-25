@@ -373,3 +373,127 @@ async fn an_entity_map_from_a_query_body_asks_the_store_with_each_selector() {
         "{boat}"
     );
 }
+
+/// The purges a source registered for `entities` gets for `query`, sorted, or none
+/// where it is not contacted. The client writes `acting`, what a purge has beside a
+/// query, after `query`.
+async fn purged(entities: &Value, query: &str, acting: &str) -> Vec<String> {
+    let (source, registration) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &json!({"information": [{"entities": entities}]})).await;
+    let service = service(Arc::new(FixedRegistrationStore::new(vec![registration])));
+    let context = ContextSpec::none();
+    let params: EntityQueryParameters = serde_urlencoded::from_str(query).expect("a valid entity query");
+    let filters = expanded(&service, &context, None, None).await;
+    let request = ForwardPurgeRequest {
+        query: &params,
+        filters: &filters,
+        dataset: None,
+        local_ids: &[],
+        query_string: &format!("{query}{acting}"),
+        entity_map: EntityMapInUse::None,
+        context: &context,
+        triggering: TriggeringRequest::default(),
+    };
+    let results = service.forward_purge(&ContextTarget::Live, request).await.expect("the purge is forwarded");
+    let requests = received(&source.source).await;
+    pretty_assertions::assert_eq!(results.len(), requests.len(), "one result for each purge");
+    let decoded = |request: &wiremock::Request| {
+        let pairs = request.url.query_pairs().map(|(name, value)| format!("{name}={value}"));
+        pairs.collect::<Vec<_>>().join("&")
+    };
+    let mut sent: Vec<String> = requests.iter().map(decoded).collect();
+    sent.sort_unstable();
+    sent
+}
+
+/// Clauses 4.3.6.1 and 5.6.21.4: a purge names the entities the registration covers
+/// alone, by its types, identifiers and patterns, one purge for each constraint its
+/// entries are under, and carries every other parameter as the client wrote it.
+#[tokio::test]
+async fn a_purge_names_only_what_the_registration_covers() {
+    let vehicle = "https://uri.etsi.org/ngsi-ld/default-context/Vehicle";
+    let bus = "https://uri.etsi.org/ngsi-ld/default-context/Bus";
+    for (entities, query, acting, expected) in [
+        (
+            json!([{"type": vehicle}]),
+            "type=Vehicle&q=speed%3E5",
+            "&drop=speed&local=false",
+            vec!["type=Vehicle&q=speed>5&drop=speed"],
+        ),
+        (
+            json!([{"type": vehicle, "idPattern": "urn:v:.*"}]),
+            "type=Vehicle",
+            "",
+            vec!["type=Vehicle&idPattern=urn:v:.*"],
+        ),
+        (json!([{"type": vehicle, "id": "urn:v:1"}]), "type=Vehicle", "", vec!["id=urn:v:1&type=Vehicle"]),
+        (
+            json!([{"type": vehicle, "id": "urn:v:1"}]),
+            "type=Vehicle&idPattern=urn:v:.*",
+            "",
+            vec!["id=urn:v:1&type=Vehicle"],
+        ),
+        (json!([{"type": vehicle}]), "type=Vehicle,Bus", "", vec!["type=Vehicle"]),
+        (json!([{"type": vehicle}]), "q=speed%3E5", "", vec!["type=Vehicle&q=speed>5"]),
+        (
+            json!([{"type": vehicle, "idPattern": "urn:v:.*"}, {"type": bus, "idPattern": "urn:b:.*"}]),
+            "type=Vehicle,Bus",
+            "&keep=speed",
+            vec!["type=Bus&idPattern=urn:b:.*&keep=speed", "type=Vehicle&idPattern=urn:v:.*&keep=speed"],
+        ),
+        (
+            json!([{"type": vehicle, "idPattern": "urn:v:.*"}]),
+            "type=Vehicle&id=urn:v:1,urn:w:1",
+            "",
+            vec!["id=urn:v:1&type=Vehicle"],
+        ),
+        (json!([{"type": vehicle, "id": "urn:v:1"}]), "type=Vehicle&idPattern=urn:w:.*", "", vec![]),
+    ] {
+        pretty_assertions::assert_eq!(purged(&entities, query, acting).await, expected, "{entities} {query}{acting}");
+    }
+}
+
+/// Clause 4.3.6.7: the identifiers a registration narrows a purge to can be more than
+/// one URL holds, and are then named by several purges, each once.
+#[tokio::test]
+async fn the_identifiers_a_purge_is_narrowed_to_are_spread_over_urls_that_fit() {
+    let ids: Vec<String> = (100..400).map(|number| format!("urn:ngsi-ld:Vehicle:{}{number}", "x".repeat(40))).collect();
+    let entries: Vec<_> = ids
+        .iter()
+        .map(|id| json!({"type": "https://uri.etsi.org/ngsi-ld/default-context/Vehicle", "id": id}))
+        .collect();
+    let sent = purged(&json!(entries), "type=Vehicle&q=speed%3E5", "").await;
+    assert!(sent.len() > 1, "{}", sent.len());
+    let mut named = Vec::new();
+    for query in &sent {
+        let list = query.strip_prefix("id=").and_then(|rest| rest.strip_suffix("&type=Vehicle&q=speed>5"));
+        named.extend(list.expect("the identifiers of one run").split(',').map(str::to_owned));
+    }
+    named.sort_unstable();
+    pretty_assertions::assert_eq!(named, ids);
+}
+
+/// Clause 4.3.6.1: a purge names every type the registration declares, however long
+/// their names are together, each in one purge.
+#[tokio::test]
+async fn the_types_a_purge_is_narrowed_to_are_spread_over_urls_that_fit() {
+    let types: Vec<String> = (100..300).map(|number| format!("https://example.org/{}{number}", "t".repeat(40))).collect();
+    let sent = purged(&json!([{"type": types}]), "q=speed%3E5", "").await;
+    assert!(sent.len() > 1, "{}", sent.len());
+    let mut named = Vec::new();
+    for query in &sent {
+        let list = query.strip_prefix("type=").and_then(|rest| rest.strip_suffix("&q=speed>5"));
+        named.extend(list.expect("the types of one purge").split(',').map(str::to_owned));
+    }
+    named.sort_unstable();
+    pretty_assertions::assert_eq!(named, types);
+}
+
+/// What a client wrote is not the broker's to cut, so a purge it makes longer than any
+/// budget is sent once, whole, for its source to take or refuse.
+#[tokio::test]
+async fn a_purge_that_fits_no_url_is_sent_whole() {
+    let long = "x".repeat(9_000);
+    let entities = json!([{"type": "https://uri.etsi.org/ngsi-ld/default-context/Vehicle"}, {"type": "https://uri.etsi.org/ngsi-ld/default-context/Bus"}]);
+    let sent = purged(&entities, &format!("type=Vehicle,Bus&q=brand==%22{long}%22"), "").await;
+    pretty_assertions::assert_eq!(sent, [format!("type=Vehicle,Bus&q=brand==\"{long}\"")]);
+}

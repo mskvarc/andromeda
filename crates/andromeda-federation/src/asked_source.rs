@@ -78,8 +78,6 @@ pub fn judged_together(asked: &[AskedSource], named: &[AttributeName], attribute
 /// The registrations a temporal read is about to be sent to.
 #[derive(Debug)]
 pub(crate) struct AskedRegistrations {
-    /// How many reads they are sent.
-    reads: usize,
     /// The Attributes each declares, as [`AskedSource::declared`] says them.
     declared: IndexMap<Identifier, Option<Vec<AttributeName>>>,
 }
@@ -87,12 +85,8 @@ pub(crate) struct AskedRegistrations {
 impl AskedRegistrations {
     /// The registrations of `reads`, one for each read it is sent.
     pub(crate) fn of<'r>(reads: impl Iterator<Item = &'r ContextSourceRegistration>) -> AskedRegistrations {
-        let mut asked = AskedRegistrations {
-            reads: 0,
-            declared: IndexMap::new(),
-        };
+        let mut asked = AskedRegistrations { declared: IndexMap::new() };
         for registration in reads {
-            asked.reads += 1;
             // clone: the registrations move into the fan-out that reads their answers back
             asked.declared.insert(registration.id.clone(), declared_by(registration));
         }
@@ -116,7 +110,7 @@ impl AskedRegistrations {
                 }
             })
             .collect();
-        let mut outcome = read_outcome(answers, self.reads);
+        let mut outcome = read_outcome(answers);
         outcome.sources.asked = asked;
         outcome
     }
