@@ -26,11 +26,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{plan::JoinPlan, typed::TypedEntities};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{entity_selection::EntitySelection, filter::reading::filter_reading::FilterReading, page_window::PageWindow};
-use andromeda_ngsi_ld_request::{
-    entity::GetEntityParams,
-    follow_up_inputs::FollowUpInputs,
-    query::{entity::admitted::AdmittedEntityQuery, selection_mut::SelectionMut},
-};
+use andromeda_ngsi_ld_request::{entity::GetEntityParams, follow_up_inputs::FollowUpInputs, query::entity::admitted::AdmittedEntityQuery};
 use axum::http::Uri as HttpUri;
 
 /// Where the entities a map attributes to this broker come from.
@@ -171,8 +167,7 @@ pub(crate) async fn resolve_query_map_use(
         .resolve_use(referenced, flag, &fingerprint, query.entity_map_lifetime.as_ref())
         .await
         .with_entity_instance(instance)?;
-    let SelectionMut { id, entity_selectors } = query.selection_mut();
-    map_use.hold_selection(&written.selection.selectors, id, entity_selectors);
+    map_use.hold_selection(&written.selection.selectors, query.selection_mut());
     Ok(map_use)
 }
 

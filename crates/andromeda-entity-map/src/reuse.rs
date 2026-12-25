@@ -11,10 +11,8 @@
 use crate::{considered_part::ConsideredPart, error::EntityMapError, query_scoping::hold_selection_to_map, service::ReferencedEntityMap};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
-use andromeda_ngsi_ld_query::{
-    entity_constraint::EntityConstraint,
-    name_stage::{NameStage, Written},
-};
+use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::NameStage};
+use andromeda_ngsi_ld_request::query::selection_mut::SelectionMut;
 
 /// Whether the request asked for the map's location (Table 6.4.3.2-1 `entityMap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,20 +91,15 @@ impl EntityMapUse {
         })
     }
 
-    /// Hold a query's entity selection, its flat `id` list and its `selectors`,
-    /// to the live map the query runs under, if it reuses one, and note which
-    /// entities of the map the query considers by the selectors `written`: its
-    /// own, before the map narrows them.
-    pub fn hold_selection<S: NameStage>(
-        &mut self,
-        written: &[EntityConstraint<S>],
-        id: &mut Option<Vec<Identifier>>,
-        selectors: &mut Vec<EntityConstraint<Written>>,
-    ) {
+    /// Hold the entity `selection` of a query to the live map the query runs
+    /// under, if it reuses one, and note which entities of the map the query
+    /// considers by the selectors `written`: its own, before the map narrows
+    /// them.
+    pub fn hold_selection<S: NameStage>(&mut self, written: &[EntityConstraint<S>], selection: SelectionMut<'_>) {
         match self {
             EntityMapUse::Reuse { map, considered } => {
                 *considered = ConsideredPart::of(map, written);
-                hold_selection_to_map(map, id, selectors);
+                hold_selection_to_map(map, selection);
             }
             EntityMapUse::Mint(_) | EntityMapUse::None => {}
         }

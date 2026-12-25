@@ -35,16 +35,18 @@ use andromeda_federation::{
 use andromeda_http_response::declined_representation::single_source_declined;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
-use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
+use andromeda_ngsi_ld_query::{entity_selection::ConsideredEntities, temporal::scope_standing::ScopeStanding};
 use axum::http::{HeaderMap, Uri};
 use std::collections::HashSet;
 use tracing::warn;
 
 /// How far a temporal query reaches (clause 5.5.13 `local`).
 ///
-/// Clause 5.5.13 lets a request be "limited to the local scope", and a Snapshot
-/// branch has no distributed reading at all, so both answers are decided here
-/// once and the forwarding reads that answer rather than a flag.
+/// Clause 5.5.13 lets a request be "limited to the local scope", a Snapshot
+/// branch has no distributed reading at all, and a query an Entity Map left no
+/// entity to consider has none for a source to hold (clause 5.5.14), so all
+/// three answers are decided here once and the forwarding reads that answer
+/// rather than a flag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum QueryScope {
     /// The query stays inside this broker; no context source is contacted.
@@ -56,10 +58,12 @@ pub(crate) enum QueryScope {
 impl QueryScope {
     /// How far `params` reaches against `target`.
     pub(crate) fn of(target: &ContextTarget, params: &TemporalQueryParameters) -> QueryScope {
-        if target.permits_federation() && !params.is_local() {
-            QueryScope::Distributed
-        } else {
-            QueryScope::Local
+        if !target.permits_federation() || params.is_local() {
+            return QueryScope::Local;
+        }
+        match ConsideredEntities::of_request(params.id.as_deref()) {
+            ConsideredEntities::NoEntity => QueryScope::Local,
+            ConsideredEntities::Selected => QueryScope::Distributed,
         }
     }
 

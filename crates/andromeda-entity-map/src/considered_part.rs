@@ -1,6 +1,7 @@
 //! Which entities of a reused Entity Map one request considers (clause
 //! 5.5.14).
 
+use crate::query_scoping::identifiers_named;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
 use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, identifier_axis::IdentifierAxis, name_stage::NameStage};
@@ -32,20 +33,16 @@ impl ConsideredPart {
     /// types, so nothing says which selector the entity belongs to.
     #[must_use]
     pub fn of<S: NameStage>(map: &EntityMap, written: &[EntityConstraint<S>]) -> ConsideredPart {
-        let mut ids: HashSet<&Identifier> = HashSet::new();
-        let mut patterns = Vec::new();
+        let mut named: Option<HashSet<Identifier>> = None;
         for selector in written {
             match selector.identifier_axis() {
-                IdentifierAxis::Ids(named) => ids.extend(named),
-                IdentifierAxis::Pattern(pattern) => patterns.push(pattern),
+                axis @ (IdentifierAxis::Ids(_) | IdentifierAxis::Pattern(_)) => {
+                    named.get_or_insert_default().extend(identifiers_named(map, axis));
+                }
                 IdentifierAxis::Any => {}
             }
         }
-        if ids.is_empty() && patterns.is_empty() {
-            return ConsideredPart::Whole;
-        }
-        let named = |id: &&Identifier| ids.contains(id) || patterns.iter().any(|pattern| pattern.is_match(id.as_str()));
-        ConsideredPart::Named(map.entity_ids().filter(named).cloned().collect()) // clone: the part outlives the borrow of the map
+        named.map_or(ConsideredPart::Whole, ConsideredPart::Named)
     }
 
     /// Whether the request considers the entity `id`.

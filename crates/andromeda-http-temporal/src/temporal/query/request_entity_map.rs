@@ -29,31 +29,28 @@ use andromeda_http_extraction::follow_up_context::under_follow_up_context;
 use andromeda_http_headers::ngsild_entity_map::NgsiLdEntityMap;
 use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::date_time::NgsiLdDateTime};
 use andromeda_ngsi_ld_query::filter::reading::filter_reading::FilterReading;
-use andromeda_ngsi_ld_request::follow_up_inputs::FollowUpInputs;
+use andromeda_ngsi_ld_request::{follow_up_inputs::FollowUpInputs, query::temporal::admitted::AdmittedTemporalRequest};
 use andromeda_temporal::{error::TemporalError, temporal_invariant::TemporalInvariant};
 use axum::http::Uri;
 
-/// Resolve the Entity Map the query runs under and hold the query to it.
+/// Resolve the Entity Map the query runs under.
 ///
 /// Clause 5.5.14: a referenced live map fixes the entities the query considers
 /// and the sources it contacts, and holds the query to the creating request's
 /// parameters (the temporal window excepted); an expired or unknown one yields
 /// no inference, so a fresh map is created instead. The fingerprint is taken
-/// over `query` and `csf`, the compiled query as written before it is
-/// narrowed, which compiles only for a read that runs under a map, and over
-/// the request's other inputs, the `@context` `query` expands under among
-/// them, as the client wrote it. A map-scoped follow-up may omit the temporal
-/// window, which then stands for all history up to a far-future horizon.
+/// over `query` and `csf`, the compiled query as written, which compiles only
+/// for a read that runs under a map, and over the request's other inputs, the
+/// `@context` `query` expands under among them, as the client wrote it.
 ///
 /// # Errors
 ///
 /// The classified failure of fingerprinting the request or of reading the map
-/// store, and [`TemporalError::Validation`] when the far-future horizon cannot
-/// be parsed.
+/// store.
 pub(super) async fn resolve_query_map(
     entity_maps: &EntityMapService,
     target: &ContextTarget,
-    params: &mut TemporalQueryParameters,
+    params: &TemporalQueryParameters,
     query: &WrittenQuery<'_>,
     csf: Option<&FilterReading>,
     referenced: Option<&NgsiLdEntityMap>,
@@ -73,16 +70,22 @@ pub(super) async fn resolve_query_map(
         })
     })
     .with_instance(instance)?;
-    let mut map_use = entity_maps
+    entity_maps
         .resolve_use(referenced, flag, &fingerprint, params.entity_map_lifetime.as_ref())
         .await
-        .with_instance(instance)?;
-    map_use.hold_selection(&compiled.entities.selectors, &mut params.id, &mut params.entity_selectors);
-    let map_use = map_use;
-    if map_use.reused().is_some() {
-        open_window(params).with_instance(instance)?;
-    }
-    Ok(map_use)
+        .with_instance(instance)
+}
+
+/// `query`, held to the live map `map_use` reuses.
+///
+/// The query was admitted as the client wrote it, an omitted temporal window
+/// standing for all history. A map that lists nothing it names then leaves it no
+/// entity to consider (clause 5.5.14), which is not a query that named none
+/// (clause 5.7.4.4).
+pub(super) fn held_to_map(mut query: AdmittedTemporalRequest, map_use: &mut EntityMapUse) -> AdmittedTemporalRequest {
+    let written = query.selectors().into_owned(); // clone: the map rewrites the selectors while they are read
+    map_use.hold_selection(&written, query.selection_mut());
+    query
 }
 
 /// Stand an omitted temporal window for all history up to a far-future
@@ -138,4 +141,88 @@ pub(crate) async fn record_query_map(
             RecordingFailure::LocalEntities(problem) => problem,
             RecordingFailure::Store(error) => ProblemResponse::classified(error.classify_for_temporal_http(), instance.clone()), // clone: the problem response owns the request URI it names
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::temporal::{
+        TemporalQueryParameters,
+        query::{forwarding::QueryScope, request_entity_map::held_to_map},
+    };
+    use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_entity_map::{considered_part::ConsideredPart, reuse::EntityMapUse};
+    use andromeda_linked_retrieval::admission::TemporalJoin;
+    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_ngsi_ld_model::{entity_map::EntityMap, query::body::Query};
+    use andromeda_ngsi_ld_query::filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, language_targeting::LanguageTargeting};
+    use andromeda_ngsi_ld_request::query::temporal::{admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
+    use chrono::{TimeDelta, Utc};
+    use sonic_rs::json;
+
+    fn identifier(text: &str) -> Identifier {
+        text.parse().expect("an identifier")
+    }
+
+    /// `params`, admitted and held to a map listing Vehicle a1, which a source holds.
+    fn followed(params: TemporalQueryParameters) -> AdmittedTemporalRequest {
+        let mut map = EntityMap::local(identifier("urn:ngsi-ld:EntityMap:1"), Utc::now() + TimeDelta::hours(1), []);
+        map.add_remote_entities(&identifier("urn:ngsi-ld:ContextSourceRegistration:1"), [identifier("urn:ngsi-ld:Vehicle:a1")]);
+        let mut map_use = EntityMapUse::Reuse {
+            map: Box::new(map),
+            considered: ConsideredPart::Whole,
+        };
+        let admission = FilterAdmission {
+            complexity: FilterComplexityLimits::PARSED,
+            language_targeting: LanguageTargeting::Specification,
+        };
+        let admitted = params
+            .admit(TemporalQueryOperation::Query, TemporalJoin::Spec, admission)
+            .expect("the query is one a client may send");
+        held_to_map(admitted, &mut map_use)
+    }
+
+    /// Clause 5.5.14: an `EntityMap` "fixes the Entities to be considered". A
+    /// follow-up that names nothing the map lists considers none, so no source
+    /// can hold one of it and none is asked. One that names a listed Entity asks
+    /// the sources for it.
+    #[test]
+    fn a_temporal_follow_up_naming_nothing_the_map_lists_is_answered_with_nothing() {
+        for (named, considered, scope) in [
+            ("idPattern=%5Eurn:ngsi-ld:Vehicle:c", vec![], QueryScope::Local),
+            ("id=urn:ngsi-ld:Vehicle:b1", vec![], QueryScope::Local),
+            (
+                "idPattern=%5Eurn:ngsi-ld:Vehicle:a",
+                vec![identifier("urn:ngsi-ld:Vehicle:a1")],
+                QueryScope::Distributed,
+            ),
+        ] {
+            let query = format!("type=Vehicle&{named}&timerel=after&timeAt=2019-01-01T00:00:00Z");
+            let held = followed(serde_urlencoded::from_str(&query).expect("a valid query"));
+            pretty_assertions::assert_eq!(held.id, Some(considered), "{named}");
+            pretty_assertions::assert_eq!(QueryScope::of(&ContextTarget::Live, &held), scope, "{named}");
+        }
+    }
+
+    /// Clause 5.7.4.4 refuses a query that names no `type`, `attrs`, `q` or
+    /// `geoQ`. One whose selectors the map leaves no Entity named a type in each,
+    /// and is answered with nothing.
+    #[test]
+    fn a_temporal_union_naming_nothing_the_map_lists_is_no_query_too_wide() {
+        for selectors in [
+            json!([{"type": "Vehicle", "idPattern": "^urn:ngsi-ld:Vehicle:b"}, {"type": "Bus", "idPattern": "^urn:ngsi-ld:Bus:c"}]),
+            json!([{"type": "Vehicle", "id": "urn:ngsi-ld:Vehicle:b1"}, {"type": "Bus", "id": "urn:ngsi-ld:Bus:c1"}]),
+            json!([{"type": "Vehicle", "idPattern": "^urn:ngsi-ld:Vehicle:b"}]),
+        ] {
+            let body: Query = sonic_rs::from_value(&json!({
+                "type": "Query",
+                "entities": selectors,
+                "temporalQ": {"timerel": "after", "timeAt": "2019-01-01T00:00:00Z"}
+            }))
+            .expect("a valid body");
+            let held = followed(TemporalQueryParameters::try_from(body).expect("a temporal query"));
+            assert!(held.entity_selectors.is_empty(), "{selectors}");
+            pretty_assertions::assert_eq!(held.id, Some(Vec::new()), "{selectors}");
+            pretty_assertions::assert_eq!(QueryScope::of(&ContextTarget::Live, &held), QueryScope::Local, "{selectors}");
+        }
+    }
 }

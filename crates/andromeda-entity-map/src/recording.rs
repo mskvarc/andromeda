@@ -190,6 +190,7 @@ mod tests {
         entity_map_fingerprint::{MapRequestKind, QueryFingerprint, RequestFingerprint},
     };
     use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written};
+    use andromeda_ngsi_ld_request::query::selection_mut::SelectionMut;
     use chrono::{DateTime, TimeZone, Utc};
     use std::{
         future::{Future, ready},
@@ -383,10 +384,15 @@ mod tests {
             };
             let mut map_use = reusing(map);
             let mut id = Some(named.ids.clone());
-            map_use.hold_selection(&[named], &mut id, &mut Vec::new());
+            let selection = SelectionMut {
+                id: &mut id,
+                id_pattern: None,
+                entity_selectors: &mut Vec::new(),
+            };
+            map_use.hold_selection(&[named], selection);
             let local = Local::answering(Ok(Vec::new()));
 
-            let recorded = service.record_read(map_use, contributions, &local, PageFiltering::Applied, matches).await;
+            let recorded = service.record_read(map_use, contributions, &local, matches).await;
             assert!(matches!(recorded, Ok(Some(_))));
 
             let stored = service.retrieve(&identifier("urn:ngsi-ld:EntityMap:6")).await?;

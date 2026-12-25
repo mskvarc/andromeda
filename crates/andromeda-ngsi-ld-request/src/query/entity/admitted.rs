@@ -75,6 +75,7 @@ impl AdmittedEntityQuery {
     pub const fn selection_mut(&mut self) -> SelectionMut<'_> {
         SelectionMut {
             id: &mut self.params.id,
+            id_pattern: self.params.id_pattern.as_ref(),
             entity_selectors: &mut self.params.entity_selectors,
         }
     }

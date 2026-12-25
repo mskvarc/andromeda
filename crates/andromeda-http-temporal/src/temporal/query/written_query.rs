@@ -65,6 +65,11 @@ impl<'a> WrittenQuery<'a> {
         self.context
     }
 
+    /// The query admitted as the client wrote it, with an omitted window opened.
+    pub(super) fn into_admitted(self) -> AdmittedTemporalRequest {
+        self.admitted
+    }
+
     /// The compiled query, compiled on the first call.
     ///
     /// # Errors

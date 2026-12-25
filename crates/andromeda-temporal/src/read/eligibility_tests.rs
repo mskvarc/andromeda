@@ -410,6 +410,17 @@ async fn an_attribute_never_recorded_here_is_refused_only_without_a_source() {
     }
 }
 
+/// Clause 5.5.14 fixes the Entities a follow-up considers. One left none
+/// aggregates nothing, and no source is asked for it, so what no source was
+/// asked about refuses nothing either.
+#[tokio::test]
+async fn a_query_considering_no_entity_is_not_refused_for_an_attribute_never_recorded_here() {
+    let mut params = average_load();
+    params.select_only(Vec::new());
+    let reader = ShapedReader::new([], &[]);
+    query_of(reader, &params, ContributedEntities::default()).await.expect("nothing is aggregated");
+}
+
 /// Clause 5.7.3.4 counts the last n instances of the merged Entity, so a String
 /// among the last n held here refuses nothing once a source holds a part of the
 /// Entity: the aggregation over the parts judges it. Without a `lastN` every

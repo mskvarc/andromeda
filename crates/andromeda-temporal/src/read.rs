@@ -23,6 +23,7 @@ use andromeda_ngsi_ld_model::temporal::temporal_document::{TemporalDocument, win
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
     count_policy::CountPolicy,
+    entity_selection::ConsideredEntities,
     page_window::PageWindow,
     projection::{
         attrs_selection::AttrsAdmission,
@@ -270,6 +271,10 @@ impl TemporalService {
     /// attribute, or every one an `omit` spares, is not, which is why the
     /// statement itself must also refuse to fold a value-derived aggregate for
     /// a family Table 4.5.19.1-3 marks N/A.
+    ///
+    /// A query an Entity Map left no Entity to consider (clause 5.5.14)
+    /// aggregates nothing, so nothing about it is judged: no source is asked
+    /// whether it recorded an attribute this broker did not.
     async fn ensure_requested_attributes_aggregable(
         &self,
         scope: &TemporalReadScope<'_>,
@@ -277,6 +282,10 @@ impl TemporalService {
         holders: ShapeHolders<'_>,
         source_answers: SourceAnswers,
     ) -> Result<(), TemporalError> {
+        match compiled.entities.considered {
+            ConsideredEntities::NoEntity => return Ok(()),
+            ConsideredEntities::Selected => {}
+        }
         let attributes = requested_attributes(compiled)?;
         if attributes.is_empty() {
             return Ok(());

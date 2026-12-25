@@ -256,7 +256,7 @@ mod tests {
         error::EntityMapError,
         fingerprint::{FingerprintedRequest, fingerprint_of, purge_fingerprint_of},
         pruning::PageCheck,
-        query_scoping::scope_query_ids,
+        query_scoping::identifiers_named,
         reuse::{EntityMapFlag, EntityMapUse},
         service::{EntityMapService, ReferencedEntityMap},
         store::{EntityMapMutation, EntityMapStoreFuture, entity_map_records::EntityMapRecords},
@@ -270,6 +270,7 @@ mod tests {
         entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
         filter::{Filter, compiled_filter::CompiledFilter, language_matching::LanguageMatching},
+        identifier_axis::IdentifierAxis,
         name_stage::Written,
         namespace_expander::EXAMPLE_NAMESPACE,
         type_selection::TypeSelection,
@@ -572,7 +573,7 @@ mod tests {
 
         let stored = service.retrieve(&map.id).await?;
         pretty_assertions::assert_eq!(stored.entity_ids().collect::<Vec<_>>(), vec![&identifier("urn:a"), &identifier("urn:c")]);
-        pretty_assertions::assert_eq!(scope_query_ids(&stored, None), vec![identifier("urn:a"), identifier("urn:c")]);
+        pretty_assertions::assert_eq!(identifiers_named(&stored, IdentifierAxis::Any), vec![identifier("urn:a"), identifier("urn:c")]);
         Ok(())
     }
 

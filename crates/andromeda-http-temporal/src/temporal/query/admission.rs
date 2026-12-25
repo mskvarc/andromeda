@@ -16,7 +16,7 @@ use crate::{
         TemporalQueryParameters,
         query::{
             page::{PageSource, QueriedPage},
-            request_entity_map::resolve_query_map,
+            request_entity_map::{held_to_map, resolve_query_map},
             written_query::WrittenQuery,
         },
     },
@@ -128,19 +128,26 @@ pub(super) async fn admit_request(
             QueriedPage::requested(pagination.identified(&identity), &params, PagePointers::OverRequestUri).with_instance(instance)?
         }
     };
-    let map_use = resolve_query_map(
+    let mut map_use = resolve_query_map(
         &state.entity_maps,
         target,
-        &mut params,
+        &params,
         &written,
         registration_filters.csf(),
         protocol.entity_map.as_ref(),
         instance,
     )
     .await?;
-    let params = params
-        .admit(TemporalQueryOperation::Query, service.linked_retrieval(), service.filter_admission())
-        .with_instance(instance)?;
+    // A follow-up under a live map may omit the temporal window, which any
+    // other query is refused without.
+    let params = if map_use.reused().is_some() {
+        held_to_map(written.into_admitted(), &mut map_use)
+    } else {
+        params
+            .admit(TemporalQueryOperation::Query, service.linked_retrieval(), service.filter_admission())
+            .with_instance(instance)?
+    };
+    let map_use = map_use;
     let read = ParticipatingRead {
         requested_scope: params.execution_scope(),
         client_query: ClientQuery::TemporalQuery(&params),

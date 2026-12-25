@@ -34,7 +34,7 @@ use andromeda_http_response::{headers::with_entity_map, problem_response::Proble
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
 use andromeda_ngsi_ld_query::filter::reading::filter_reading::FilterReading;
-use andromeda_ngsi_ld_request::query::{entity::admitted::AdmittedEntityQuery, selection_mut::SelectionMut};
+use andromeda_ngsi_ld_request::query::entity::admitted::AdmittedEntityQuery;
 use axum::{http::Uri as HttpUri, response::Response};
 
 /// Which `EntityMap` a purge determined its entities from (Table 6.4.3.3-2).
@@ -121,8 +121,7 @@ pub(crate) async fn resolve_purge_map(
         .with_entity_instance(instance)?;
     match resolved {
         ReferencedEntityMap::Live(map) => {
-            let SelectionMut { id, entity_selectors } = query.selection_mut();
-            hold_selection_to_map(&map, id, entity_selectors);
+            hold_selection_to_map(&map, query.selection_mut());
             // `resolve_reuse` already hands back a boxed map.
             Ok(PurgeEntityMap::Used(map))
         }
