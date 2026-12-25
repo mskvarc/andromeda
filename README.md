@@ -224,7 +224,7 @@ Andromeda is fast, and speed was one of the reasons I built it. I'm not publishi
 
 ### Testing
 
-More than 22,000 tests cover Andromeda. Many of them drive a running broker through its API, among them the ETSI NGSI-LD conformance tests, the examples from annex C of the specification, and scenarios with several brokers. Rust does part of the work before any test runs, because each value the specification defines has a type that only valid input can build.
+More than 25,000 tests cover Andromeda. Many of them drive a running broker through its API, among them the ETSI NGSI-LD conformance tests, the examples from annex C of the specification, and scenarios with several brokers. Rust does part of the work before any test runs, because each value the specification defines has a type that only valid input can build.
 
 Read more in [Project status](https://andromeda.skvarc.com/docs/project-status/).
 
