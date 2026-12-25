@@ -11,7 +11,6 @@ use crate::temporal::{
 };
 use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{
-    entity_result::temporal_contributions_of,
     outcome::ForwardedTemporalEntities,
     split_entities::SplitEntities,
     temporal_result::{SourceNarrowing, merge_temporal_query_results},
@@ -77,6 +76,7 @@ pub(crate) fn merge_forwarded_history(
         });
     };
     let contributed = history.holds_remote_entities();
+    let contributions = history.contributions();
     let ForwardedHistory {
         sources,
         budget,
@@ -89,9 +89,9 @@ pub(crate) fn merge_forwarded_history(
         past_the_cut: _,
         latest_instants: _,
         evidence: _,
+        cut_follow_ups: _,
     } = history;
     let warnings = collect_temporal_warnings(&sources);
-    let contributions: Vec<SourceContribution> = temporal_contributions_of(&sources).collect();
     let sources: Vec<ForwardedTemporalEntities> = match filtering {
         SplitEntities::Split => sources
             .into_iter()

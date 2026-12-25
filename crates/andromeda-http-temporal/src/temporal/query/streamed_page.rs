@@ -28,7 +28,7 @@ use crate::{
     temporal_answer::start_temporal_page,
 };
 use andromeda_entity_map::reuse::EntityMapUse;
-use andromeda_federation::{entity_result::temporal_contributions_of, outcome::ForwardedTemporalEntities};
+use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_http_response::unreadable_entity_warning::{UnreadableEntity, with_unreadable_entity_warnings};
 use andromeda_linked_retrieval::join::RetrievingJoin;
@@ -94,12 +94,7 @@ pub(super) async fn answer_streamed_page(
     written.with_instance(uri)?;
     let rendered = writer.finish().with_instance(uri)?;
     let AnsweringSources { forwarded, language_warning } = sources;
-    let (mut warnings, contributions) = forwarded.map_or_default(|history| {
-        (
-            collect_temporal_warnings(&history.sources),
-            temporal_contributions_of(&history.sources).collect(),
-        )
-    });
+    let (mut warnings, contributions) = forwarded.map_or_default(|history| (collect_temporal_warnings(&history.sources), history.contributions()));
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
     warnings.extend(language_warning);

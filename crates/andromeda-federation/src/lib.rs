@@ -8,6 +8,8 @@ pub mod aggregation_gathering;
 mod alike_reads;
 /// The body a context source answered a forwarded write with.
 pub mod answer_body;
+/// Whether what a context source answered a read with is all it holds of it.
+mod answer_extent;
 /// What the pages of a context source's answer are of.
 mod answer_pages;
 /// Reading a context source's answer of entities into the model.

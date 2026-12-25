@@ -164,6 +164,16 @@ impl ContextSource {
         self.mount(request.mock(answer)).await
     }
 
+    /// Answers the next request `request` describes with `answer`, and those after it as before. A mock tried earlier wins,
+    /// so `request` needs a priority before that of the standing answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SourceError::Server`] before the source serves.
+    pub async fn answer_once(&self, request: &SourceRequest, answer: ResponseTemplate) -> Result<(), SourceError> {
+        self.mount(request.mock(answer).up_to_n_times(1)).await
+    }
+
     /// Every `verb` request the source received on `request_path`, in arrival order.
     ///
     /// # Errors

@@ -1,5 +1,6 @@
 use crate::{
     FederationService,
+    entity_result::contributions_of,
     fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
     forwarded_query::client_query::ClientQuery,
     local_source::LocalSource,
@@ -10,6 +11,7 @@ use crate::{
 };
 use andromeda_configuration::schema::federation::FederationConfig;
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_entity_map::contribution::AnswerExtent;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_ngsi_ld_lexicon::context_source_alias::ContextSourceAlias;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
@@ -38,6 +40,24 @@ fn registration(source: &MockServer, id: &str, mode: &str) -> ContextSourceRegis
     .expect("a valid registration")
 }
 
+/// The service forwarding by the registrations of `store`.
+fn service_over(store: &Arc<FixedRegistrationStore>) -> FederationService {
+    let shared: Arc<FixedRegistrationStore> = Arc::clone(store);
+    FederationService::new(
+        Arc::clone(&shared) as Arc<dyn RegistrationDirectory>,
+        shared,
+        store.census(),
+        Arc::new(NoLocalEntities),
+        JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds"),
+        LocalSource::new(
+            ContextSourceAliases::new(ContextSourceAlias::new("phased-broker").expect("a valid alias")),
+            TenantRef::UnnamedDefault,
+        ),
+        &FederationConfig::default(),
+    )
+    .expect("the service builds")
+}
+
 fn answer(number: usize) -> ResponseTemplate {
     let entities = json!([{"id": format!("urn:ngsi-ld:Vehicle:{number:04}"), "type": "Vehicle"}]);
     ResponseTemplate::new(StatusCode::OK).set_body_raw(sonic_rs::to_vec(&entities).expect("the answer serializes"), "application/json")
@@ -56,21 +76,7 @@ async fn a_query_reads_its_registrations_once_and_contacts_each_source_in_its_ph
         registration(&inclusive, "urn:ngsi-ld:ContextSourceRegistration:inclusive", "inclusive"),
         registration(&auxiliary, "urn:ngsi-ld:ContextSourceRegistration:auxiliary", "auxiliary"),
     ]));
-    let shared: Arc<FixedRegistrationStore> = Arc::clone(&store);
-    let census = store.census();
-    let service = FederationService::new(
-        Arc::clone(&shared) as Arc<dyn RegistrationDirectory>,
-        shared,
-        census,
-        Arc::new(NoLocalEntities),
-        JsonLdEngine::builder().allow_remote(false).build().expect("the engine builds"),
-        LocalSource::new(
-            ContextSourceAliases::new(ContextSourceAlias::new("phased-broker").expect("a valid alias")),
-            TenantRef::UnnamedDefault,
-        ),
-        &FederationConfig::default(),
-    )
-    .expect("the service builds");
+    let service = service_over(&store);
     let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle").expect("a valid query");
     let context = ContextSpec::none();
     let budget = ResultBudget::new(ResultLimits {
@@ -107,4 +113,52 @@ async fn a_query_reads_its_registrations_once_and_contacts_each_source_in_its_ph
 
     pretty_assertions::assert_eq!((received(&inclusive).await.len(), received(&auxiliary).await.len()), (1, 1));
     pretty_assertions::assert_eq!(store.asked_specifications().len(), 1);
+}
+
+/// Clause 4.3.6.7: what a source leaves out of an answer in full it does not
+/// hold, and a failure or a warning says nothing of it. A 404 is a source's
+/// word that it holds nothing (clause 6.3.17), which contributes nothing.
+#[tokio::test]
+async fn a_source_that_fails_or_warns_contributes_in_part() {
+    let id = "urn:ngsi-ld:ContextSourceRegistration:1";
+    let warned = answer(1).insert_header("NGSILD-Warning", "199 source \"a source behind it did not answer\"");
+    let status = |status: u16| ResponseTemplate::new(status);
+    for (answered, contributed) in [
+        (answer(1), Some((1, AnswerExtent::InFull))),
+        (warned, Some((1, AnswerExtent::InPart))),
+        (status(500), Some((0, AnswerExtent::InPart))),
+        (status(400), Some((0, AnswerExtent::InPart))),
+        (status(404), None),
+    ] {
+        let source = MockServer::start().await;
+        answer_in_turn(&source, "GET", QUERY_PATH, [answered]).await;
+        let service = service_over(&Arc::new(FixedRegistrationStore::new(vec![registration(&source, id, "inclusive")])));
+        let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle").expect("a valid query");
+        let context = ContextSpec::none();
+        let limit = NonZeroU32::new(100).expect("a positive limit");
+        let budget = ResultBudget::new(ResultLimits {
+            distinct_entities: limit,
+            source_rows: limit,
+        });
+        let request = ForwardQueryRequest {
+            client_query: ClientQuery::EntityQuery(&query),
+            delivery: QueryDelivery::Query,
+            split: SplitEntities::Complete,
+            context: &context,
+            triggering: TriggeringRequest::default(),
+            csf: None,
+            geo: None,
+            entity_map: EntityMapInUse::None,
+            budget: &budget,
+        };
+        let matched = service.match_query(&ContextTarget::Live, &request).await.expect("the registration matches");
+        let outcome = service
+            .forward_query(&ContextTarget::Live, request, matched.into_phases().primary)
+            .await
+            .expect("the phase completes");
+        let contributions: Vec<_> = contributions_of(&outcome.results)
+            .map(|contribution| (contribution.entity_ids.len(), contribution.extent))
+            .collect();
+        pretty_assertions::assert_eq!(contributions, Vec::from_iter(contributed));
+    }
 }

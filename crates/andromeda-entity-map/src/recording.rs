@@ -11,7 +11,7 @@
 //! are the parameters of [`EntityMapService::record_read`].
 
 use crate::{
-    contribution::{SourceContribution, linked_maps},
+    contribution::{SourceContribution, answered_in_full, linked_maps},
     error::EntityMapError,
     pruning::PageCheck,
     reuse::EntityMapUse,
@@ -73,7 +73,7 @@ pub enum PageMatches {
     Undecided,
     /// Each holder decided its own entities: the match set is what this broker
     /// still holds (listed as [`MapListing::Rechecked`]) together with every
-    /// identifier each consulted source returned.
+    /// identifier each source returned.
     PerSource,
     /// `splitEntities` (clause 5.5.9.3): the broker evaluated the deferred `q`,
     /// geoquery and `scopeQ` over the merged local-plus-forwarded result, so the
@@ -131,29 +131,22 @@ impl EntityMapService {
                 // the query leave the map instead of being offered to the pages
                 // that follow. Clause 5.5.14 lets the request ask about some of
                 // them alone, and the others are not checked.
-                let (matching, consulted) = match matches {
+                let consulted = answered_in_full(&contributions);
+                let matching = match matches {
                     PageMatches::Undecided => return Ok(Some(map.id)),
                     // Each source decided its own contribution, so the match set
                     // is what the broker still holds plus every identifier a
-                    // consulted source returned.
+                    // source returned.
                     PageMatches::PerSource => {
                         let mut matching = local.identifiers(MapListing::Rechecked).await.map_err(RecordingFailure::LocalEntities)?;
-                        let mut consulted = Vec::with_capacity(contributions.len());
-                        for contribution in contributions {
-                            consulted.push(contribution.registration);
-                            matching.extend(contribution.entity_ids);
-                        }
-                        (matching, consulted)
+                        matching.extend(contributions.into_iter().flat_map(|contribution| contribution.entity_ids));
+                        matching
                     }
                     // Clause 5.5.9.3: under `splitEntities` no single source
                     // decided the match, so the survivors of the broker's own
-                    // recheck over the merged result are the whole match set. The
-                    // per-source answers are only candidates and name every
-                    // source that was consulted.
-                    PageMatches::Merged(survivors) => {
-                        let consulted = contributions.into_iter().map(|contribution| contribution.registration).collect::<Vec<_>>();
-                        (survivors, consulted)
-                    }
+                    // recheck over the merged result are the whole match set, and
+                    // the per-source answers are only candidates.
+                    PageMatches::Merged(survivors) => survivors,
                 };
                 self.prune_unmatched(&map, &PageCheck::new(matching, consulted, considered))
                     .await
@@ -177,7 +170,7 @@ impl EntityMapService {
 mod tests {
     use crate::{
         considered_part::ConsideredPart,
-        contribution::SourceContribution,
+        contribution::{AnswerExtent, SourceContribution},
         error::EntityMapError,
         recording::{LocalMapEntities, MapListing, PageMatches, RecordingFailure},
         reuse::EntityMapUse,
@@ -347,6 +340,7 @@ mod tests {
         let contributions = vec![SourceContribution {
             registration: registration.clone(),
             entity_ids: vec![identifier("urn:remote")],
+            extent: AnswerExtent::InFull,
             linked_map: None,
         }];
         let local = Local::answering(Err("a split page lists nothing to recheck locally"));
@@ -358,6 +352,44 @@ mod tests {
         let stored = service.retrieve(&identifier("urn:ngsi-ld:EntityMap:5")).await?;
         pretty_assertions::assert_eq!(stored.entity_ids().collect::<Vec<_>>(), vec![&identifier("urn:a")]);
         assert!(local.asked_for().is_empty(), "a split page does not ask for a local recheck listing");
+        Ok(())
+    }
+
+    /// Clause 4.3.6.7 removes what does "not match the filters at the time of
+    /// checking". An entity a source that failed may hold was not checked,
+    /// whether that source holds all of it or a part, and whoever decides the
+    /// match. One a source that answered in full left out was.
+    #[tokio::test]
+    async fn the_entities_of_a_source_that_answered_in_part_stay() -> Result<(), EntityMapError> {
+        for matches in [PageMatches::PerSource, PageMatches::Merged(vec![identifier("urn:returned")])] {
+            let service = service();
+            let [answering, failing] = ["urn:r:answering", "urn:r:failing"].map(identifier);
+            let mut map = map_of("urn:ngsi-ld:EntityMap:7", ["urn:local", "urn:in-parts"].map(identifier));
+            map.add_remote_entities(&answering, ["urn:gone"].map(identifier));
+            map.add_remote_entities(&failing, ["urn:in-parts", "urn:returned", "urn:unanswered"].map(identifier));
+            service.store(&map).await?;
+            let contribution = |registration: &Identifier, entity_ids, extent| SourceContribution {
+                registration: registration.clone(),
+                entity_ids,
+                extent,
+                linked_map: None,
+            };
+            let contributions = vec![
+                contribution(&answering, Vec::new(), AnswerExtent::InFull),
+                contribution(&failing, vec![identifier("urn:returned")], AnswerExtent::InPart),
+            ];
+
+            let recorded = service
+                .record_read(reusing(map), contributions, &Local::answering(Ok(Vec::new())), matches)
+                .await;
+            assert!(matches!(recorded, Ok(Some(_))));
+
+            let stored = service.retrieve(&identifier("urn:ngsi-ld:EntityMap:7")).await?;
+            pretty_assertions::assert_eq!(
+                stored.entity_ids().map(Identifier::as_str).collect::<Vec<_>>(),
+                ["urn:in-parts", "urn:returned", "urn:unanswered"]
+            );
+        }
         Ok(())
     }
 
@@ -376,6 +408,7 @@ mod tests {
             let contributions = vec![SourceContribution {
                 registration,
                 entity_ids: vec![identifier("urn:remote:1")],
+                extent: AnswerExtent::InFull,
                 linked_map: None,
             }];
             let named = EntityConstraint::<Written> {
@@ -419,6 +452,7 @@ mod tests {
         let contributions = vec![SourceContribution {
             registration: registration.clone(),
             entity_ids: Vec::new(),
+            extent: AnswerExtent::InFull,
             linked_map: Some(linked.clone()),
         }];
 
@@ -443,6 +477,7 @@ mod tests {
         let contributions = vec![SourceContribution {
             registration: registration.clone(),
             entity_ids: vec![identifier("urn:remote")],
+            extent: AnswerExtent::InFull,
             linked_map: Some(linked.clone()),
         }];
 

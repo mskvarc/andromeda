@@ -23,7 +23,8 @@ use std::collections::HashSet;
 pub struct PageCheck {
     /// The identifiers that still matched while the page was prepared.
     matching: HashSet<Identifier>,
-    /// The registrations whose context sources answered this preparation.
+    /// The registrations whose context sources answered this preparation in
+    /// full.
     consulted: HashSet<Identifier>,
     /// The entities of the map the request considers.
     considered: ConsideredPart,
@@ -32,7 +33,7 @@ pub struct PageCheck {
 impl PageCheck {
     /// Record what one page preparation checked: the identifiers that still
     /// matched the request's filters, the registrations whose context sources
-    /// answered it, and the entities of the map the request considers.
+    /// answered it in full, and the entities of the map the request considers.
     pub fn new(matching: impl IntoIterator<Item = Identifier>, consulted: impl IntoIterator<Item = Identifier>, considered: ConsideredPart) -> PageCheck {
         PageCheck {
             matching: matching.into_iter().collect(),
@@ -54,11 +55,11 @@ impl PageCheck {
             .collect()
     }
 
-    /// Whether the holder `source` names answered this page preparation.
+    /// Whether the holder `source` names answered this page preparation in full.
     ///
     /// A broker reads its own store for every page it prepares, so it always
     /// answers for the entities it holds itself; a registration was consulted
-    /// only when its context source contributed to this preparation.
+    /// only when its context source left nothing of this preparation out.
     fn was_consulted(&self, source: &EntityMapSource) -> bool {
         match source {
             EntityMapSource::Local => true,

@@ -194,6 +194,10 @@ fn join_latest(history: &mut ForwardedHistory, latest: ForwardedHistory, params:
     history
         .sources
         .retain(|source| source.registration_id.as_ref().is_none_or(|registration| !recovered.contains(registration)));
+    // The answers leave their ranges behind, and an entity past the cut of one
+    // may be missing from the aggregates as well.
+    let cut_short = latest.iter().filter(|source| source.stops_short());
+    history.cut_follow_ups.extend(cut_short.filter_map(|source| source.registration_id.clone())); // clone: the list outlives the answers it is read from
     let datasets = DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default());
     for (registration, answers) in by_registration(latest) {
         if recovered.contains(&registration) {

@@ -2,6 +2,7 @@
 
 use crate::{
     answer_body::AnswerBody,
+    answer_extent::answer_extent,
     error::FederationError,
     matched_sources::MatchedSources,
     partial_page::{PartialPage, nearest_range_end, says_where_it_stops},
@@ -192,6 +193,7 @@ impl ForwardedEntities {
         Some(SourceContribution {
             registration: self.registration_id.clone()?,
             entity_ids: self.entities.iter().map(|received| received.state.id().clone()).collect(),
+            extent: answer_extent(&self.warnings, &[]),
             linked_map: self.linked_map.clone(),
         })
     }
@@ -230,6 +232,7 @@ impl ForwardedTemporalEntities {
         Some(SourceContribution {
             registration: self.registration_id.clone()?,
             entity_ids: self.entities.iter().filter_map(|history| history.id().cloned()).collect(),
+            extent: answer_extent(&self.warnings, &self.partial_pages),
             linked_map: self.linked_map.clone(),
         })
     }

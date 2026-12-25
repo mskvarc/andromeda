@@ -10,6 +10,7 @@ use crate::{
     },
     test_history::{held_aggregates, held_history},
 };
+use andromeda_entity_map::contribution::AnswerExtent;
 use andromeda_federation::{dataset_keeping::DatasetKeeping, outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -225,6 +226,38 @@ async fn a_refusing_source_that_answers_its_latest_instances_loses_its_refusal()
         ]
     );
     pretty_assertions::assert_eq!(history.refusing, Vec::<Identifier>::new());
+}
+
+/// Clause 6.3.10: latest instances that stop short leave out the entities
+/// without one before the cut, so the silence of their source on an entity says
+/// nothing, whether they replace its refusal, follow a 404, or stand beside
+/// aggregates that may leave the entity out as well.
+#[tokio::test]
+async fn a_source_whose_latest_instances_stop_short_contributes_in_part() {
+    let refusal = answered("refusing", Vec::new(), vec![warning("returned HTTP 400")]);
+    let mut history = history(vec![refusal, answered("aggregating", vec![aggregates(1)], Vec::new())], &["refusing"]);
+    let mut latest_of_each = Vec::new();
+    for name in ["refusing", "aggregating", "silent", "whole"] {
+        latest_of_each.push(ForwardedTemporalEntities {
+            partial_pages: (name != "whole").then_some(PartialPage::Unranged).into_iter().collect(),
+            ..answered(name, vec![latest(2).await], Vec::new())
+        });
+    }
+    join_latest(&mut history, self::history(latest_of_each, &[]), &TemporalQueryParameters::default());
+    let extents: Vec<(Identifier, AnswerExtent)> = history
+        .contributions()
+        .into_iter()
+        .map(|contribution| (contribution.registration, contribution.extent))
+        .collect();
+    pretty_assertions::assert_eq!(
+        extents,
+        [
+            (registration("aggregating"), AnswerExtent::InPart),
+            (registration("refusing"), AnswerExtent::InPart),
+            (registration("silent"), AnswerExtent::InPart),
+            (registration("whole"), AnswerExtent::InFull),
+        ]
+    );
 }
 
 /// A source that refuses its latest instances too refuses for a reason of its

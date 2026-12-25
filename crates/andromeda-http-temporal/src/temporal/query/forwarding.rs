@@ -13,7 +13,10 @@ use crate::temporal::{
     query::{admission::AdmittedQuery, holder_narrowing::HolderNarrowing, part_evidence::PartEvidence, source_periods::LatestAnswers},
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity_map::reuse::EntityMapUse;
+use andromeda_entity_map::{
+    contribution::{AnswerExtent, SourceContribution},
+    reuse::EntityMapUse,
+};
 use andromeda_failure_classification::{
     forwarding_failure::local_federation_failure,
     result_limit_failure::{classify_instance_budget_refusal, classify_result_budget_refusal},
@@ -21,6 +24,7 @@ use andromeda_failure_classification::{
 use andromeda_federation::{
     FederationService,
     asked_source::AskedSource,
+    entity_result::temporal_contributions_of,
     expanded_registration_filters::ExpandedRegistrationFilters,
     instance_budget::InstanceBudget,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
@@ -202,6 +206,9 @@ pub(crate) struct ForwardedHistory {
     pub(crate) latest_instants: Option<LatestAnswers>,
     /// What the answers say of the parts that need no asking for.
     pub(crate) evidence: PartEvidence,
+    /// The registrations whose source cut a request of this broker's own short,
+    /// whose range the answers here no longer name (clause 6.3.10).
+    pub(crate) cut_follow_ups: Vec<Identifier>,
 }
 
 impl ForwardedHistory {
@@ -209,6 +216,17 @@ impl ForwardedHistory {
     /// page an incomplete view of the result (clause 5.5.9).
     pub(crate) fn holds_remote_entities(&self) -> bool {
         self.sources.iter().any(|source| !source.entities.is_empty())
+    }
+
+    /// What each source contributed to the Entity Map of the read.
+    pub(crate) fn contributions(&self) -> Vec<SourceContribution> {
+        let mut contributions: Vec<SourceContribution> = temporal_contributions_of(&self.sources).collect();
+        for contribution in &mut contributions {
+            if self.cut_follow_ups.contains(&contribution.registration) {
+                contribution.extent = AnswerExtent::InPart;
+            }
+        }
+        contributions
     }
 
     /// How many local rows the merge needs at most: one past the entity limit,
@@ -328,6 +346,7 @@ pub(crate) async fn forward_temporal_history(
             past_the_cut: Vec::new(),
             latest_instants: None,
             evidence: PartEvidence::default(),
+            cut_follow_ups: Vec::new(),
         })),
     }
 }
@@ -407,6 +426,7 @@ mod tests {
                 past_the_cut: Vec::new(),
                 latest_instants: None,
                 evidence: PartEvidence::default(),
+                cut_follow_ups: Vec::new(),
             }
         }
     }
