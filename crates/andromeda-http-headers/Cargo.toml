@@ -17,7 +17,7 @@ andromeda-configuration.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 chrono = "0.4.45"
 derive_more = { version = "2.1.1", features = ["display", "into"] }
-endonym = "0.1.0"
+endonym = "0.2.0"
 headers = "0.4.2"
 http = "1.6.0"
 httpdate = "1.0.3"

@@ -35,8 +35,8 @@ derive_more = { version = "2.1.1", features = ["deref", "display", "from", "is_v
 foldhash = "0.2.0"
 indexmap = "2.14.2"
 iri-rs = "4.1.1"
-jsonld = "0.31.0"
-jsonld-syntax = "0.31.0"
+jsonld = "0.32.0"
+jsonld-syntax = "0.32.0"
 serde = "1.0.230"
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }

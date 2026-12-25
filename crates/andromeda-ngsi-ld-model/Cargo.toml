@@ -34,7 +34,7 @@ cefact-units = { version = "1.0.0", features = ["serde"] }
 chrono = "0.4.45"
 compact_str = { version = "0.10.0", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "deref_mut", "display", "from", "into"] }
-endonym = "0.1.0"
+endonym = "0.2.0"
 foldhash = "0.2.0"
 geo = "0.34.0"
 http = "1.6.0"

@@ -3,7 +3,7 @@
 //! The NGSI-LD `DateTime`, `Date` and `Time` are read by the clause 4.6.3
 //! readers of [`crate::time`]. An XSD datatype is read by its XSD 1.1 lexical
 //! space. `xsd:dateTime`, `xsd:date` and `xsd:time` are XSD datatypes with
-//! their own, wider lexical spaces (a zone offset, any fractional width): the
+//! their own, wider lexical spaces (a zone offset, a fraction to the nanosecond): the
 //! NGSI-LD core context names `ngsi-ld:DateTime`, `ngsi-ld:Date` and
 //! `ngsi-ld:Time` and maps none of them to XSD, so a literal declared as one
 //! of those XSD datatypes is held to XSD and is no NGSI-LD time value.

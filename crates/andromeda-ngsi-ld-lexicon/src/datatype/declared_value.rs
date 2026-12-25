@@ -271,6 +271,10 @@ mod tests {
             ("decimal", "100", "100"),
             ("decimal", "0.0000001", "0.0000001"),
             ("decimal", "-0", "0"),
+            ("decimal", "5.", "5"),
+            ("decimal", ".5", "0.5"),
+            ("decimal", "-.5", "-0.5"),
+            ("nonPositiveInteger", "-0", "0"),
             ("long", "+42", "42"),
             ("unsignedByte", "007", "7"),
         ] {
@@ -375,6 +379,8 @@ mod tests {
         for (datatype, text) in [
             (xsd_rs::XSD_INTEGER, "1.5"),
             (xsd_rs::XSD_DECIMAL, "INF"),
+            (xsd_rs::XSD_DECIMAL, "."),
+            (xsd_rs::XSD_NEGATIVE_INTEGER, "-0"),
             (xsd_rs::XSD_BOOLEAN, "yes"),
             (xsd_rs::XSD_DOUBLE, "abc"),
         ] {

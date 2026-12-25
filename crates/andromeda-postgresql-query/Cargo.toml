@@ -38,7 +38,7 @@ andromeda-architecture-checks.workspace = true
 andromeda-ngsi-ld-query = { workspace = true, features = ["test-support"] }
 andromeda-postgresql-seaquery = { workspace = true, features = ["test-support"] }
 andromeda-q-corpus.workspace = true
-endonym = "0.1.0"
+endonym = "0.2.0"
 insta = "1.49.0"
 pretty_assertions = "1.4.1"
 regex = "1.13.2"

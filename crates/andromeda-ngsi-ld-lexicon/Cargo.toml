@@ -24,7 +24,7 @@ compact_str = { version = "0.10.0", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "display", "from", "from_str", "into"] }
 heapless = "0.9.4"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
-rdfx = "0.26.0"
+rdfx = "0.27.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_with = "3.25.0"
 static-regular-grammar = "2.0.2"
@@ -34,7 +34,7 @@ thiserror = "2.0.21"
 url = { version = "2.5.9", features = ["serde"] }
 urn-rs = { version = "1.0.0", features = ["serde", "static"] }
 uuid = { version = "1.29.3", features = ["serde", "v4", "v5", "v7"] }
-xsd-rs = "0.11.0"
+xsd-rs = "0.12.0"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

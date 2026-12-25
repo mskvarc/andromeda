@@ -124,7 +124,7 @@ dependencies = [
  "sonic-rs",
  "strum",
  "syn 3.0.10",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "toml_edit",
  "url",
  "url-macro",
@@ -221,7 +221,7 @@ dependencies = [
  "sqlx",
  "strum",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-util",
  "tower",
@@ -269,7 +269,7 @@ dependencies = [
  "temp-env",
  "tempfile",
  "textwrap",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "toml",
  "toml_edit",
  "url",
@@ -293,7 +293,7 @@ dependencies = [
  "pretty_assertions",
  "serde",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "typed-builder",
  "uuid",
 ]
@@ -317,7 +317,7 @@ dependencies = [
  "serde",
  "serde_json_canonicalizer",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "url",
  "uuid",
@@ -331,7 +331,7 @@ dependencies = [
  "andromeda-architecture-checks",
  "andromeda-ngsi-ld-lexicon",
  "pretty_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -369,7 +369,7 @@ dependencies = [
  "serde",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-util",
  "tracing",
@@ -416,7 +416,7 @@ dependencies = [
  "criterion",
  "dashmap",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "futures",
  "geo",
  "indexmap 2.15.0",
@@ -425,7 +425,7 @@ dependencies = [
  "pretty_assertions",
  "serde_urlencoded",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "typed-builder",
@@ -450,7 +450,7 @@ dependencies = [
  "serde_urlencoded",
  "sha2 0.11.3",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
 ]
 
@@ -494,7 +494,7 @@ dependencies = [
  "iri-rs",
  "pretty_assertions",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
 ]
 
@@ -556,7 +556,7 @@ dependencies = [
  "serde_urlencoded",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "typed-builder",
@@ -636,7 +636,7 @@ dependencies = [
  "axum",
  "pretty_assertions",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
 ]
@@ -675,7 +675,7 @@ dependencies = [
  "pretty_assertions",
  "sha2 0.11.3",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
  "url",
@@ -723,7 +723,7 @@ dependencies = [
  "pretty_assertions",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
  "tracing",
@@ -764,7 +764,7 @@ dependencies = [
  "futures",
  "pretty_assertions",
  "serde_urlencoded",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
  "typed-builder",
@@ -813,7 +813,7 @@ dependencies = [
  "serde_urlencoded",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
  "tracing",
@@ -830,7 +830,7 @@ dependencies = [
  "andromeda-ngsi-ld-lexicon",
  "chrono",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "headers",
  "http",
  "httpdate",
@@ -841,7 +841,7 @@ dependencies = [
  "serde_with",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
 ]
 
@@ -858,7 +858,7 @@ dependencies = [
  "axum",
  "pretty_assertions",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
 ]
@@ -894,7 +894,7 @@ dependencies = [
  "headers",
  "pretty_assertions",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
 ]
@@ -925,7 +925,7 @@ dependencies = [
  "axum",
  "futures",
  "pretty_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
 ]
@@ -962,7 +962,7 @@ dependencies = [
  "pretty_assertions",
  "serde",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
  "url",
@@ -987,7 +987,7 @@ dependencies = [
  "pretty_assertions",
  "reqwest",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tls-listener",
  "tokio",
  "tokio-rustls",
@@ -1047,7 +1047,7 @@ dependencies = [
  "pretty_assertions",
  "sonic-rs",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
  "url",
@@ -1082,7 +1082,7 @@ dependencies = [
  "pin-project",
  "pretty_assertions",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "toml",
  "tower",
@@ -1133,7 +1133,7 @@ dependencies = [
  "mediatype",
  "metrics",
  "pretty_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
 ]
@@ -1204,7 +1204,7 @@ dependencies = [
  "pretty_assertions",
  "serde",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
 ]
@@ -1228,7 +1228,7 @@ dependencies = [
  "quinn",
  "rustls",
  "rustls-pki-types",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tower",
  "tower-http 0.7.1",
@@ -1251,7 +1251,7 @@ dependencies = [
  "serde_json_canonicalizer",
  "smallvec",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "toml",
  "zmij",
 ]
@@ -1289,7 +1289,7 @@ dependencies = [
  "reqwest",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "typed-builder",
@@ -1314,7 +1314,7 @@ dependencies = [
  "iri-rs",
  "pretty_assertions",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "typed-builder",
 ]
@@ -1358,7 +1358,7 @@ dependencies = [
  "serde",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
 ]
@@ -1382,7 +1382,7 @@ dependencies = [
  "compact_str",
  "derive_more",
  "either",
- "endonym",
+ "endonym 0.2.0",
  "foldhash",
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
@@ -1392,7 +1392,7 @@ dependencies = [
  "smallvec",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "typed-builder",
 ]
 
@@ -1416,7 +1416,7 @@ dependencies = [
  "chrono",
  "compact_str",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "indexmap 2.15.0",
  "iri-rs",
  "jsonld",
@@ -1425,7 +1425,7 @@ dependencies = [
  "serde",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "url",
 ]
@@ -1451,7 +1451,7 @@ dependencies = [
  "smallvec",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1480,7 +1480,7 @@ dependencies = [
  "static-regular-grammar",
  "strum",
  "tempora",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "url",
  "urn-rs",
  "uuid",
@@ -1509,7 +1509,7 @@ dependencies = [
  "chrono",
  "compact_str",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "foldhash",
  "geo",
  "http",
@@ -1521,7 +1521,7 @@ dependencies = [
  "serde_with",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "typed-builder",
  "url",
 ]
@@ -1538,7 +1538,7 @@ dependencies = [
  "pretty_assertions",
  "serde",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "zmij",
 ]
 
@@ -1555,7 +1555,7 @@ dependencies = [
  "serde",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1575,7 +1575,7 @@ dependencies = [
  "criterion",
  "derive-where",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "insta",
  "iri-rs",
  "pretty_assertions",
@@ -1586,7 +1586,7 @@ dependencies = [
  "serde_urlencoded",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "typed-builder",
  "winnow",
@@ -1605,7 +1605,7 @@ dependencies = [
  "andromeda-ngsi-ld-value-order",
  "andromeda-ngsi-ld-vocabulary",
  "andromeda-q-corpus",
- "endonym",
+ "endonym 0.2.0",
  "pretty_assertions",
  "proptest",
  "sonic-rs",
@@ -1632,7 +1632,7 @@ dependencies = [
  "andromeda-ngsi-ld-representation",
  "andromeda-ngsi-ld-vocabulary",
  "chrono",
- "endonym",
+ "endonym 0.2.0",
  "enumset",
  "geojson",
  "indexmap 2.15.0",
@@ -1641,7 +1641,7 @@ dependencies = [
  "serde",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "uuid",
 ]
 
@@ -1665,7 +1665,7 @@ dependencies = [
  "smallvec",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1686,7 +1686,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "form_urlencoded",
  "iri-rs",
  "pretty_assertions",
@@ -1695,7 +1695,7 @@ dependencies = [
  "sha2 0.11.3",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "typed-builder",
 ]
 
@@ -1765,7 +1765,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "pretty_assertions",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-util",
  "tracing",
@@ -1786,7 +1786,7 @@ dependencies = [
  "moka",
  "pretty_assertions",
  "reqwest",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "url",
 ]
@@ -1798,7 +1798,7 @@ dependencies = [
  "andromeda-architecture-checks",
  "derive_more",
  "pretty_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
 ]
 
@@ -1821,7 +1821,7 @@ dependencies = [
  "pretty_assertions",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
 ]
 
@@ -1882,14 +1882,14 @@ dependencies = [
  "bigdecimal",
  "cefact-units",
  "chrono",
- "endonym",
+ "endonym 0.2.0",
  "foldhash",
  "indexmap 2.15.0",
  "pretty_assertions",
  "serde",
  "sonic-rs",
  "sqlx",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
 ]
 
@@ -1915,7 +1915,7 @@ dependencies = [
  "dashmap",
  "pretty_assertions",
  "sqlx",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -1944,7 +1944,7 @@ dependencies = [
  "sea-query",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
 ]
 
@@ -2018,7 +2018,7 @@ dependencies = [
  "sonic-rs",
  "sqlx",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "url",
@@ -2038,7 +2038,7 @@ dependencies = [
  "pretty_assertions",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "uuid",
 ]
 
@@ -2052,7 +2052,7 @@ dependencies = [
  "serde",
  "sonic-rs",
  "sqlx",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2078,7 +2078,7 @@ dependencies = [
  "sea-query",
  "sqlx",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2104,7 +2104,7 @@ dependencies = [
  "sea-query",
  "sqlx",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
 ]
 
@@ -2126,7 +2126,7 @@ dependencies = [
  "sea-query",
  "sqlx",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "url",
@@ -2152,7 +2152,7 @@ dependencies = [
  "cefact-units",
  "chrono",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "insta",
  "iri-rs",
  "pretty_assertions",
@@ -2160,7 +2160,7 @@ dependencies = [
  "sea-query",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "typed-builder",
 ]
@@ -2190,7 +2190,7 @@ dependencies = [
  "sqlx",
  "sqlx-core",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2222,7 +2222,7 @@ dependencies = [
  "proptest",
  "semver",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "xxhash-rust",
 ]
 
@@ -2249,7 +2249,7 @@ dependencies = [
  "sea-query",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2292,7 +2292,7 @@ dependencies = [
  "cefact-units",
  "chrono",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "futures",
  "insta",
  "iri-rs",
@@ -2301,7 +2301,7 @@ dependencies = [
  "sonic-rs",
  "sqlx",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "uuid",
 ]
@@ -2316,7 +2316,7 @@ dependencies = [
  "andromeda-ngsi-ld-vocabulary",
  "iri-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -2349,7 +2349,7 @@ dependencies = [
  "serde_urlencoded",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "typed-builder",
  "url",
@@ -2364,7 +2364,7 @@ dependencies = [
  "fastrand",
  "futures",
  "pretty_assertions",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
 ]
 
@@ -2380,7 +2380,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
 ]
@@ -2424,7 +2424,7 @@ dependencies = [
  "indexmap 2.15.0",
  "pretty_assertions",
  "sonic-rs",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "url",
@@ -2479,7 +2479,7 @@ dependencies = [
  "sonic-rs",
  "strum",
  "tempfile",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "toml",
  "url",
  "which 8.0.7",
@@ -2524,7 +2524,7 @@ dependencies = [
  "rustc-hash 2.1.4",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "url",
@@ -2574,7 +2574,7 @@ dependencies = [
  "serde",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "typed-builder",
@@ -2594,7 +2594,7 @@ dependencies = [
  "derive_more",
  "pretty_assertions",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2612,7 +2612,7 @@ dependencies = [
  "parking_lot 0.13.0",
  "pretty_assertions",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
 ]
 
@@ -2649,7 +2649,7 @@ dependencies = [
  "cefact-units",
  "chrono",
  "derive_more",
- "endonym",
+ "endonym 0.2.0",
  "futures",
  "indexmap 2.15.0",
  "iri-rs",
@@ -2658,7 +2658,7 @@ dependencies = [
  "serde_urlencoded",
  "sonic-rs",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "uuid",
@@ -2680,7 +2680,7 @@ dependencies = [
  "futures",
  "pretty_assertions",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2725,7 +2725,7 @@ dependencies = [
  "sonic-rs",
  "sqlx",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-util",
  "url",
@@ -2774,7 +2774,7 @@ dependencies = [
  "sea-query",
  "sonic-rs",
  "sqlx",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "url",
  "uuid",
@@ -2908,7 +2908,7 @@ dependencies = [
  "nom",
  "num-traits",
  "rusticata-macros",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "time",
 ]
 
@@ -3169,7 +3169,7 @@ checksum = "143b9dc4a82ef340ffe7acead96af7dcc67cd38d0988b02614a1cb43ac8d97e7"
 dependencies = [
  "bon",
  "futures",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
 ]
@@ -4085,7 +4085,7 @@ version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71958f69fb2de856c5dd51ac9377e986ca1aa5919f931bf5395a807277f889a0"
 dependencies = [
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -4266,13 +4266,23 @@ checksum = "7ccbaff682694c9992b1784d79459bb4fb1c2bec9474c734464a4f2b8412aa5b"
 dependencies = [
  "bon",
  "derive_more",
- "endonym-grammar",
+ "endonym-grammar 0.1.0",
  "endonym-macros",
  "ref-cast",
+ "smol_str",
+ "thiserror 2.0.24",
+ "tinystr",
+]
+
+[[package]]
+name = "endonym"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ec109ad87df52c0a74bfd05b6f9e27418113768af8c39e58265d061d58237bc"
+dependencies = [
+ "endonym-grammar 0.2.0",
  "serde",
  "smol_str",
- "thiserror 2.0.21",
- "tinystr",
 ]
 
 [[package]]
@@ -4283,7 +4293,16 @@ checksum = "cf33bd225e3af2b25939408f3836fd3b8774f841c33106871360d707db31fa99"
 dependencies = [
  "derive_more",
  "strum",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
+ "winnow",
+]
+
+[[package]]
+name = "endonym-grammar"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8286966fdd2a2fe2b982950d5df484e2623548b8e511732f234c897bf4e77ddb"
+dependencies = [
  "winnow",
 ]
 
@@ -4293,7 +4312,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "605d95e7850a0822b6c9677307e45f3a6f91265042b84a2832a2309592a352a1"
 dependencies = [
- "endonym-grammar",
+ "endonym-grammar 0.1.0",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -4354,7 +4373,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4402,16 +4421,6 @@ dependencies = [
  "hashbag",
  "left-right",
  "smallvec",
-]
-
-[[package]]
-name = "faster-hex"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6d8d873f78e1d3e1998ed2084da9147e3cd2bb34b67814cd49a3902b970eb124"
-dependencies = [
- "defmt 0.3.101",
- "serde",
 ]
 
 [[package]]
@@ -4720,7 +4729,7 @@ dependencies = [
  "rstar 0.14.0",
  "sif-itree",
  "spade",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -4750,7 +4759,7 @@ dependencies = [
  "rstar 0.9.3",
  "serde",
  "spade",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -4772,7 +4781,7 @@ dependencies = [
  "log",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tinyvec",
 ]
 
@@ -4785,7 +4794,7 @@ dependencies = [
  "log",
  "scroll",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "wkt",
 ]
 
@@ -5086,7 +5095,7 @@ version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2b6253d384423a2240f1098c2fefe11d44191c1668e94546f6f727f4afc6b8b3"
 dependencies = [
- "faster-hex 2.1.0",
+ "faster-hex",
  "gix-error",
  "gix-macros",
  "gix-utils",
@@ -5240,7 +5249,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e198121152a397ad1007e3334931b04b393fa17f6af34f17b33e376b15bf5ea"
 dependencies = [
  "bstr",
- "faster-hex 2.1.0",
+ "faster-hex",
  "gix-error",
  "gix-trace",
 ]
@@ -6328,7 +6337,7 @@ dependencies = [
  "pct",
  "serde",
  "simdutf8",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -6514,7 +6523,7 @@ dependencies = [
  "jni-sys",
  "log",
  "simd_cesu8",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "walkdir 2.5.1",
  "windows-link 0.2.1",
 ]
@@ -6583,9 +6592,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf6d8e82cc9888de4ca004c2067cd39de1b5f3b53245d7cf2ce46b0801988be9"
+checksum = "cf3c60dfce067682e4fbf52299e37d8c9af0680df07c571a3384ae9db1bccf5f"
 dependencies = [
  "contextual",
  "iri-rs",
@@ -6600,14 +6609,14 @@ dependencies = [
  "jsonld-vocab",
  "jstrict",
  "rdfx",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "jsonld-compaction"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "571f1cb9591b9eee849d0d451dc66ef06d3dd46f653f07062f37b3c409467b7e"
+checksum = "5b768a77a2c1541226ac2ee8420f1026ded52d44965e2c1a5a4fc6fa7e54e128"
 dependencies = [
  "contextual",
  "derive-where",
@@ -6618,14 +6627,14 @@ dependencies = [
  "jstrict",
  "rdfx",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "jsonld-context-processing"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c372fc916cdba50e4ad0299de6179e4816d173ceffaf8053926229d0784e85a"
+checksum = "f49d9ab78805cf932b9c3528d1788f10ea3a8070c672bf522be78d777501620d"
 dependencies = [
  "contextual",
  "foldhash",
@@ -6638,9 +6647,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-core"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2f8889c73f3acf6098266e77d51dab85ff9552f771ee5305895c85b38bc9a7d3"
+checksum = "48cc9a1da471263c1cd40857240a818d8a52c95c79d319439813f51d8c8de320"
 dependencies = [
  "contextual",
  "derive-where",
@@ -6659,15 +6668,15 @@ dependencies = [
  "ryu-js",
  "serde",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
 ]
 
 [[package]]
 name = "jsonld-expandable"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ced4b9e6554e02eb55fa54c0d7cb207216f8b4dc7474ea9a87144fb101f0dfad"
+checksum = "673b29c1d1c6889084120eb971b9eb67efee0d38231b99ba0af9dcd1eb4b9c60"
 dependencies = [
  "jsonld-expandable-core",
  "proc-macro-crate",
@@ -6678,9 +6687,9 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expandable-core"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1f78a0629083e78010f6cf4fb5ccbbc04a624585f76ead9c0c8998c701afa557"
+checksum = "8c0cd378da5b11c0031cfe06d6c16ffa74bb901ab350a3170cac4e58125ff062"
 dependencies = [
  "chrono",
  "proc-macro2",
@@ -6690,44 +6699,44 @@ dependencies = [
 
 [[package]]
 name = "jsonld-expansion"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b5722f84dff4a8139e4e63f9c96649c0ae4d9f8543927a803fde07c00e271b6e"
+checksum = "614fec7c2f4af3b5c8eb13c6462c379e9618ec8cb4c4de9426c339def1d14fca"
 dependencies = [
  "contextual",
- "endonym",
+ "endonym 0.2.0",
  "jsonld-context-processing",
  "jsonld-core",
  "jsonld-syntax",
  "jstrict",
  "rdfx",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "jsonld-serialization"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a8fe0c8323221578ab8d5d7dc469b76d4b3909e5fc1bf9ba342fe0edccea385"
+checksum = "781071b89802ab5860f65829dcd2819b64ff4e0295ff58c63667e07da2171d1d"
 dependencies = [
  "iri-rs",
  "jsonld-core",
  "jstrict",
  "ld-core",
  "rdfx",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "xsd-rs",
 ]
 
 [[package]]
 name = "jsonld-syntax"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c85f6d4a10417a902cd55d6279e07c3ae069e529d7d40ce60b7a6b848e8f1a73"
+checksum = "102f8ad862f2546d206b38cf9aca181c86e6589231d380d597f1cb706f7d23b0"
 dependencies = [
  "contextual",
- "endonym",
+ "endonym 0.2.0",
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
  "iri-rs",
@@ -6736,14 +6745,14 @@ dependencies = [
  "serde",
  "smallvec",
  "smol_str",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
 name = "jsonld-vocab"
-version = "0.31.0"
+version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d560d05f12528bc9a230f2983cfe0009484dd07fa3ce81e9cbf127ef40af8a55"
+checksum = "85b6420345a54ae790bcb6eb65c3dee10720e5709bcb5413e2aa52ac2b081a85"
 dependencies = [
  "heck 0.5.0",
  "proc-macro-crate",
@@ -6763,7 +6772,7 @@ dependencies = [
  "pest_derive",
  "regex",
  "serde_json",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -6843,9 +6852,9 @@ checksum = "830d08ce1d1d941e6b30645f1a0eb5643013d835ce3779a5fc208261dbe10f55"
 
 [[package]]
 name = "ld-core"
-version = "0.8.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee76bc86cf773ab6d3a20da47e5cb7fdd6a53e75ea9a7e930c61e96f544b2e42"
+checksum = "c082facb1ed8ed1b1ffa0577b4d3e81e337ae045801f7c42325384ad74dbd81f"
 dependencies = [
  "derive-where",
  "derive_more",
@@ -6855,21 +6864,21 @@ dependencies = [
  "rdfx",
  "rpds",
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "xsd-rs",
 ]
 
 [[package]]
 name = "ld-core-derive"
-version = "0.8.0"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4c0d0da3d5b52d64175ae707494128ae46903a5aa66b8e3c3a1239fcb05fe6a6"
+checksum = "bd2792e4bc4eb82384465cdeeb7d272f4002685c2ad213484765da181bc7c914"
 dependencies = [
  "iri-rs",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -7149,7 +7158,7 @@ dependencies = [
  "metrics",
  "metrics-util",
  "quanta",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -7303,7 +7312,7 @@ dependencies = [
  "cefact-units",
  "chrono",
  "derive_more",
- "endonym",
+ "endonym 0.1.0",
  "hashbrown 0.17.2",
  "headers",
  "http",
@@ -7320,7 +7329,7 @@ dependencies = [
  "stacker",
  "strum",
  "tempora",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "unicode-properties",
  "url",
  "urn-rs",
@@ -7392,7 +7401,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7573,7 +7582,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e7719f5f3fc6fbf28f1b6b3d1cddd43958116db8f2e6c97e520757fbb490fcbf"
 dependencies = [
  "percent-encoding",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -7983,7 +7992,7 @@ version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be769465445e8c1474e9c5dac2018218498557af32d9ed057325ec9a41ae81bf"
 dependencies = [
- "heck 0.4.1",
+ "heck 0.5.0",
  "itertools 0.14.0",
  "log",
  "multimap",
@@ -8085,7 +8094,7 @@ dependencies = [
  "rustc-hash 2.1.4",
  "rustls",
  "socket2",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tracing",
  "web-time",
@@ -8108,7 +8117,7 @@ dependencies = [
  "rustls",
  "rustls-pki-types",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tinyvec",
  "tracing",
  "web-time",
@@ -8125,7 +8134,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8262,12 +8271,12 @@ dependencies = [
 
 [[package]]
 name = "rdfx"
-version = "0.26.0"
+version = "0.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "89787a478a3c686d110f6d17a7d1e6f338914dbf24550bc80ccf58658079f063"
+checksum = "bf82ab6469b054b6bca4a3f7a5c60ebcfcd35dfff682872001a9138c7d47882a"
 dependencies = [
  "educe",
- "endonym",
+ "endonym 0.2.0",
  "equivalent",
  "hashbrown 0.17.2",
  "indexmap 2.15.0",
@@ -8277,7 +8286,7 @@ dependencies = [
  "raw-btree",
  "replace_with",
  "slab",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -8573,7 +8582,7 @@ dependencies = [
  "rustls-native-certs",
  "rustls-pemfile",
  "rustls-webpki 0.102.8",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-rustls",
  "tokio-stream",
@@ -8633,7 +8642,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8700,7 +8709,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8863,7 +8872,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -9204,9 +9213,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 dependencies = [
  "serde",
 ]
@@ -9227,7 +9236,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9256,7 +9265,7 @@ dependencies = [
  "simdutf8",
  "sonic-number",
  "sonic-simd",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "zmij",
 ]
 
@@ -9342,7 +9351,7 @@ dependencies = [
  "serde_json",
  "sha2 0.11.3",
  "smallvec",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-stream",
  "tracing",
@@ -9384,7 +9393,7 @@ dependencies = [
  "sqlx-postgres",
  "sqlx-sqlite",
  "syn 2.0.119",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "url",
 ]
@@ -9413,7 +9422,7 @@ dependencies = [
  "sha1 0.11.0",
  "sha2 0.11.3",
  "sqlx-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
  "uuid",
 ]
@@ -9451,7 +9460,7 @@ dependencies = [
  "smallvec",
  "sqlx-core",
  "stringprep",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
  "uuid",
  "whoami",
@@ -9477,7 +9486,7 @@ dependencies = [
  "percent-encoding",
  "serde",
  "sqlx-core",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tracing",
  "url",
  "uuid",
@@ -9499,7 +9508,7 @@ dependencies = [
  "cfg-if",
  "libc",
  "psm",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9708,7 +9717,7 @@ dependencies = [
  "getrandom 0.4.4",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9718,7 +9727,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f4b329435c3f08287c109b35a2be639bb5502c82c5d38d5edea1d5e9ffd4c0c7"
 dependencies = [
  "itoa",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -9728,7 +9737,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix 1.1.6",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9752,11 +9761,11 @@ dependencies = [
 
 [[package]]
 name = "thiserror"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "09e52cb86a36cede5cb101bf8908837b3e4c6e5e59fe7fd85c23fb56200d189e"
+checksum = "c21300cb2a837045128c2d4c73955e9e85128ad08d789c1b41c24ee1b116d8d6"
 dependencies = [
- "thiserror-impl 2.0.21",
+ "thiserror-impl 2.0.24",
 ]
 
 [[package]]
@@ -9772,9 +9781,9 @@ dependencies = [
 
 [[package]]
 name = "thiserror-impl"
-version = "2.0.21"
+version = "2.0.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fe5197923287db20a58125f0bc85c062f7f2c892de97b18c356f9efb14b28524"
+checksum = "a34eeede7ab47a68da2c8682932c532f95f05d48040854615b1abea0beb3f2a1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9878,7 +9887,7 @@ checksum = "1461056cc1ef47003f7ee16e4cef3741068d4c7f6b627bfce49b7c00c120a530"
 dependencies = [
  "futures-util",
  "pin-project-lite",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "tokio",
  "tokio-rustls",
 ]
@@ -10092,7 +10101,7 @@ checksum = "050686193eb999b4bb3bc2acfa891a13da00f79734704c4b8b4ef1a10b368a3c"
 dependencies = [
  "crossbeam-channel",
  "symlink",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "time",
  "tracing-subscriber",
 ]
@@ -10333,7 +10342,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c4f450d46c56f894b15ba9d9c0dc3d12d5551f2a491abc9684b9773325d96e48"
 dependencies = [
  "serde",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
 ]
 
 [[package]]
@@ -10642,7 +10651,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10976,7 +10985,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7d6f32a0ff4a9f6f01231eb2059cc85479330739333e0e58cadf03b6af2cca10"
 dependencies = [
  "cfg-if",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11047,20 +11056,20 @@ dependencies = [
  "oid-registry",
  "ring",
  "rusticata-macros",
- "thiserror 2.0.21",
+ "thiserror 2.0.24",
  "time",
 ]
 
 [[package]]
 name = "xsd-rs"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8e18b0f02ddea5c33ac0bb73dea8eae5688e5f83294c1bd96bd574a0d84f3ea"
+checksum = "27d42215535cea028453397122302c6bd63e055c308b22304c4a4a276ea8b476"
 dependencies = [
  "base64-simd",
- "chrono",
- "faster-hex 1.0.0",
+ "faster-hex",
  "iri-rs",
+ "jiff 1.1.1",
  "lazy_static",
  "num-bigint",
  "num-rational",
@@ -11068,8 +11077,8 @@ dependencies = [
  "once_cell",
  "ordered-float",
  "pretty_dtoa",
- "static-regular-grammar",
- "thiserror 2.0.21",
+ "tempora",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

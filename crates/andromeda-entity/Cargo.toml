@@ -46,7 +46,7 @@ async-lock = "3.5.0"
 chrono = "0.4.45"
 dashmap = { version = "6.2.1", features = ["inline"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "from", "is_variant"] }
-endonym = "0.1.0"
+endonym = "0.2.0"
 futures = "0.3.34"
 geo = "0.34.0"
 indexmap = { version = "2.14.2", features = ["serde"] }

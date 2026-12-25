@@ -26,7 +26,7 @@ andromeda-ngsi-ld-vocabulary.workspace = true
 base64 = "0.23.1"
 chrono = "0.4.45"
 derive_more = { version = "2.1.1", features = ["deref", "display"] }
-endonym = "0.1.0"
+endonym = "0.2.0"
 form_urlencoded = "1.2.3"
 iri-rs = "4.1.1"
 serde = { version = "1.0.230", features = ["derive"] }
