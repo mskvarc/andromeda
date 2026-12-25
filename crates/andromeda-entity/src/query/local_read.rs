@@ -12,6 +12,7 @@ use andromeda_ngsi_ld_query::{
     filter::language_targeting::LanguageTargeting,
     projection::instance_system_times::InstanceSystemTimes,
 };
+use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use andromeda_ngsi_ld_request::query::entity::admitted::AdmittedEntityQuery;
 
 /// The query one local read of an entity query runs.
@@ -37,6 +38,25 @@ pub struct LocalRead<'q> {
     /// of the entities stored here included where Entities are split, `None`
     /// when they were not asked.
     pub reached: Option<&'q SourceHeldHops>,
+}
+
+impl LocalRead<'_> {
+    /// This read as it lists the entities an Entity Map is created with.
+    ///
+    /// Clause 4.3.6.7 has the pages of a map apply the filters again, and a hop
+    /// of `q` a source left unanswered decides on nothing: the entities naming
+    /// what it holds would be left out of the map for good. The map then lists
+    /// the candidates, as it does under split entities, and its pages decide.
+    #[must_use]
+    pub fn creating_a_map(self) -> Self {
+        let unanswered = self
+            .reached
+            .is_some_and(|hops| hops.failures().iter().any(LinkedResolutionFailure::leaves_unanswered));
+        LocalRead {
+            filters: if unanswered { CandidateFilters::Deferred } else { self.filters },
+            ..self
+        }
+    }
 }
 
 /// The datasets one of whose instances an Attribute needs for the projection of

@@ -69,7 +69,7 @@ use andromeda_ngsi_ld_query_evaluation::{
     q::{filter_run::filter_holds, hop_steps::hop_steps},
     queried_entity::linked_entities::NoLinkedEntities,
 };
-use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
+use andromeda_ngsi_ld_representation::linked_resolution_failure::{LinkedResolutionFailure, LinkedResolutionFailureKind};
 use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -302,6 +302,8 @@ pub(crate) struct Source {
     pub(crate) entities: Vec<EntityState>,
     /// The calls it leaves unanswered, counted from one.
     pub(crate) silent: Vec<usize>,
+    /// The calls it answers from a cache, counted from one.
+    pub(crate) cached: Vec<usize>,
     /// The entity-level system times of each entity it answers with.
     pub(crate) system_times: EntitySystemTimes,
 }
@@ -332,6 +334,7 @@ impl Source {
             blocks: vec![block(entity_type)],
             entities,
             silent: Vec::new(),
+            cached: Vec::new(),
             system_times: EntitySystemTimes::default(),
         }
     }
@@ -528,10 +531,11 @@ impl Sources {
                             ..received(held)
                         })
                         .collect(),
-                    warnings: is_silent
-                        .then(|| NgsiLdWarning::new(WarnCode::MiscellaneousWarning, "no response"))
-                        .into_iter()
-                        .collect(),
+                    warnings: match (is_silent, source.cached.contains(&call)) {
+                        (true, _) => vec![NgsiLdWarning::new(WarnCode::MiscellaneousWarning, "no response")],
+                        (false, true) => vec![NgsiLdWarning::new(WarnCode::ResponseIsStale, "response is stale")],
+                        (false, false) => Vec::new(),
+                    },
                     linked_map: None,
                 });
                 self.sent.lock().expect("the log is not poisoned").push(request);
@@ -567,10 +571,20 @@ impl Sources {
     }
 }
 
-/// What `answers`, the ones to a request that names `first`, left unanswered.
+/// What `answers`, the ones to a request that names `first`, warned of.
 fn failures_of(first: &Identifier, answers: &[ForwardedEntities]) -> Vec<LinkedResolutionFailure> {
     let warnings = answers.iter().flat_map(|answer| &answer.warnings);
-    warnings.map(|_| LinkedResolutionFailure::unreachable(first, &"no response")).collect()
+    warnings
+        .map(|warning| LinkedResolutionFailure {
+            kind: match warning.code() {
+                WarnCode::ResponseIsStale => LinkedResolutionFailureKind::StaleData,
+                WarnCode::RevalidationFailed => LinkedResolutionFailureKind::UnusableResponse,
+                WarnCode::MiscellaneousWarning => LinkedResolutionFailureKind::Unreachable,
+                WarnCode::MiscellaneousPersistentWarning => LinkedResolutionFailureKind::Refused,
+            },
+            ..LinkedResolutionFailure::unreachable(first, &warning.text())
+        })
+        .collect()
 }
 
 /// `held` as a source answers `request` with it, narrowed to `attributes` where

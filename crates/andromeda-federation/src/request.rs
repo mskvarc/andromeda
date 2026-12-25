@@ -58,7 +58,7 @@ pub enum EntityMapInUse<'a> {
 impl<'a> From<&'a EntityMapUse> for EntityMapInUse<'a> {
     fn from(map_use: &'a EntityMapUse) -> EntityMapInUse<'a> {
         match map_use {
-            EntityMapUse::Reuse(map) => EntityMapInUse::Referenced(map),
+            EntityMapUse::Reuse { map, .. } => EntityMapInUse::Referenced(map),
             EntityMapUse::Mint(map) => EntityMapInUse::Minting(map),
             EntityMapUse::None => EntityMapInUse::None,
         }

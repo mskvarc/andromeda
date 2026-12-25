@@ -1,7 +1,6 @@
 use crate::{
     candidate_listing::CandidateListing,
     query_reading::QueryReading,
-    requested_identifiers::RequestedIdentifiers,
     stub_broker::{StubBroker, admitted, live_target, service_over},
 };
 use andromeda_json_literal::JsonLiteral;
@@ -52,11 +51,7 @@ async fn listed_under(filters: CandidateFilters, contributed: ContributedEntitie
                 context: &context(),
                 language_targeting: LanguageTargeting::Specification,
             },
-            CandidateListing {
-                identifiers: RequestedIdentifiers::Narrow,
-                filters,
-                contributed,
-            },
+            CandidateListing { filters, contributed },
         )
         .await
         .expect("the identifiers are listed");

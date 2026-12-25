@@ -19,6 +19,7 @@ use andromeda_entity::query::{
     deferred_filters::GatheredAnswer,
     local_read::{LocalRead, MemberDatasets},
 };
+use andromeda_entity_map::recording::MapListing;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::holding::LinkedHolding;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
@@ -48,6 +49,25 @@ pub(crate) struct SplitReading {
     /// The datasets the projection's members are looked for in: every one once
     /// an auxiliary source answered an entity (clause 4.3.6.2).
     member_datasets: MemberDatasets,
+}
+
+/// The reads an Entity Map lists the entities this broker holds by.
+#[derive(Clone, Copy)]
+pub(crate) struct MapReads<'q> {
+    /// What a map the query mints is filled by.
+    minted: LocalRead<'q>,
+    /// What a map the query reuses is rechecked by.
+    rechecked: LocalRead<'q>,
+}
+
+impl<'q> MapReads<'q> {
+    /// The read a listing for the purpose `listing` runs.
+    pub(crate) const fn listing(&self, listing: MapListing) -> LocalRead<'q> {
+        match listing {
+            MapListing::Minted => self.minted,
+            MapListing::Rechecked => self.rechecked,
+        }
+    }
 }
 
 impl SplitReading {
@@ -108,16 +128,28 @@ impl SplitReading {
         }
     }
 
-    /// The read the Entity Map the query mints lists the local entities of
-    /// `page_read` by: every local candidate under `splitEntities`, as each
-    /// source contributes every entity it answered with (clauses 5.7.2.4 and
-    /// 5.14.4.4), and otherwise those the query matches, in the datasets it
-    /// names.
-    pub(crate) const fn map_listing<'q>(&self, page_read: LocalRead<'q>) -> LocalRead<'q> {
-        LocalRead {
-            filters: self.candidates,
+    /// The reads the Entity Map of the query lists the local entities of
+    /// `page_read` by, in the datasets the query names.
+    ///
+    /// A map the query mints takes every local candidate under `splitEntities`,
+    /// as each source contributes every entity it answered with (clauses 5.7.2.4
+    /// and 5.14.4.4), and otherwise those the query matches, or the candidates
+    /// where a source left a hop of its `q` unanswered. One it reuses is
+    /// rechecked as the page was decided, by the same filters and the same
+    /// entities the hops of `q` reach, so what it keeps is what its pages answer
+    /// (clause 5.5.9.3).
+    pub(crate) fn map_reads<'q>(&self, page_read: LocalRead<'q>) -> MapReads<'q> {
+        let rechecked = LocalRead {
             member_datasets: MemberDatasets::Named,
             ..page_read
+        };
+        MapReads {
+            minted: LocalRead {
+                filters: self.candidates,
+                ..rechecked
+            }
+            .creating_a_map(),
+            rechecked,
         }
     }
 
@@ -162,7 +194,12 @@ impl SplitReading {
 #[cfg(test)]
 mod tests {
     use crate::entity::{query_forwarding::ForwardedQueryResults, split_reading::SplitReading};
-    use andromeda_entity::query::{answer_list::AnswerList, local_read::MemberDatasets};
+    use andromeda_entity::query::{
+        answer_list::AnswerList,
+        local_read::{LocalRead, MemberDatasets},
+        source_held_hops::SourceHeldHops,
+    };
+    use andromeda_entity_map::recording::MapListing;
     use andromeda_federation::{
         outcome::ForwardedEntities,
         result_budget::{ResultBudget, ResultLimits},
@@ -181,7 +218,7 @@ mod tests {
     use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation, parameters::EntityQueryParameters};
     use iri_rs::IriBuf;
     use sonic_rs::json;
-    use std::{num::NonZeroU32, sync::Arc};
+    use std::{num::NonZeroU32, ptr, sync::Arc};
 
     /// A query filtering by `q`, admitted for Query Entities.
     fn filtered() -> AdmittedEntityQuery {
@@ -245,18 +282,30 @@ mod tests {
     }
 
     /// While no source answered an entity the local entities are the merged
-    /// ones, so the local read decides every filter; the minted map still
-    /// lists every local candidate.
+    /// ones, so the local read decides every filter. The minted map still
+    /// lists every local candidate, and a reused one is rechecked by the filters
+    /// and the entities at the sources the page was read by (clause 5.5.9.3).
     #[test]
     fn a_split_query_no_source_answered_is_decided_by_the_local_read() {
         let mut query = filtered();
         let reading = SplitReading::of(&mut query, CandidateFilters::Deferred, Some(&forwarded(Vec::new())));
         let context = ContextSpec::core_only();
-        let page_read = reading.page_read(&query, &context, LanguageTargeting::Specification, SysAttrsInclusion::Strip);
+        let hops = SourceHeldHops::default();
+        let page_read = LocalRead {
+            reached: Some(&hops),
+            ..reading.page_read(&query, &context, LanguageTargeting::Specification, SysAttrsInclusion::Strip)
+        };
+        let map_reads = reading.map_reads(page_read);
 
         assert!(query.q.is_some(), "the local read decides q");
         pretty_assertions::assert_eq!(page_read.filters, CandidateFilters::Applied);
-        pretty_assertions::assert_eq!(reading.map_listing(page_read).filters, CandidateFilters::Deferred);
+        pretty_assertions::assert_eq!(map_reads.listing(MapListing::Minted).filters, CandidateFilters::Deferred);
+        let rechecked = map_reads.listing(MapListing::Rechecked);
+        pretty_assertions::assert_eq!(rechecked.filters, CandidateFilters::Applied);
+        assert!(
+            rechecked.reached.is_some_and(|reached| ptr::eq(reached, &raw const hops)),
+            "the hops of q reach what the page's reached"
+        );
     }
 
     /// Without split entities every holder decides the filters, the local
@@ -271,7 +320,10 @@ mod tests {
         assert!(query.q.is_some());
         assert!(!reading.is_split());
         pretty_assertions::assert_eq!(page_read.filters, CandidateFilters::Applied);
-        pretty_assertions::assert_eq!(reading.map_listing(page_read).filters, CandidateFilters::Applied);
+        let map_reads = reading.map_reads(page_read);
+        for listing in [MapListing::Minted, MapListing::Rechecked] {
+            pretty_assertions::assert_eq!(map_reads.listing(listing).filters, CandidateFilters::Applied, "{listing:?}");
+        }
     }
 
     /// Clause 5.7.2.4: "it shall contain at least one of the Attributes in the
@@ -322,7 +374,10 @@ mod tests {
             let reading = SplitReading::of(&mut query, CandidateFilters::Applied, Some(&answers));
             let page_read = reading.page_read(&query, &context, LanguageTargeting::Specification, SysAttrsInclusion::Strip);
             pretty_assertions::assert_eq!(page_read.member_datasets, read_over);
-            pretty_assertions::assert_eq!(reading.map_listing(page_read).member_datasets, MemberDatasets::Named);
+            let map_reads = reading.map_reads(page_read);
+            for listing in [MapListing::Minted, MapListing::Rechecked] {
+                pretty_assertions::assert_eq!(map_reads.listing(listing).member_datasets, MemberDatasets::Named, "{listing:?}");
+            }
         }
     }
 

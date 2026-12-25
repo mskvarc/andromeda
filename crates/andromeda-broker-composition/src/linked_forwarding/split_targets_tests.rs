@@ -33,6 +33,7 @@ use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{csource_change_revision::CsourceChangeRevision, registration::ContextSourceRegistration};
 use andromeda_ngsi_ld_query::filter::reading::source_held_targets::TargetHolders;
+use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use andromeda_registration::{
     error::RegistrationError,
     registration_census::RegistrationCensus,
@@ -438,6 +439,22 @@ async fn an_entity_only_a_source_without_a_query_holds_is_found() {
     pretty_assertions::assert_eq!(whole, rooms(2));
     let answers = forwarding.fetch_parts(&targets(2).iter().collect::<Vec<_>>(), TargetReader::Filter).await;
     pretty_assertions::assert_eq!(answered(&answers.expect("the source is asked")), rooms(2));
+}
+
+/// Clause 6.3.17 has an answer reused within the `cacheDuration` of a registration say so
+/// by a warning. The Rooms are answered whole all the same, so none is left unanswered.
+#[tokio::test]
+async fn a_cached_answer_leaves_no_target_of_a_hop_unanswered() {
+    let source = Source::start("cached", "queryEntity", StatusCode::OK).await;
+    let source = source.managed(&json!({"cacheDuration": "PT1H"}));
+    let forwarding = forwarding(Some(vec![&source]), 10);
+    for cached in [false, true] {
+        let fetched = forwarding.fetch_targets(&whole_targets(2)).await.expect("the source is asked");
+        pretty_assertions::assert_eq!((fetched.entities.len(), source.sent().len()), (2, 1), "cached {cached}");
+        pretty_assertions::assert_eq!(!fetched.failures.is_empty(), cached, "{:?}", fetched.failures);
+        let unanswered = fetched.failures.iter().any(LinkedResolutionFailure::leaves_unanswered);
+        assert!(!unanswered, "cached {cached}: {:?}", fetched.failures);
+    }
 }
 
 /// `federation.forwarding.max_concurrent` bounds the queries and the retrievals of all

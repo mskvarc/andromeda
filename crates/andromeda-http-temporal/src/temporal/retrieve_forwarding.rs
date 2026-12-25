@@ -363,9 +363,7 @@ async fn record_retrieve_map(
 ) -> Result<Option<Identifier>, ProblemResponse> {
     let local = LocalHistoryEntities::Retrieved(local_id.as_ref());
     entity_maps
-        // A retrieval applies no filters, so it prunes nothing and the match set
-        // is never consulted; the per-source reading is all it needs.
-        .record_read(map_use, contributions, &local, local.page_filtering(), PageMatches::PerSource)
+        .record_read(map_use, contributions, &local, PageMatches::Undecided)
         .await
         .map_err(|failure| match failure {
             RecordingFailure::LocalEntities(problem) => problem,

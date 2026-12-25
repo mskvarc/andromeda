@@ -45,7 +45,7 @@ use andromeda_ngsi_ld_request::{
     },
     query_narrowing::ExecutionScope,
 };
-use andromeda_temporal::{candidate_listing::CandidateListing, query_reading::QueryReading, requested_identifiers::RequestedIdentifiers};
+use andromeda_temporal::{candidate_listing::CandidateListing, query_reading::QueryReading};
 use axum::response::Response;
 use std::sync::Arc;
 
@@ -96,7 +96,8 @@ async fn local_entity_ids(
     let read = LocalRead {
         reached: Some(&reached),
         ..read
-    };
+    }
+    .creating_a_map();
     let compiled = state.entity_query.compiled_read(read).await.with_entity_map_instance(uri)?;
     state
         .entity_query
@@ -178,8 +179,6 @@ async fn create_from_temporal_query(
     // the candidates the same way they bound a temporal query.
     let local_ids = state
         .temporal
-        // Clause 5.14.5.4: the map being created fixes what this request
-        // matched, identifiers included.
         .query_ids(
             &state.live_target,
             params,
@@ -189,7 +188,6 @@ async fn create_from_temporal_query(
                 language_targeting: state.temporal.language_targeting(),
             },
             CandidateListing {
-                identifiers: RequestedIdentifiers::Narrow,
                 filters: candidate_filters(state.forwarding.split_entities(params.split_entities), params.execution_scope()),
                 contributed: ContributedEntities::default(),
             },

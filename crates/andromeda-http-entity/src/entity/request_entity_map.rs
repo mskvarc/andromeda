@@ -7,14 +7,16 @@
 //! Entities and Retrieve Entity) differ only in how the entities this broker
 //! holds itself are listed, which is why that half alone is a parameter here.
 
-use crate::error::{EntityHttpClassify, EntityResultExt};
+use crate::{
+    entity::split_reading::MapReads,
+    error::{EntityHttpClassify, EntityResultExt},
+};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::query::{EntityQueryService, local_read::LocalRead};
+use andromeda_entity::query::EntityQueryService;
 use andromeda_entity_map::{
     contribution::SourceContribution,
     fingerprint::{FingerprintedRequest, fingerprint_of},
-    query_scoping::hold_selection_to_map,
-    recording::{LocalMapEntities, MapListing, PageFiltering, PageMatches, RecordingFailure},
+    recording::{LocalMapEntities, MapListing, PageMatches, RecordingFailure},
     reuse::{EntityMapFlag, EntityMapUse},
     service::EntityMapService,
 };
@@ -30,7 +32,6 @@ use andromeda_ngsi_ld_request::{
     query::{entity::admitted::AdmittedEntityQuery, selection_mut::SelectionMut},
 };
 use axum::http::Uri as HttpUri;
-use std::sync::Arc;
 
 /// Where the entities a map attributes to this broker come from.
 ///
@@ -48,8 +49,8 @@ pub(crate) enum LocalEntitySource<'a> {
         service: &'a EntityQueryService,
         /// Live or snapshot branch the query read.
         target: &'a ContextTarget,
-        /// The query the identifiers are listed by.
-        local: LocalRead<'a>,
+        /// The queries the identifiers are listed by.
+        reads: MapReads<'a>,
         /// The planned clause 4.5.23 join, whose Linked Entities belong to the
         /// same unitary request.
         join: Option<&'a JoinPlan<'a, TypedEntities>>,
@@ -62,38 +63,22 @@ impl<'a> LocalEntitySource<'a> {
     /// The entities one query matched locally, as the map lists them.
     ///
     /// Clause 5.5.14 records every entity the request matched rather than the
-    /// page it answered with, so the listing runs over `local`, together with
-    /// the Linked Entities the clause 4.5.23 join reached under the same
-    /// unitary request. Under split entities `local` lists every local
-    /// candidate, as each source contributes every entity it answered with
-    /// (clauses 5.7.2.4 and 5.14.4.4).
+    /// page it answered with, so the listing runs `reads` over the whole
+    /// result, together with the Linked Entities the clause 4.5.23 join reached
+    /// under the same unitary request.
     pub(crate) const fn queried(
         service: &'a EntityQueryService,
         target: &'a ContextTarget,
-        local: LocalRead<'a>,
+        reads: MapReads<'a>,
         join: Option<&'a JoinPlan<'a, TypedEntities>>,
         instance: &'a HttpUri,
     ) -> LocalEntitySource<'a> {
         LocalEntitySource::Queried {
             service,
             target,
-            local,
+            reads,
             join,
             instance,
-        }
-    }
-
-    /// Whether preparing this read's page applied the request's filters to the
-    /// entities of the map it ran under (clause 4.3.6.7).
-    ///
-    /// A query applies its query, geoquery, scope query and attribute filters
-    /// to an entity before it joins a result page; a retrieval applies none of
-    /// them, reading the map only to learn which context sources hold the one
-    /// entity it asked for.
-    pub(crate) const fn page_filtering(&self) -> PageFiltering {
-        match self {
-            LocalEntitySource::Retrieved(_) => PageFiltering::NotApplied,
-            LocalEntitySource::Queried { .. } => PageFiltering::Applied,
         }
     }
 }
@@ -107,21 +92,11 @@ impl LocalMapEntities for LocalEntitySource<'_> {
             LocalEntitySource::Queried {
                 service,
                 target,
-                local,
+                reads,
                 join,
                 instance,
             } => {
-                let mut compiled = Arc::unwrap_or_clone(service.compiled_read(local).await.with_entity_instance(instance)?);
-                match listing {
-                    MapListing::Minted => {}
-                    // Clause 4.3.6.7 rechecks the filters of the request the map
-                    // was created for, and clause 5.5.14 lets a follow-up name
-                    // its own identifiers: a request asking about one entity of
-                    // the map has not checked the others, so it must not shed
-                    // them.
-                    MapListing::Rechecked => compiled.selection.without_identifier_narrowing(),
-                }
-                let compiled = compiled;
+                let compiled = service.compiled_read(reads.listing(listing)).await.with_entity_instance(instance)?;
                 // Clause 5.5.14: the map fixes every entity the request matched,
                 // so the identifier pass ignores the window the client asked for
                 // and runs over the whole result.
@@ -192,14 +167,12 @@ pub(crate) async fn resolve_query_map_use(
         })
     })
     .with_entity_instance(instance)?;
-    let map_use = maps
+    let mut map_use = maps
         .resolve_use(referenced, flag, &fingerprint, query.entity_map_lifetime.as_ref())
         .await
         .with_entity_instance(instance)?;
-    if let Some(map) = map_use.reused() {
-        let SelectionMut { id, entity_selectors } = query.selection_mut();
-        hold_selection_to_map(map, id, entity_selectors);
-    }
+    let SelectionMut { id, entity_selectors } = query.selection_mut();
+    map_use.hold_selection(&written.selection.selectors, id, entity_selectors);
     Ok(map_use)
 }
 
@@ -268,7 +241,7 @@ pub(crate) async fn record_map_use(
     matches: PageMatches,
     instance: &HttpUri,
 ) -> Result<Option<Identifier>, ProblemResponse> {
-    maps.record_read(map_use, contributions, &local, local.page_filtering(), matches)
+    maps.record_read(map_use, contributions, &local, matches)
         .await
         .map_err(|failure| match failure {
             RecordingFailure::LocalEntities(problem) => problem,

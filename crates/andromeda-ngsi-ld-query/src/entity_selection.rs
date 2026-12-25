@@ -187,21 +187,6 @@ impl EntitySelection {
         }
     }
 
-    /// Drop every identifier constraint, leaving the pattern, type and value
-    /// filters to decide alone.
-    ///
-    /// Clause 5.5.14 lets each request under an `EntityMap` specify its own
-    /// entity identifiers while holding everything else to the request that
-    /// created the map, so the identifiers are not among the filters clause
-    /// 4.3.6.7 rechecks before an entity joins a result page. A recheck runs
-    /// the selection this leaves.
-    pub fn without_identifier_narrowing(&mut self) {
-        for selector in &mut self.selectors {
-            selector.ids.clear();
-        }
-        self.considered = ConsideredEntities::Selected;
-    }
-
     /// Drop the value, geo and scope filters, leaving the selectors, the
     /// attribute filter and the considered entities to decide alone.
     ///
@@ -281,28 +266,6 @@ mod tests {
     #[test]
     fn the_default_selection_considers_whatever_it_selects() {
         pretty_assertions::assert_eq!(EntitySelection::default().considered, ConsideredEntities::Selected);
-    }
-
-    /// Clause 5.5.14: the identifiers a request specifies are the one parameter
-    /// a follow-up under an `EntityMap` may change, so dropping them leaves the
-    /// filters the clause 4.3.6.7 recheck applies, including the narrowing to
-    /// no entity, which is itself an identifier constraint.
-    #[test]
-    fn dropping_the_identifier_narrowing_leaves_the_other_filters_alone() {
-        let pattern = "^urn:".parse::<Pattern>().expect("valid pattern");
-        let mut selection = EntitySelection::builder()
-            .selectors(vec![
-                EntityConstraint::builder()
-                    .ids(vec!["urn:ngsi-ld:Vehicle:1".parse().expect("valid URI")])
-                    .id_pattern(Some(pattern))
-                    .build(),
-            ])
-            .considered(ConsideredEntities::NoEntity)
-            .build();
-        selection.without_identifier_narrowing();
-        pretty_assertions::assert_eq!(selection.selectors[0].ids, Vec::<Identifier>::new());
-        assert!(selection.selectors[0].id_pattern.is_some(), "only the identifiers are dropped");
-        pretty_assertions::assert_eq!(selection.considered, ConsideredEntities::Selected);
     }
 
     /// Clause 5.7.4.4: the value, geo and scope filters wait for the gathered

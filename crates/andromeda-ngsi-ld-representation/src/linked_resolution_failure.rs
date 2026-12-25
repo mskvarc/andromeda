@@ -47,6 +47,17 @@ pub struct LinkedResolutionFailure {
 }
 
 impl LinkedResolutionFailure {
+    /// Whether the Linked Entity went unanswered, so that what was read for it
+    /// says nothing of it. Clause 6.3.17 has an answer reused from a cache say so
+    /// by a warning, and it answered the entity all the same.
+    #[must_use]
+    pub const fn leaves_unanswered(&self) -> bool {
+        match self.kind {
+            LinkedResolutionFailureKind::StaleData => false,
+            LinkedResolutionFailureKind::UnusableResponse | LinkedResolutionFailureKind::Unreachable | LinkedResolutionFailureKind::Refused => true,
+        }
+    }
+
     /// The Linked Entity `id` could not be fetched at all, for the reason
     /// `cause` states.
     #[must_use]
@@ -97,6 +108,23 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn every_condition_but_a_stale_answer_leaves_the_entity_unanswered() {
+        let id: Identifier = "urn:ngsi-ld:Building:1".parse().expect("valid URI");
+        for (kind, unanswered) in [
+            (LinkedResolutionFailureKind::StaleData, false),
+            (LinkedResolutionFailureKind::UnusableResponse, true),
+            (LinkedResolutionFailureKind::Unreachable, true),
+            (LinkedResolutionFailureKind::Refused, true),
+        ] {
+            let failure = LinkedResolutionFailure {
+                kind,
+                ..LinkedResolutionFailure::unreachable(&id, &"a cause")
+            };
+            pretty_assertions::assert_eq!(failure.leaves_unanswered(), unanswered, "{kind}");
+        }
     }
 
     /// The conditions render in kebab-case, which is what a log line and a

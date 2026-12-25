@@ -109,8 +109,6 @@ mod reified_scope;
 mod reified_scope_fixture;
 /// The non-local half of Linked Entity resolution for the temporal API.
 pub mod remote_linked;
-/// Whether the identifiers a request specified narrow a listing of what it matches.
-pub mod requested_identifiers;
 /// The configured bounds a temporal operation is refused with `TooManyResults` over.
 pub mod result_bound;
 /// Whether one scope entry is an event or an assertion of the Scope in force.

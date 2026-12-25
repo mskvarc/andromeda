@@ -21,7 +21,6 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity_map::{
     contribution::SourceContribution,
     fingerprint::{FingerprintedRequest, fingerprint_of},
-    query_scoping::hold_selection_to_map,
     recording::{PageMatches, RecordingFailure},
     reuse::{EntityMapFlag, EntityMapUse},
     service::EntityMapService,
@@ -74,12 +73,13 @@ pub(super) async fn resolve_query_map(
         })
     })
     .with_instance(instance)?;
-    let map_use = entity_maps
+    let mut map_use = entity_maps
         .resolve_use(referenced, flag, &fingerprint, params.entity_map_lifetime.as_ref())
         .await
         .with_instance(instance)?;
-    if let Some(map) = map_use.reused() {
-        hold_selection_to_map(map, &mut params.id, &mut params.entity_selectors);
+    map_use.hold_selection(&compiled.entities.selectors, &mut params.id, &mut params.entity_selectors);
+    let map_use = map_use;
+    if map_use.reused().is_some() {
         open_window(params).with_instance(instance)?;
     }
     Ok(map_use)
@@ -132,7 +132,7 @@ pub(crate) async fn record_query_map(
     entity_maps
         // Temporal split pruning is not narrowed by the deferred filters here,
         // so each source's answer is recorded on its own terms (clause 5.7.4.4).
-        .record_read(map_use, contributions, &local, local.page_filtering(), PageMatches::PerSource)
+        .record_read(map_use, contributions, &local, PageMatches::PerSource)
         .await
         .map_err(|failure| match failure {
             RecordingFailure::LocalEntities(problem) => problem,

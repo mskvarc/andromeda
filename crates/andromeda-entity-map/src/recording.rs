@@ -7,7 +7,7 @@
 //! filled with the entities this broker holds and the ones each source
 //! returned, then stored; and a read under no map records nothing. What differs
 //! between the operations is only how the entities this broker holds are
-//! listed, and whether the page applied the request's filters at all. Those two
+//! listed, and what the page established about the ones that match. Those two
 //! are the parameters of [`EntityMapService::record_read`].
 
 use crate::{
@@ -42,58 +42,44 @@ pub trait LocalMapEntities {
 }
 
 /// Why the entities this broker holds are being listed.
-///
-/// The two purposes ask different questions of the same request, and answering
-/// the second with the first is how a map loses entities nobody asked about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapListing {
     /// For a map being minted: the entities this request matched, which are the
     /// ones the map fixes for the requests that follow (clause 5.5.14).
     Minted,
-    /// For the recheck a prepared page performs: the entities that still match
-    /// the filters of the request the map was created for (clause 4.3.6.7).
-    ///
-    /// The entity identifiers a request specifies are not among those filters:
-    /// clause 5.5.14 holds a follow-up to "the same parameters as in the
-    /// original request that created the `EntityMap`, except for the
-    /// specification of Entity identifiers", so a follow-up asking about one
-    /// entity must not shed from the map the entities it did not ask about.
+    /// For the recheck a prepared page performs: of the entities the request
+    /// considers, those that match its filters now (clause 4.3.6.7), over the
+    /// whole result and not merely the page.
     Rechecked,
 }
 
-/// How this page decided which of the map's entities still match, when it
-/// applied the request's filters at all (clause 4.3.6.7, clause 5.5.9.3).
+/// What this page established about which of the map's entities still match
+/// (clause 4.3.6.7, clause 5.5.9.3).
 ///
-/// The two readings differ only under `splitEntities`, where no single source
-/// holds enough of an entity to decide the match. Without it, each source
-/// decided its own contribution and the broker rechecked what it holds itself;
-/// with it, the broker applied the deferred filters once over the merged result,
-/// and the survivors are the only authority on what still matches. The raw
-/// per-source answers are candidates, not matches, so pruning against them would
-/// shed nothing.
+/// The two readings of a page that decided differ only under `splitEntities`,
+/// once a source answered an entity: no single holder then has enough of an
+/// entity to decide the match, so the broker applied the deferred filters once
+/// over the merged result, and the survivors are the only authority on what
+/// still matches. The raw per-source answers are candidates, not matches, so
+/// pruning against them would shed nothing. Otherwise each holder decided what
+/// it holds itself, and the page this broker cut from its own store is only a
+/// part of its matches.
 pub enum PageMatches {
-    /// No `splitEntities`: the match set is what this broker still holds
-    /// (listed as [`MapListing::Rechecked`]) together with every identifier each
-    /// consulted source returned.
+    /// Nothing, so the map keeps every identifier it holds. A retrieval applies
+    /// no filter: it reads the map only to learn which context sources hold the
+    /// one entity it asked for. A query whose `q` asks about a Linked Entity
+    /// that a source left unanswered has not judged the entities naming it, and
+    /// the page prepared once the source answers does.
+    Undecided,
+    /// Each holder decided its own entities: the match set is what this broker
+    /// still holds (listed as [`MapListing::Rechecked`]) together with every
+    /// identifier each consulted source returned.
     PerSource,
     /// `splitEntities` (clause 5.5.9.3): the broker evaluated the deferred `q`,
     /// geoquery and `scopeQ` over the merged local-plus-forwarded result, so the
-    /// surviving identifiers are the whole match set.
+    /// surviving identifiers are the match set of everything the request
+    /// considers.
     Merged(Vec<Identifier>),
-}
-
-/// Whether preparing this read's page applied the request's filters to the
-/// entities of the map it ran under (clause 4.3.6.7).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PageFiltering {
-    /// A query applies its query, geoquery, scope query and attribute filters
-    /// to an entity before it joins a result page, so the entities it checked
-    /// and found no longer matching leave the map.
-    Applied,
-    /// A retrieval applies none of them: it reads the map only to learn which
-    /// context sources hold the one entity it asked for, so it checks nothing
-    /// and the map keeps every identifier it holds.
-    NotApplied,
 }
 
 /// A failure while recording what a read did to the map it ran under.
@@ -114,7 +100,7 @@ impl EntityMapService {
     /// map's identifier (Table 6.5.3.1-1 `entityMap`).
     ///
     /// Clause 5.5.14: a reused map records the maps its sources answered with
-    /// and, when this page applied the request's filters, sheds the entities it
+    /// and, when this page decided which entities match, sheds the ones it
     /// found no longer matching (clause 4.3.6.7); a minted one names this
     /// broker and every registration that returned an entity, each entity
     /// attributed to the sources that hold it (clause 5.2.39). A read under no
@@ -130,52 +116,48 @@ impl EntityMapService {
         map_use: EntityMapUse,
         contributions: Vec<SourceContribution>,
         local: &L,
-        filtering: PageFiltering,
         matches: PageMatches,
     ) -> Result<Option<Identifier>, RecordingFailure<L::Error>>
     where
         L: LocalMapEntities + Sync,
     {
         match map_use {
-            EntityMapUse::Reuse(map) => {
+            EntityMapUse::Reuse { map, considered } => {
                 self.record_linked_maps(&map.id, linked_maps(&contributions))
                     .await
                     .map_err(RecordingFailure::Store)?;
-                match filtering {
-                    // Clause 5.5.9.3: the entities of a reused map are rechecked
-                    // while the page is prepared, and the ones that no longer
-                    // fit the query leave the map instead of being offered to
-                    // the pages that follow.
-                    PageFiltering::Applied => {
-                        let (matching, consulted) = match matches {
-                            // Each source decided its own contribution, so the
-                            // match set is what the broker still holds plus every
-                            // identifier a consulted source returned.
-                            PageMatches::PerSource => {
-                                let mut matching = local.identifiers(MapListing::Rechecked).await.map_err(RecordingFailure::LocalEntities)?;
-                                let mut consulted = Vec::with_capacity(contributions.len());
-                                for contribution in contributions {
-                                    consulted.push(contribution.registration);
-                                    matching.extend(contribution.entity_ids);
-                                }
-                                (matching, consulted)
-                            }
-                            // Clause 5.5.9.3: under `splitEntities` no single
-                            // source decided the match, so the survivors of the
-                            // broker's own recheck over the merged result are the
-                            // whole match set. The per-source answers are only
-                            // candidates and name every source that was consulted.
-                            PageMatches::Merged(survivors) => {
-                                let consulted = contributions.into_iter().map(|contribution| contribution.registration).collect::<Vec<_>>();
-                                (survivors, consulted)
-                            }
-                        };
-                        self.prune_unmatched(&map, &PageCheck::new(matching, consulted))
-                            .await
-                            .map_err(RecordingFailure::Store)?;
+                // Clause 5.5.9.3: the entities of a reused map are rechecked
+                // while the page is prepared, and the ones that no longer fit
+                // the query leave the map instead of being offered to the pages
+                // that follow. Clause 5.5.14 lets the request ask about some of
+                // them alone, and the others are not checked.
+                let (matching, consulted) = match matches {
+                    PageMatches::Undecided => return Ok(Some(map.id)),
+                    // Each source decided its own contribution, so the match set
+                    // is what the broker still holds plus every identifier a
+                    // consulted source returned.
+                    PageMatches::PerSource => {
+                        let mut matching = local.identifiers(MapListing::Rechecked).await.map_err(RecordingFailure::LocalEntities)?;
+                        let mut consulted = Vec::with_capacity(contributions.len());
+                        for contribution in contributions {
+                            consulted.push(contribution.registration);
+                            matching.extend(contribution.entity_ids);
+                        }
+                        (matching, consulted)
                     }
-                    PageFiltering::NotApplied => {}
-                }
+                    // Clause 5.5.9.3: under `splitEntities` no single source
+                    // decided the match, so the survivors of the broker's own
+                    // recheck over the merged result are the whole match set. The
+                    // per-source answers are only candidates and name every
+                    // source that was consulted.
+                    PageMatches::Merged(survivors) => {
+                        let consulted = contributions.into_iter().map(|contribution| contribution.registration).collect::<Vec<_>>();
+                        (survivors, consulted)
+                    }
+                };
+                self.prune_unmatched(&map, &PageCheck::new(matching, consulted, considered))
+                    .await
+                    .map_err(RecordingFailure::Store)?;
                 Ok(Some(map.id))
             }
             EntityMapUse::Mint(mut map) => {
@@ -194,9 +176,10 @@ impl EntityMapService {
 #[cfg(test)]
 mod tests {
     use crate::{
+        considered_part::ConsideredPart,
         contribution::SourceContribution,
         error::EntityMapError,
-        recording::{LocalMapEntities, MapListing, PageFiltering, PageMatches, RecordingFailure},
+        recording::{LocalMapEntities, MapListing, PageMatches, RecordingFailure},
         reuse::EntityMapUse,
         service::EntityMapService,
         store::{EntityMapMutation, EntityMapStoreFuture, entity_map_records::EntityMapRecords},
@@ -206,6 +189,7 @@ mod tests {
         entity_map::EntityMap,
         entity_map_fingerprint::{MapRequestKind, QueryFingerprint, RequestFingerprint},
     };
+    use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written};
     use chrono::{DateTime, TimeZone, Utc};
     use std::{
         future::{Future, ready},
@@ -319,6 +303,14 @@ mod tests {
         map
     }
 
+    /// The reuse of `map` by a request considering the whole of it.
+    fn reusing(map: EntityMap) -> EntityMapUse {
+        EntityMapUse::Reuse {
+            map: Box::new(map),
+            considered: ConsideredPart::Whole,
+        }
+    }
+
     /// Clause 4.3.6.7: a page that applied the request's filters sheds the
     /// entities it checked and found no longer matching.
     #[tokio::test]
@@ -328,15 +320,7 @@ mod tests {
         service.store(&map).await?;
 
         let local = Local::answering(Ok(vec![identifier("urn:a")]));
-        let recorded = service
-            .record_read(
-                EntityMapUse::Reuse(Box::new(map)),
-                Vec::new(),
-                &local,
-                PageFiltering::Applied,
-                PageMatches::PerSource,
-            )
-            .await;
+        let recorded = service.record_read(reusing(map), Vec::new(), &local, PageMatches::PerSource).await;
         assert!(matches!(recorded, Ok(Some(_))));
 
         let stored = service.retrieve(&identifier("urn:ngsi-ld:EntityMap:1")).await?;
@@ -366,13 +350,7 @@ mod tests {
         }];
         let local = Local::answering(Err("a split page lists nothing to recheck locally"));
         let recorded = service
-            .record_read(
-                EntityMapUse::Reuse(Box::new(map)),
-                contributions,
-                &local,
-                PageFiltering::Applied,
-                PageMatches::Merged(vec![identifier("urn:a")]),
-            )
+            .record_read(reusing(map), contributions, &local, PageMatches::Merged(vec![identifier("urn:a")]))
             .await;
         assert!(matches!(recorded, Ok(Some(_))));
 
@@ -382,29 +360,70 @@ mod tests {
         Ok(())
     }
 
-    /// Clause 4.3.6.7: a retrieval applies none of the query's filters, so it
-    /// checks nothing and the map keeps every identifier it holds.
+    /// Clause 5.5.14: a follow-up may name identifiers of its own. This broker
+    /// and its sources are then asked for those alone, whoever decides the
+    /// match, so the page sheds a named entity that stopped matching and none of
+    /// the others.
     #[tokio::test]
-    async fn an_unfiltered_page_sheds_nothing() -> Result<(), EntityMapError> {
-        let service = service();
-        let map = map_of("urn:ngsi-ld:EntityMap:2", [identifier("urn:a"), identifier("urn:b")]);
-        service.store(&map).await?;
+    async fn a_page_naming_some_entities_sheds_none_it_did_not_ask_about() -> Result<(), EntityMapError> {
+        for matches in [PageMatches::PerSource, PageMatches::Merged(vec![identifier("urn:remote:1")])] {
+            let service = service();
+            let registration = identifier("urn:ngsi-ld:ContextSourceRegistration:1");
+            let mut map = map_of("urn:ngsi-ld:EntityMap:6", ["urn:local:1", "urn:local:2"].map(identifier));
+            map.add_remote_entities(&registration, ["urn:remote:1", "urn:remote:2"].map(identifier));
+            service.store(&map).await?;
+            let contributions = vec![SourceContribution {
+                registration,
+                entity_ids: vec![identifier("urn:remote:1")],
+                linked_map: None,
+            }];
+            let named = EntityConstraint::<Written> {
+                ids: ["urn:local:1", "urn:remote:1"].map(identifier).into(),
+                ..EntityConstraint::default()
+            };
+            let mut map_use = reusing(map);
+            let mut id = Some(named.ids.clone());
+            map_use.hold_selection(&[named], &mut id, &mut Vec::new());
+            let local = Local::answering(Ok(Vec::new()));
 
-        let local = Local::answering(Err("a retrieval never lists them"));
-        let recorded = service
-            .record_read(
-                EntityMapUse::Reuse(Box::new(map)),
-                Vec::new(),
-                &local,
-                PageFiltering::NotApplied,
-                PageMatches::PerSource,
-            )
-            .await;
+            let recorded = service.record_read(map_use, contributions, &local, PageFiltering::Applied, matches).await;
+            assert!(matches!(recorded, Ok(Some(_))));
+
+            let stored = service.retrieve(&identifier("urn:ngsi-ld:EntityMap:6")).await?;
+            pretty_assertions::assert_eq!(
+                stored.entity_ids().map(Identifier::as_str).collect::<Vec<_>>(),
+                ["urn:local:2", "urn:remote:1", "urn:remote:2"]
+            );
+        }
+        Ok(())
+    }
+
+    /// Clause 4.3.6.7 removes what does "not match the filters at the time of
+    /// checking". A page that decided on none, a retrieval's or one whose `q`
+    /// met a source that did not answer, leaves every identifier in the map,
+    /// whoever answered it. The maps of its sources are recorded all the same.
+    #[tokio::test]
+    async fn an_undecided_page_sheds_nothing() -> Result<(), EntityMapError> {
+        let service = service();
+        let registration = identifier("urn:ngsi-ld:ContextSourceRegistration:1");
+        let linked = identifier("urn:ngsi-ld:EntityMap:peer");
+        let mut map = map_of("urn:ngsi-ld:EntityMap:2", [identifier("urn:a"), identifier("urn:b")]);
+        map.add_remote_entities(&registration, [identifier("urn:remote")]);
+        service.store(&map).await?;
+        let contributions = vec![SourceContribution {
+            registration: registration.clone(),
+            entity_ids: Vec::new(),
+            linked_map: Some(linked.clone()),
+        }];
+
+        let local = Local::answering(Err("an undecided page lists nothing"));
+        let recorded = service.record_read(reusing(map), contributions, &local, PageMatches::Undecided).await;
         assert!(matches!(recorded, Ok(Some(_))));
 
         let stored = service.retrieve(&identifier("urn:ngsi-ld:EntityMap:2")).await?;
-        pretty_assertions::assert_eq!(stored.entity_ids().count(), 2);
-        assert!(local.asked_for().is_empty(), "a retrieval lists nothing to recheck");
+        pretty_assertions::assert_eq!(stored.entity_ids().count(), 3);
+        pretty_assertions::assert_eq!(stored.linked_map_for(&registration), Some(&linked));
+        assert!(local.asked_for().is_empty(), "an undecided page lists nothing to recheck");
         Ok(())
     }
 
@@ -427,7 +446,6 @@ mod tests {
                 EntityMapUse::Mint(Box::new(map_of("urn:ngsi-ld:EntityMap:3", []))),
                 contributions,
                 &local,
-                PageFiltering::Applied,
                 PageMatches::PerSource,
             )
             .await;
@@ -448,9 +466,7 @@ mod tests {
     #[tokio::test]
     async fn a_read_under_no_map_records_nothing() {
         let local = Local::answering(Err("no map, nothing to list"));
-        let recorded = service()
-            .record_read(EntityMapUse::None, Vec::new(), &local, PageFiltering::Applied, PageMatches::PerSource)
-            .await;
+        let recorded = service().record_read(EntityMapUse::None, Vec::new(), &local, PageMatches::PerSource).await;
         assert!(matches!(recorded, Ok(None)));
     }
 
@@ -465,7 +481,6 @@ mod tests {
                 EntityMapUse::Mint(Box::new(map_of("urn:ngsi-ld:EntityMap:4", []))),
                 Vec::new(),
                 &local,
-                PageFiltering::Applied,
                 PageMatches::PerSource,
             )
             .await;

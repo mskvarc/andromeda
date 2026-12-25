@@ -25,6 +25,7 @@ use crate::{
         query_forwarding::ForwardedQueryResults,
         query_page::StoreCutPage,
         request_entity_map::LocalEntitySource,
+        split_reading::MapReads,
     },
     error::EntityResultExt,
     read_rendering::EntityRepresentation,
@@ -51,8 +52,8 @@ use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection
 pub(crate) struct StreamedRead<'a> {
     /// The local query the page reads.
     pub(crate) local: LocalRead<'a>,
-    /// The query the Entity Map lists the request's matches by.
-    pub(crate) map_listing: LocalRead<'a>,
+    /// The queries the Entity Map lists the request's matches by.
+    pub(crate) map_reads: MapReads<'a>,
     /// The request's clause 4.21 projection, if it narrows any member.
     pub(crate) projection: Option<&'a ExpandedProjection>,
     /// What the context sources answered, if any were asked: none returned an
@@ -84,7 +85,7 @@ pub(crate) async fn answer_streamed_page(
 ) -> Result<Response, ProblemResponse> {
     let StreamedRead {
         local,
-        map_listing,
+        map_reads,
         projection,
         forwarded,
         cut,
@@ -164,7 +165,7 @@ pub(crate) async fn answer_streamed_page(
                 reach,
                 boundary: first.zip(last),
                 contributions,
-                map_entities: LocalEntitySource::queried(service, answering.target, map_listing, None, uri),
+                map_entities: LocalEntitySource::queried(service, answering.target, map_reads, None, uri),
                 page_matches: PageMatches::PerSource,
             },
         )

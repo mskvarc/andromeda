@@ -8,11 +8,11 @@
 //! belongs to the map policy.
 
 use crate::{error::TemporalResultExt, history_read::TemporalHistoryRead};
-use andromeda_entity_map::recording::{LocalMapEntities, MapListing, PageFiltering};
+use andromeda_entity_map::recording::{LocalMapEntities, MapListing};
 use andromeda_http_response::problem_response::ProblemResponse;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{candidate_filters::CandidateFilters, page_window::PageWindow, temporal::contributed_entities::ContributedEntities};
-use andromeda_temporal::{candidate_listing::CandidateListing, query_reading::QueryReading, requested_identifiers::RequestedIdentifiers};
+use andromeda_temporal::{candidate_listing::CandidateListing, query_reading::QueryReading};
 use axum::http::Uri;
 
 /// Where the histories a temporal map attributes to this broker come from.
@@ -36,38 +36,16 @@ pub(crate) enum LocalHistoryEntities<'a> {
     },
 }
 
-impl LocalHistoryEntities<'_> {
-    /// Whether preparing this read's page applied the request's filters to the
-    /// entities of the map it ran under (clause 4.3.6.7).
-    ///
-    /// A query applies its query, geoquery, scope query and attribute filters
-    /// to an entity before it joins a result page; a retrieval applies none of
-    /// them, reading the map only to learn which context sources hold the one
-    /// history it asked for.
-    pub(crate) const fn page_filtering(&self) -> PageFiltering {
-        match self {
-            LocalHistoryEntities::Retrieved(_) => PageFiltering::NotApplied,
-            LocalHistoryEntities::Queried { .. } => PageFiltering::Applied,
-        }
-    }
-}
-
 impl LocalMapEntities for LocalHistoryEntities<'_> {
     type Error = ProblemResponse;
 
-    async fn identifiers(&self, listing: MapListing) -> Result<Vec<Identifier>, ProblemResponse> {
+    // Both purposes list alike: a split entity whose part held here fails the
+    // filters alone enters the map through the source that answered another
+    // part of it (clause 5.7.4.4).
+    async fn identifiers(&self, _listing: MapListing) -> Result<Vec<Identifier>, ProblemResponse> {
         match *self {
             LocalHistoryEntities::Retrieved(entity_id) => Ok(entity_id.cloned().into_iter().collect()),
             LocalHistoryEntities::Queried { read, linked, instance } => {
-                let requested = match listing {
-                    MapListing::Minted => RequestedIdentifiers::Narrow,
-                    // Clause 4.3.6.7 rechecks the filters of the request the map
-                    // was created for, and clause 5.5.14 lets a follow-up name
-                    // its own identifiers: a request asking about one history of
-                    // the map has not checked the others, so it must not shed
-                    // them.
-                    MapListing::Rechecked => RequestedIdentifiers::Ignore,
-                };
                 // Clause 5.5.14: the map fixes every entity the request matched,
                 // whatever page (offset or cursor) the query itself answers
                 // with, so the identifier pass reads the whole result.
@@ -82,7 +60,6 @@ impl LocalMapEntities for LocalHistoryEntities<'_> {
                             language_targeting: read.language_targeting,
                         },
                         CandidateListing {
-                            identifiers: requested,
                             filters: CandidateFilters::Applied,
                             contributed: ContributedEntities::default(),
                         },

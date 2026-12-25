@@ -1,5 +1,7 @@
 //! NGSI-LD Entity Map lifecycle policy and its replaceable storage ports.
 
+/// Which entities of a reused Entity Map one request considers.
+pub mod considered_part;
 /// What one context source contributed to the Entity Map of a read.
 pub mod contribution;
 /// The invariants Entity Map policy relies on.

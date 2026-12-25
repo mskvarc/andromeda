@@ -184,10 +184,7 @@ pub(crate) async fn get(
             // created now when none was in use (clause 5.7.1.4), naming this
             // broker and every registration that returned the entity.
             let map_entities = LocalEntitySource::Retrieved(held_locally.then_some(&id));
-            // A retrieval applies no filters (clause 4.3.6.7), so it sheds nothing
-            // and the match set is never consulted; the per-source reading is the
-            // only one it could need.
-            let map_uri = record_map_use(&state.entity_maps, map_use, retrieved.contributions, map_entities, PageMatches::PerSource, &uri).await?;
+            let map_uri = record_map_use(&state.entity_maps, map_use, retrieved.contributions, map_entities, PageMatches::Undecided, &uri).await?;
             (merged, retrieved.warnings, map_uri)
         }
     };

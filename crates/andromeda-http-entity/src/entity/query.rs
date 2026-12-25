@@ -257,7 +257,7 @@ pub(crate) async fn run(request: EntityQueryRequest) -> Result<Response, Problem
         if let Some(cut) = streamed {
             let read = StreamedRead {
                 local,
-                map_listing: reading.map_listing(local),
+                map_reads: reading.map_reads(local),
                 projection: request_projection.projection(),
                 forwarded,
                 cut,

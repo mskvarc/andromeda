@@ -29,7 +29,7 @@ use andromeda_ngsi_ld_query::{
     page_window::{PageStart, PageWindow},
     temporal::contributed_entities::ContributedEntities,
 };
-use andromeda_temporal::{candidate_listing::CandidateListing, error::TemporalError, query_reading::QueryReading, requested_identifiers::RequestedIdentifiers};
+use andromeda_temporal::{candidate_listing::CandidateListing, error::TemporalError, query_reading::QueryReading};
 use std::{collections::HashSet, vec::IntoIter};
 use tracing::warn;
 
@@ -171,7 +171,6 @@ impl SnapshotExecutor {
                     language_targeting: self.sources.temporal.language_targeting(),
                 },
                 CandidateListing {
-                    identifiers: RequestedIdentifiers::Narrow,
                     filters: CandidateFilters::Applied,
                     // clone: the listing's compiled query owns the exemption every page of the walk is read under
                     contributed: contributed.clone(),

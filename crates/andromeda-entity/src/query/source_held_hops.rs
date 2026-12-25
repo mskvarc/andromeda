@@ -44,8 +44,8 @@ pub struct SourceHeldHops {
     /// here, `None` when the sources hold no part of any and the query runs as
     /// it is.
     q: Option<CompiledFilter>,
-    /// What the context sources left unanswered: the hops reach nothing
-    /// through it.
+    /// What the context sources warned of. The hops reach nothing through a
+    /// target one left unanswered.
     failures: Vec<LinkedResolutionFailure>,
     /// The split Entities the hops reached, `None` where Entities are whole or
     /// nothing was followed.
@@ -94,7 +94,8 @@ impl SourceHeldHops {
         self.reached.take()
     }
 
-    /// What the context sources left unanswered.
+    /// What the context sources warned of: the targets they left unanswered, and
+    /// the answers reused from a cache.
     #[must_use]
     pub const fn failures(&self) -> &[LinkedResolutionFailure] {
         self.failures.as_slice()

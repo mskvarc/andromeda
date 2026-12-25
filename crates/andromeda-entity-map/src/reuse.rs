@@ -8,9 +8,13 @@
 //! gets one minted. Table 6.4.3.2-3 answers 201 exactly when a map was
 //! "(re)created".
 
-use crate::{error::EntityMapError, service::ReferencedEntityMap};
+use crate::{considered_part::ConsideredPart, error::EntityMapError, query_scoping::hold_selection_to_map, service::ReferencedEntityMap};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::entity_map::EntityMap;
+use andromeda_ngsi_ld_query::{
+    entity_constraint::EntityConstraint,
+    name_stage::{NameStage, Written},
+};
 
 /// Whether the request asked for the map's location (Table 6.4.3.2-1 `entityMap`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +52,13 @@ impl EntityMapFlag {
 pub enum EntityMapUse {
     /// A live referenced map: it fixes the entities and sources considered
     /// and is echoed back; the response is a 200.
-    Reuse(Box<EntityMap>),
+    Reuse {
+        /// The map.
+        map: Box<EntityMap>,
+        /// The entities of it the request considers, the only ones a page
+        /// prepared for the request may shed.
+        considered: ConsideredPart,
+    },
     /// No live map is in play and one is wanted: the map is minted before
     /// the read, so every forwarded request can carry its location, filled
     /// after it and stored; the response is a 201 where the binding defines
@@ -73,11 +83,33 @@ impl EntityMapUse {
         mint: impl FnOnce() -> Result<EntityMap, EntityMapError>,
     ) -> Result<EntityMapUse, EntityMapError> {
         Ok(match referenced {
-            Some(ReferencedEntityMap::Live(map)) => EntityMapUse::Reuse(map),
+            Some(ReferencedEntityMap::Live(map)) => EntityMapUse::Reuse {
+                map,
+                considered: ConsideredPart::Whole,
+            },
             Some(ReferencedEntityMap::Unavailable) => EntityMapUse::Mint(Box::new(mint()?)),
             None if flag.involves_a_map(None) => EntityMapUse::Mint(Box::new(mint()?)),
             None => EntityMapUse::None,
         })
+    }
+
+    /// Hold a query's entity selection, its flat `id` list and its `selectors`,
+    /// to the live map the query runs under, if it reuses one, and note which
+    /// entities of the map the query considers by the selectors `written`: its
+    /// own, before the map narrows them.
+    pub fn hold_selection<S: NameStage>(
+        &mut self,
+        written: &[EntityConstraint<S>],
+        id: &mut Option<Vec<Identifier>>,
+        selectors: &mut Vec<EntityConstraint<Written>>,
+    ) {
+        match self {
+            EntityMapUse::Reuse { map, considered } => {
+                *considered = ConsideredPart::of(map, written);
+                hold_selection_to_map(map, id, selectors);
+            }
+            EntityMapUse::Mint(_) | EntityMapUse::None => {}
+        }
     }
 
     /// Whether the read ends by creating a map.
@@ -90,7 +122,7 @@ impl EntityMapUse {
     #[must_use]
     pub fn reused(&self) -> Option<&EntityMap> {
         match self {
-            EntityMapUse::Reuse(map) => Some(map),
+            EntityMapUse::Reuse { map, .. } => Some(map),
             EntityMapUse::Mint(_) | EntityMapUse::None => None,
         }
     }
@@ -100,7 +132,7 @@ impl EntityMapUse {
     pub fn minting(&self) -> Option<&EntityMap> {
         match self {
             EntityMapUse::Mint(map) => Some(map),
-            EntityMapUse::Reuse(_) | EntityMapUse::None => None,
+            EntityMapUse::Reuse { .. } | EntityMapUse::None => None,
         }
     }
 }
@@ -157,7 +189,7 @@ mod tests {
     fn a_live_map_is_reused_and_never_re_minted() -> Result<(), EntityMapError> {
         for flag in [EntityMapFlag::Requested, EntityMapFlag::NotRequested] {
             let decided = EntityMapUse::decide(Some(live()), flag, || Ok(fresh()))?;
-            assert!(matches!(&decided, EntityMapUse::Reuse(map) if map.id.as_str() == "urn:ngsi-ld:EntityMap:live"));
+            assert!(matches!(&decided, EntityMapUse::Reuse { map, .. } if map.id.as_str() == "urn:ngsi-ld:EntityMap:live"));
             assert!(!decided.mints());
             assert!(decided.reused().is_some());
             assert!(decided.minting().is_none());

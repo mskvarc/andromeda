@@ -252,6 +252,7 @@ fn build_entity_map_identifier() -> Result<Identifier, EntityMapError> {
 #[cfg(test)]
 mod tests {
     use crate::{
+        considered_part::ConsideredPart,
         error::EntityMapError,
         fingerprint::{FingerprintedRequest, fingerprint_of, purge_fingerprint_of},
         pruning::PageCheck,
@@ -473,7 +474,7 @@ mod tests {
         let reused = service
             .resolve_use(Some(&map.id), EntityMapFlag::NotRequested, &query("Vehicle", &["urn:a"], None)?, None)
             .await?;
-        assert!(matches!(&reused, EntityMapUse::Reuse(stored) if stored.id == map.id));
+        assert!(matches!(&reused, EntityMapUse::Reuse { map: stored, .. } if stored.id == map.id));
 
         let changed_filter = service
             .resolve_use(Some(&map.id), EntityMapFlag::Requested, &query("Vehicle", &[], Some("speed>99"))?, None)
@@ -482,7 +483,7 @@ mod tests {
 
         let retrieval = RequestFingerprint::new(QueryFingerprint::new(MapRequestKind::RetrieveEntity, [0; 32]), [0; 32]);
         let other_operation = service.resolve_use(Some(&map.id), EntityMapFlag::NotRequested, &retrieval, None).await?;
-        assert!(matches!(other_operation, EntityMapUse::Reuse(_)));
+        assert!(matches!(other_operation, EntityMapUse::Reuse { .. }));
         Ok(())
     }
 
@@ -528,7 +529,7 @@ mod tests {
                 None,
             )
             .await?;
-        assert!(matches!(same_inputs, EntityMapUse::Reuse(_)));
+        assert!(matches!(same_inputs, EntityMapUse::Reuse { .. }));
 
         let purged = service.resolve_reuse(&map.id, &purge("Vehicle", &[], None)?).await?;
         assert!(matches!(purged, ReferencedEntityMap::Live(_)));
@@ -565,7 +566,7 @@ mod tests {
         let service = service();
         let map = stored_map(&service, vec![identifier("urn:a"), identifier("urn:b"), identifier("urn:c")], any_fingerprint()).await?;
 
-        let check = PageCheck::new([identifier("urn:a"), identifier("urn:c")], Vec::new());
+        let check = PageCheck::new([identifier("urn:a"), identifier("urn:c")], Vec::new(), ConsideredPart::Whole);
         let shed = service.prune_unmatched(&map, &check).await?;
         pretty_assertions::assert_eq!(shed, vec![identifier("urn:b")]);
 
@@ -581,7 +582,7 @@ mod tests {
     async fn a_preparation_that_matched_everything_sheds_nothing() -> Result<(), EntityMapError> {
         let service = service();
         let map = stored_map(&service, vec![identifier("urn:a")], any_fingerprint()).await?;
-        let check = PageCheck::new([identifier("urn:a")], Vec::new());
+        let check = PageCheck::new([identifier("urn:a")], Vec::new(), ConsideredPart::Whole);
         pretty_assertions::assert_eq!(service.prune_unmatched(&map, &check).await?, Vec::<Identifier>::new());
         pretty_assertions::assert_eq!(service.retrieve(&map.id).await?.entity_ids().count(), 1);
         Ok(())

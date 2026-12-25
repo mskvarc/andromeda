@@ -9,7 +9,9 @@ use crate::{
     query::{
         answer_list::AnswerList,
         hop_tenant_test_double::{Source, Sources, Store, Tenant, block_of_attributes, compiled, expanded, received, sensor, state},
+        local_read::{LocalRead, MemberDatasets},
         pending_step::chains_of,
+        service_test_double::admitted_query,
         source_held_hops::SourceHeldHops,
     },
 };
@@ -19,6 +21,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{admission::LinkedOperation, filter_hops::FilterHops};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_query::{
+    candidate_filters::CandidateFilters,
     entity::compiled::CompiledEntityQuery,
     filter::{
         Filter,
@@ -27,6 +30,7 @@ use andromeda_ngsi_ld_query::{
         reading::{source_held_targets::TargetHolders, term_reading::Test},
     },
     name_stage::Written,
+    projection::instance_system_times::InstanceSystemTimes,
 };
 use andromeda_ngsi_ld_query_evaluation::queried_entity::linked_entities::TargetDeclaration;
 use andromeda_ngsi_ld_representation::join_mode::JoinMode;
@@ -152,6 +156,39 @@ async fn a_hop_lands_on_the_entities_of_a_source_that_offers_no_query() {
     pretty_assertions::assert_eq!(named(&query), vec![("https://example.com/room".to_owned(), vec!["urn:r:1".to_owned()])]);
     let asked: Vec<(usize, Vec<String>)> = tenant.sent().into_iter().map(|request| (request.source, request.ids)).collect();
     pretty_assertions::assert_eq!(asked, [(0, vec!["urn:r:1".to_owned()]), (0, vec!["urn:r:2".to_owned()])]);
+}
+
+/// Clause 4.3.6.7: the entities naming a Room its source did not answer were not
+/// checked, so an Entity Map created then lists the candidates. Once the source
+/// answers it lists the matches, and so it does over an answer reused from a
+/// cache, whose warning (clause 6.3.17) is kept.
+#[tokio::test]
+async fn a_map_created_while_a_source_leaves_a_hop_unanswered_lists_the_candidates() {
+    let source = Source {
+        silent: vec![1],
+        cached: vec![3],
+        ..Source::of_rooms(vec![room("urn:r:1", 35, "urn:b:1")])
+    };
+    let tenant = Tenant::of(two_rooms_elsewhere(), Sources::from(vec![source]));
+    let (query, context) = (admitted_query("type=Sensor"), ContextSpec::core_only());
+    for (warned, filters) in [
+        (true, CandidateFilters::Deferred),
+        (false, CandidateFilters::Applied),
+        (true, CandidateFilters::Applied),
+    ] {
+        let hops = followed(&tenant, WARM).await.expect("the hop is followed");
+        let read = LocalRead {
+            query: &query,
+            context: &context,
+            language_targeting: LanguageTargeting::Specification,
+            filters: CandidateFilters::Applied,
+            instance_times: InstanceSystemTimes::Unneeded,
+            member_datasets: MemberDatasets::Named,
+            reached: Some(&hops),
+        };
+        pretty_assertions::assert_eq!(read.creating_a_map().filters, filters, "{:?}", hops.failures());
+        pretty_assertions::assert_eq!(hops.failures().is_empty(), !warned, "{:?}", hops.failures());
+    }
 }
 
 /// Two terms crossing one Relationship read its targets once.
