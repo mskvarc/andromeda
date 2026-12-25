@@ -11,11 +11,13 @@ use std::{num::NonZeroUsize, time::Duration};
 #[schemars(deny_unknown_fields)]
 #[schemars(description = "How requests reach context sources: fan-out, timeouts and the addresses a source may resolve into.")]
 pub struct ForwardingConfig {
-    /// The most forwarded requests one operation has in flight at once, and
-    /// the most Linked Entities one level of a Linked Entity retrieval fetches
-    /// from context sources at once.
+    /// The most forwarded requests one operation has in flight at once, the
+    /// most Linked Entities one level of a join of whole Entities fetches from
+    /// context sources at once, and the most queries and retrievals by which
+    /// the Linked Entities of a `q` or of a join of split Entities are asked
+    /// for at once.
     #[schemars(
-        description = "The most forwarded requests one operation has in flight at once. A Linked Entity retrieval also fetches at most this many Linked Entities of one level from context sources at once, each through a forwarded retrieval held to the same bound."
+        description = "The most forwarded requests one operation has in flight at once. A `join` of whole entities also fetches at most this many linked entities of one level from context sources at once, each through a forwarded retrieval held to the same bound. A `q` that crosses a relationship, and a `join` of split entities, ask for up to 100 linked entities in one query, and for one at a time of a context source that takes no query. At most this many of these queries and retrievals are under way at once, each query held to the same bound over the context sources it goes to."
     )]
     pub max_concurrent: NonZeroUsize,
     /// How long connecting to a Context Source may take, in human-readable

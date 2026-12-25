@@ -4,8 +4,9 @@
 //! provided").
 //!
 //! A relayed copy is a notification of the local subscription, so its Linked
-//! Entities are read from this broker's store by the engine a locally
-//! triggered notification reads them through, and written by the same plan.
+//! Entities are read by the engine a locally triggered notification reads them
+//! through, split or whole as the local subscription says, and written by the same
+//! plan.
 
 use crate::{
     error::SubscriptionForwardingError,
@@ -57,6 +58,7 @@ impl RelayedLinks {
         RetrievingJoin::from_mode(compiled.notification_join)?;
         let join = NotificationJoin {
             target: reading.target,
+            holding: reading.entity_query.linked_holding(compiled.split_entities),
             join_level: compiled.notification_join_level,
             sys_attrs: compiled.notification_sys_attrs,
             context,

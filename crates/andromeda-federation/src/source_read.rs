@@ -16,6 +16,7 @@ use crate::{
     request::TriggeringRequest,
     request_identity::RequestIdentity,
     shared_answers::AnswerReader,
+    silent_registrations::SilentRegistrations,
     source_continuation::SourceContinuation,
     source_exchange::SentResponse,
     source_read_warning::SourceReadWarning,
@@ -56,6 +57,10 @@ pub(crate) struct SourceRead<'a> {
     /// doesn't differ; none for a request of its own.
     #[builder(default = None)]
     pub(crate) answers: Option<&'a AnswerReader>,
+    /// The registrations that gave the reading it belongs to no response; none for a
+    /// read of its own.
+    #[builder(default = None)]
+    pub(crate) silent: Option<&'a SilentRegistrations>,
 }
 
 impl FederationService {
@@ -107,6 +112,7 @@ impl FederationService {
             linked_map,
             acted_on,
             answers,
+            silent,
         } = read;
         if self.registration_loops(registration, triggering.via) {
             return ForwardGetOutcome::LoopDetected;
@@ -136,8 +142,17 @@ impl FederationService {
         {
             return FederationService::name_context(ForwardGetOutcome::Success(response), inbound, &decision);
         }
+        let unanswered = |failure| {
+            ForwardGetOutcome::Transport(match silent {
+                Some(silent) => silent.failure_of(&registration.id, failure),
+                None => failure,
+            })
+        };
+        if silent.is_some_and(|silent| silent.contains(&registration.id)) {
+            return ForwardGetOutcome::Transport(TransportFailure::PassedOver);
+        }
         if let Some(failure) = self.cooldowns.holding_back(registration) {
-            return ForwardGetOutcome::Transport(failure);
+            return unanswered(failure);
         }
         debug!("CS forwarding GET {}", url);
 
@@ -156,7 +171,7 @@ impl FederationService {
 
         let sent = match self.send_read(registration, request, acted_on, answers).await {
             Ok(sent) => sent,
-            Err(failure) => return ForwardGetOutcome::Transport(failure),
+            Err(failure) => return unanswered(failure),
         };
 
         let outcome = interpret_read_response(registration, &answered, sent);
@@ -184,6 +199,7 @@ impl FederationService {
             linked_map,
             acted_on,
             answers,
+            silent: _,
         } = read;
         if self.registration_loops(registration, triggering.via) {
             return ForwardGetOutcome::LoopDetected;

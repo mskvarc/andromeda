@@ -8,6 +8,10 @@
 //! read answer whatever they hold, and the filters are applied here, once the
 //! local and forwarded entities have been merged. Only then is each matching
 //! entity reduced by the request's list (clause 5.7.2.5).
+//!
+//! The list decides on an entity before the filters do: one it leaves out is in no
+//! answer whatever it links to, so nobody is asked for that, and what its
+//! Relationships declare says nothing of the entities another one links to.
 
 use crate::{
     error::EntityError,
@@ -54,9 +58,10 @@ impl<T> GatheredAnswer<T> {
 
 impl EntityQueryService {
     /// The merged `entities` of a split query that the query answers, in the
-    /// order they come: each one the `deferred` filters admit, decided on the
-    /// whole merged entity, then reduced to `list`, which holds the Attribute
-    /// list to the merged entity too (clauses 5.7.2.4 and 5.7.2.5).
+    /// order they come: each one that `list` leaves in the answer (the Attribute
+    /// list, or a `pick` or `omit` it keeps a member under) and the `deferred`
+    /// filters admit, both decided on the whole merged entity, then reduced to
+    /// `list` (clauses 5.7.2.4 and 5.7.2.5).
     ///
     /// # Errors
     ///
@@ -66,17 +71,19 @@ impl EntityQueryService {
     pub async fn answer_gathered<T: AsRef<EntityState> + AsMut<EntityState> + Send + Sync>(
         &self,
         target: &ContextTarget,
-        entities: Vec<T>,
+        mut entities: Vec<T>,
         deferred: &DeferredSplitFilters,
         list: AnswerList<'_>,
         context: &ContextSpec,
         language_targeting: LanguageTargeting,
     ) -> Result<GatheredAnswer<T>, EntityError> {
-        let GatheredAnswer { entities, reached } = self.retain_matching(target, entities, deferred, context, language_targeting).await?;
-        Ok(GatheredAnswer {
-            entities: list.answered(entities, Utc::now()),
-            reached,
-        })
+        let now = Utc::now();
+        entities.retain(|entity| list.admits(entity.as_ref(), now));
+        let mut answer = self.retain_matching(target, entities, deferred, context, language_targeting).await?;
+        for entity in &mut answer.entities {
+            list.reduce(entity.as_mut());
+        }
+        Ok(answer)
     }
 
     /// Keep the merged `entities` the `deferred` filters admit, in the order

@@ -10,45 +10,55 @@
 //! whichever levels. A source is registered for it by a type (clause 5.12), and
 //! its types are the ones it is stored with and every `objectType` a Relationship
 //! crossed declares of it. When it gains one a source is registered for it by, the
-//! sources that type leads to are asked, and it is assembled anew from every part
-//! answered so far: what a source answered before stands, whether or not it could
-//! answer again. The hops that land on it go on from the whole of it. The types
-//! only grow, so this ends.
+//! sources that type leads to are asked, but for those that answered by it already, and
+//! it is assembled anew from every part answered so far. What a source answered before
+//! stands, whether or not it could answer again. The hops that land on it go on from the
+//! whole of it. The types only grow, so this ends.
 //!
 //! One the store holds a part of stays reachable through any Relationship once
 //! it is assembled, since it is "a locally stored Entity" (clause 4.5.23.1).
+//!
+//! A filter and the join of one answer read the same Entities, so the join goes on
+//! from what the filter reached: it shows the state the filter was decided on, and
+//! asks no source again, one that did not answer included. A Relationship the join
+//! crosses can still declare one of a further type. The Entity then gains a part as it
+//! would within the filter. The verdict of the filter stands, which was given on the
+//! types its own Relationships declare.
 
 use crate::{
     error::EntityError,
     port::{
+        asked_part::AskedPart,
         retrieved_entity::RetrievedEntity,
-        split_target::{AnsweredBy, SplitTarget, TargetAnswers},
+        split_target::TargetAnswers,
         target_coverage::RegisteredTarget,
+        target_reader::TargetReader,
     },
     query::{
         EntityQueryService,
-        entity_versions::held_version,
-        known_targets::{DueTarget, KnownTargets},
+        entity_versions::{held_version, stored_system_times},
+        known_targets::{AdmittedTargets, KnownTargets},
         linked_filter_states::{standing, unread_among},
+        partly_listed_hops::PartlyListedHops,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::outcome::ForwardedEntities;
 use andromeda_ngsi_ld_entity::{entity_state::EntityState, queried::linked_states::LinkedStates};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
+use andromeda_ngsi_ld_model::entity_system_times::EntitySystemTimes;
 use andromeda_ngsi_ld_query::filter::reading::source_held_targets::TargetHolders;
 use andromeda_ngsi_ld_query_evaluation::queried_entity::linked_entities::TargetDeclaration;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use chrono::{DateTime, Utc};
-use indexmap::IndexMap;
+use indexmap::IndexSet;
 use std::{
     collections::{HashMap, HashSet},
+    mem,
     sync::Arc,
 };
 
-/// The linked Entities the hops of a filter have reached so far.
+/// The linked Entities the hops of a filter, and then a join, have reached so far.
 #[derive(Debug)]
 pub struct ReachedEntities {
     /// The instant they stand at.
@@ -57,38 +67,17 @@ pub struct ReachedEntities {
     linked: LinkedStates,
     /// The part the store holds of each.
     stored: HashMap<Identifier, RetrievedEntity>,
-    /// The parts the context sources answered of each, in the order they came.
-    answered: HashMap<Identifier, Vec<AnsweredPart>>,
-    /// Those the context sources were asked for.
+    /// The entity-level clause 4.8 system times of each a context source answered a
+    /// part of, as the merge of its parts leaves them.
+    merged_times: HashMap<Identifier, EntitySystemTimes>,
+    /// Those the context sources were asked for, with what they answered.
     known: KnownTargets,
     /// What the context sources left unanswered: the hops reach nothing
     /// through it.
     failures: Vec<LinkedResolutionFailure>,
-}
-
-/// The part of an Entity one context source answered.
-#[derive(Debug)]
-struct AnsweredPart {
-    /// Whose request it answered.
-    by: AnsweredBy,
-    /// The mode it is merged by.
-    mode: ForwardingMode,
-    /// The part.
-    state: ReceivedState,
-}
-
-impl AnsweredPart {
-    /// The part as an answer to merge.
-    fn to_answer(&self) -> ForwardedEntities {
-        ForwardedEntities {
-            registration_id: Some(self.by.registration.clone()), // clone: the merge orders the parts by who answered them
-            mode: self.mode,
-            information: Arc::clone(&self.by.information),
-            entities: vec![self.state.clone()], // clone: a further answer is merged with this part again
-            warnings: Vec::new(),
-            linked_map: None,
-        }
-    }
+    /// The hops of the filter that left out types a join has to know, `None` where none
+    /// did.
+    partly_listed: Option<PartlyListedHops>,
 }
 
 impl ReachedEntities {
@@ -98,10 +87,21 @@ impl ReachedEntities {
             at,
             linked: LinkedStates::new(),
             stored: HashMap::new(),
-            answered: HashMap::new(),
+            merged_times: HashMap::new(),
             known: KnownTargets::default(),
             failures: Vec::new(),
+            partly_listed: None,
         }
+    }
+
+    /// Keep the hops of the filter that left out types a join has to know.
+    pub(crate) fn keep_partly_listed(&mut self, hops: Option<PartlyListedHops>) {
+        self.partly_listed = hops;
+    }
+
+    /// The hops of the filter that left out types a join has to know.
+    pub(crate) const fn partly_listed(&self) -> Option<&PartlyListedHops> {
+        self.partly_listed.as_ref()
     }
 
     /// The states the hops read.
@@ -115,9 +115,23 @@ impl ReachedEntities {
         self.failures.as_slice()
     }
 
-    /// What the context sources left unanswered, taken out of the rest.
-    pub(crate) fn into_failures(self) -> Vec<LinkedResolutionFailure> {
-        self.failures
+    /// What the context sources left unanswered since it was taken last, so that each
+    /// is reported once.
+    pub fn take_failures(&mut self) -> Vec<LinkedResolutionFailure> {
+        mem::take(&mut self.failures)
+    }
+
+    /// The Entity `id` as a Relationship of `declaration` reaches it, whole, with its
+    /// entity-level clause 4.8 system times.
+    pub(crate) fn entity(&self, id: &Identifier, declaration: TargetDeclaration) -> Option<(&EntityState, EntitySystemTimes)> {
+        let state = self.linked.reached(id, declaration)?;
+        let stored = || self.stored.get(id).map(|held| stored_system_times(&held.sys_attrs));
+        Some((state, self.merged_times.get(id).copied().or_else(stored).unwrap_or_default()))
+    }
+
+    /// Whether a context source answered a part of `id`.
+    pub(crate) fn is_answered(&self, id: &Identifier) -> bool {
+        self.merged_times.contains_key(id)
     }
 
     /// The types the store holds `id` of, `None` for an Entity it does not hold.
@@ -127,23 +141,19 @@ impl ReachedEntities {
 
     /// Who holds `id`, taken as held by a context source.
     fn holders_of(&self, id: &Identifier) -> TargetHolders {
-        if self.stored.contains_key(id) {
-            TargetHolders::StoreAndSources
-        } else {
-            TargetHolders::Sources
-        }
+        holders_beside(&self.stored, id)
     }
 
     /// Those of `named` a context source answered a part of, whole, with who holds
     /// each.
     pub(crate) fn answered<'r>(&'r self, named: impl IntoIterator<Item = &'r Identifier>) -> impl Iterator<Item = (&'r EntityState, TargetHolders)> {
-        let answered = named.into_iter().filter(|id| self.answered.contains_key(*id));
+        let answered = named.into_iter().filter(|id| self.is_answered(id));
         answered.filter_map(|id| Some((self.linked.reached(id, TargetDeclaration::Internal)?, self.holders_of(id))))
     }
 
     /// The Entities a context source answered a part of.
     pub(crate) fn answered_ids(&self) -> impl Iterator<Item = &Identifier> {
-        self.answered.keys()
+        self.merged_times.keys()
     }
 
     /// Hold the part of an Entity the store holds, as it stands.
@@ -163,80 +173,70 @@ impl ReachedEntities {
         self.linked.insert(state);
     }
 
-    /// `due`, targets to ask the sources for, with who holds a part of each.
-    fn asked_for(&self, due: Vec<DueTarget>) -> Vec<SplitTarget> {
-        let with_holders = |DueTarget { id, types, gained }: DueTarget| SplitTarget {
-            holders: self.holders_of(&id),
-            answered: self
-                .answered
-                .get(&id)
-                .map_or_default(|parts| parts.iter().map(|part| part.by.clone()).collect()), // clone: the part keeps who answered it
-            id,
-            types,
-            gained,
-        };
-        due.into_iter().map(with_holders).collect()
+    /// Take in `targets` with the types they gained, assemble those a part answered
+    /// before is now one of, and add to `anew` the ones that stand otherwise than
+    /// before. Answers those to ask the sources for.
+    fn admit(&mut self, targets: Vec<RegisteredTarget>, anew: &mut HashSet<Identifier>) -> IndexSet<Identifier> {
+        let AdmittedTargets { due, completed } = self.known.admit(targets, |id| holders_beside(&self.stored, id));
+        self.assemble_each(completed, anew);
+        due
     }
 
-    /// Hold the parts `answers` holds beside those answered before, and answer the
+    /// Hold what `answers` says beside what was answered before, and add to `anew` the
     /// Entities that are now assembled for the first time or stand otherwise than
-    /// before. One assembled for the first time is followed from here on and not by
-    /// the store, also where it stands as it is stored.
+    /// before.
     ///
     /// Clause 5.7.2.4 discards an Entity whose `expiresAt` has passed from an
     /// answer before the merge, and clause 4.5.5.3 an instance whose own has, so
     /// neither takes the place of what stands.
-    fn hold_answers(&mut self, answers: Vec<ForwardedEntities>) -> HashSet<Identifier> {
-        let mut again: IndexMap<Identifier, Assembled> = IndexMap::new();
-        for answer in answers {
-            // An entry no registration leads to holds no Entity.
-            let Some(registration) = answer.registration_id else {
-                continue;
-            };
-            let by = AnsweredBy {
-                registration,
-                information: answer.information,
-            };
-            for mut state in answer.entities {
-                if state.state.expired_at(self.at) {
-                    continue;
-                }
-                state.state.remove_expired_instances(self.at);
-                let id = state.state.id().clone(); // clone: the map keys the parts by the identifier they also keep
-                let parts = self.answered.entry(id.clone()).or_default(); // clone: the entity is assembled once every part of it is held
-                again.entry(id).or_insert(if parts.is_empty() { Assembled::Anew } else { Assembled::AsBefore });
-                parts.push(AnsweredPart {
-                    by: by.clone(), // clone: each part remembers who answered it
-                    mode: answer.mode,
-                    state,
-                });
+    fn hold_answers(&mut self, answers: Vec<AskedPart>, anew: &mut HashSet<Identifier>) {
+        let mut again: IndexSet<Identifier> = IndexSet::new();
+        for mut asked in answers {
+            asked.state = asked.state.take().filter(|part| !part.state.expired_at(self.at));
+            if let Some(part) = &mut asked.state {
+                part.state.remove_expired_instances(self.at);
+            }
+            let id = asked.id.clone(); // clone: the entity is assembled once every part of it is held
+            if self.known.hold(asked) {
+                again.insert(id);
             }
         }
-        again
-            .into_iter()
-            .filter_map(|(id, before)| (self.assemble(&id, before) == Assembled::Anew).then_some(id))
-            .collect()
+        self.assemble_each(again, anew);
     }
 
-    /// Assemble `id` from the part stored here and every part answered of it, and
-    /// answer `before`, or that it stands otherwise than before.
-    fn assemble(&mut self, id: &Identifier, before: Assembled) -> Assembled {
-        let parts = self
-            .answered
-            .get(id)
-            .map_or_default(|parts| parts.iter().map(AnsweredPart::to_answer).collect());
+    /// Assemble each of `ids`, and add to `anew` those that are now assembled for the
+    /// first time or stand otherwise than before.
+    fn assemble_each(&mut self, ids: IndexSet<Identifier>, anew: &mut HashSet<Identifier>) {
+        anew.extend(ids.into_iter().filter(|id| self.assemble(id) == Assembled::Anew));
+    }
+
+    /// Assemble `id` from the part stored here and every part answered of it. One
+    /// assembled for the first time is followed from here on and not by the store, also
+    /// where it stands as it is stored.
+    fn assemble(&mut self, id: &Identifier) -> Assembled {
+        let parts = self.known.parts_of(id).map(AskedPart::to_answer).collect();
         let stored: Vec<ReceivedState> = self.stored.get(id).cloned().map(held_version).into_iter().collect(); // clone: a further answer is merged with the stored part again
-        let mut assembled = before;
+        let mut assembled = if self.is_answered(id) { Assembled::AsBefore } else { Assembled::Anew };
         for whole in EntityQueryService::merge_with_forwarded(stored, parts) {
             if self.linked.reached(id, TargetDeclaration::Internal) != Some(&whole.state) {
                 assembled = Assembled::Anew;
             }
+            self.merged_times.insert(id.clone(), whole.system_times); // clone: the map keys the times by the identifier the state keeps
             match self.holders_of(id) {
                 TargetHolders::StoreAndSources => self.linked.insert(Arc::new(whole.state)),
                 TargetHolders::Sources => self.linked.insert_from_source(Arc::new(whole.state)),
             }
         }
         assembled
+    }
+}
+
+/// Who holds `id`, taken as held by a context source, where the store holds `stored`.
+fn holders_beside(stored: &HashMap<Identifier, RetrievedEntity>, id: &Identifier) -> TargetHolders {
+    if stored.contains_key(id) {
+        TargetHolders::StoreAndSources
+    } else {
+        TargetHolders::Sources
     }
 }
 
@@ -271,24 +271,35 @@ impl EntityQueryService {
         Ok(())
     }
 
-    /// Ask the context sources for their parts of those of `targets` that gained a
-    /// type since they were asked for, and hold what they answered in `reached`.
-    /// Answers the Entities a hop that read them before has to read again: those
-    /// assembled for the first time and those that stand otherwise than before.
+    /// Ask the context sources, for `reader`, for their parts of those of `targets` they
+    /// were not asked for yet by the types they are known by, and hold what they answered
+    /// in `reached`. Answers the Entities a hop that read them before has to read again: those
+    /// assembled for the first time and those that stand otherwise than before, by a
+    /// part answered now or by one answered before under a type they have gained.
     ///
     /// # Errors
     ///
-    /// Returns [`EntityError::LinkedTargets`] when the targets asked for are more
-    /// than one request gathers or the sources answer more, and the store's
+    /// Returns [`EntityError::LinkedTargets`] when the targets a filter asks for are
+    /// more than one request gathers or the sources answer more, and the store's
     /// failure when the registrations cannot be read.
-    pub(crate) async fn ask_sources(&self, targets: Vec<RegisteredTarget>, reached: &mut ReachedEntities) -> Result<HashSet<Identifier>, EntityError> {
-        let due = reached.known.admit(targets);
+    pub(crate) async fn ask_sources(
+        &self,
+        targets: Vec<RegisteredTarget>,
+        reached: &mut ReachedEntities,
+        reader: TargetReader,
+    ) -> Result<HashSet<Identifier>, EntityError> {
+        let mut anew = HashSet::new();
+        let due = reached.admit(targets, &mut anew);
         let Some(remote) = self.remote_linked.as_ref().filter(|_| !due.is_empty()) else {
-            return Ok(HashSet::new());
+            return Ok(anew);
         };
-        self.target_limit().admit(reached.known.asked())?;
-        let TargetAnswers { answers, failures } = remote.fetch_parts(&reached.asked_for(due)).await?;
+        match reader {
+            TargetReader::Filter => self.target_limit().admit(reached.known.asked_with(&due))?,
+            TargetReader::Join => {}
+        }
+        let TargetAnswers { parts, failures } = remote.fetch_parts(&reached.known.targets(&due), reader).await?;
         reached.failures.extend(failures);
-        Ok(reached.hold_answers(answers))
+        reached.hold_answers(parts, &mut anew);
+        Ok(anew)
     }
 }

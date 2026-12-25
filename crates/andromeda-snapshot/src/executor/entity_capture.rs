@@ -360,7 +360,7 @@ mod tests {
         translation::entity_parameters,
     };
     use andromeda_context_space::{snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
-    use andromeda_entity::port::target_coverage::TargetCoverage;
+    use andromeda_entity::port::target_coverage::{RegisteredSource, TargetCoverage};
     use andromeda_federation::result_budget::{ResultBudget, ResultLimits};
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -409,8 +409,11 @@ mod tests {
             stored: (1..=5).map(sensor).chain([entity("urn:r:1", "Room", &[])]).collect(),
             at_sources: vec![humid("urn:r:1", registered), humid("urn:r:2", registered)],
             coverage: TargetCoverage {
-                holding: vec![sonic_rs::from_value(&json!({"entities": [{"type": term(registered)}]})).expect("a registration block")],
-                supplementing: Vec::new(),
+                holding: vec![RegisteredSource {
+                    registration: "urn:ngsi-ld:ContextSourceRegistration:1".parse().expect("an identifier"),
+                    information: vec![sonic_rs::from_value(&json!({"entities": [{"type": term(registered)}]})).expect("a registration block")],
+                }],
+                ..TargetCoverage::default()
             },
             limit: NonZeroU32::new(10).expect("a positive limit"),
             failures: Vec::new(),

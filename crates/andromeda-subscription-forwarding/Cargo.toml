@@ -57,6 +57,7 @@ url = { version = "2.5.9", features = ["serde"] }
 andromeda-architecture-checks.workspace = true
 andromeda-configuration.workspace = true
 andromeda-context-commit.workspace = true
+andromeda-entity = { workspace = true, features = ["test-support"] }
 async-trait = "0.1.92"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }

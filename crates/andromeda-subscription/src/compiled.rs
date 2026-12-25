@@ -193,6 +193,10 @@ pub struct CompiledSubscription {
     pub notification_join_level: NonZeroU32,
     /// When true, this subscription only matches locally-stored entities (clause 5.5.13).
     pub local_only: bool,
+    /// Whether the linked entities of a notification are assumed split across context
+    /// sources (Table 5.2.12-1 `splitEntities`): `Some(false)` for a subscription
+    /// restricted to this broker, `None` to defer to the deployment default.
+    pub split_entities: Option<bool>,
     /// The NGSI-LD version the Entities of a notification are amended to
     /// conform to before they are sent (Table 5.2.12-1 `ngsildConformance`,
     /// clauses 5.8.6 and 4.3.6.8); `None` amends nothing.

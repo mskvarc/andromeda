@@ -43,6 +43,11 @@ impl PendingStep {
         &self.id
     }
 
+    /// The entity it names, with the types its Relationship declares it of.
+    pub(crate) const fn target(&self) -> (&Identifier, &[EntityTypeName]) {
+        (&self.id, self.object_types.as_slice())
+    }
+
     /// Whether its chain, one of `chains`, crosses a further Relationship.
     pub(crate) fn goes_on(&self, chains: &[Vec<AttributeIri>]) -> bool {
         chains.get(self.chain).is_some_and(|chain| chain.len() > self.crossed + 1)
@@ -93,22 +98,22 @@ pub(crate) fn chains_of(filter: &Filter<Expanded>) -> Vec<Vec<AttributeIri>> {
         .collect()
 }
 
-/// The entities `steps` name that a context source may be asked for, each once
-/// with the types the store holds it of, as `stored` gives them, and then those
-/// declared of it. One the store holds nothing of is reached through an annotated
-/// Relationship alone (clause 4.5.23.1).
+/// Those of `named`, entities beside the types a Relationship declares each of, that
+/// a context source may be asked for, each once with the types the store holds it of,
+/// as `stored` gives them, and then those declared of it. One the store holds nothing
+/// of is reached through an annotated Relationship alone (clause 4.5.23.1).
 pub(crate) fn named_targets<'p, 's>(
-    steps: impl Iterator<Item = &'p PendingStep>,
+    named: impl Iterator<Item = (&'p Identifier, &'p [EntityTypeName])>,
     stored: impl Fn(&Identifier) -> Option<&'s [EntityTypeName]>,
 ) -> Vec<LinkedTarget> {
-    let mut named: IndexMap<&Identifier, LinkedTarget> = IndexMap::new();
-    for step in steps {
-        let held = stored(&step.id);
-        if held.is_none() && step.declaration() == TargetDeclaration::Undeclared {
+    let mut targets: IndexMap<&Identifier, LinkedTarget> = IndexMap::new();
+    for (id, declared) in named {
+        let held = stored(id);
+        if held.is_none() && declared.is_empty() {
             continue;
         }
-        let target = named.entry(&step.id).or_insert_with(|| LinkedTarget {
-            id: step.id.clone(), // clone: the target outlives the step it is read from
+        let target = targets.entry(id).or_insert_with(|| LinkedTarget {
+            id: id.clone(), // clone: the target outlives what names it
             types: held.unwrap_or_default().to_vec(),
             holders: if held.is_some() {
                 TargetHolders::StoreAndSources
@@ -116,11 +121,11 @@ pub(crate) fn named_targets<'p, 's>(
                 TargetHolders::Sources
             },
         });
-        for object_type in &step.object_types {
+        for object_type in declared {
             if !target.types.contains(object_type) {
-                target.types.push(object_type.clone()); // clone: the target outlives the step it is read from
+                target.types.push(object_type.clone()); // clone: the target outlives what names it
             }
         }
     }
-    named.into_values().collect()
+    targets.into_values().collect()
 }

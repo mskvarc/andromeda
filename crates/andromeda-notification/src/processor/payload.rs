@@ -424,3 +424,6 @@ mod previous_json_tests;
 pub(crate) mod selected_instances;
 /// What of a notified entity state one notification carries.
 pub(crate) mod selection;
+/// The linked Entity of a `join` where Entities are split.
+#[cfg(test)]
+mod split_join_tests;

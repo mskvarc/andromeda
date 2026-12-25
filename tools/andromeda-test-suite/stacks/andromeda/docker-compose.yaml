@@ -87,7 +87,8 @@ services:
     <<: *postgres
 
   # Leaves Core writes out of the Temporal Evolution, a process-wide history mode the front broker's tests read back
-  # from /temporal. Every other setting is the broker default, the extension flags and the position budget included.
+  # from /temporal, and takes Entities to be split, which the front broker's tests that state no splitEntities would
+  # read otherwise. Every other setting is the broker default, the extension flags and the position budget included.
   # It advertises no URL of its own, so it mints the origin a request addressed, and believes forwarded fields only
   # from TEST-NET-1 (RFC 5737), a range the runner is never in.
   broker-not-recorded:
@@ -103,6 +104,7 @@ services:
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ID: "urn:ngsi-ld:ContextSourceIdentity:broker-not-recorded"
       ANDROMEDA__FEDERATION__IDENTITY__SOURCE_ALIAS: "broker-not-recorded"
       ANDROMEDA__TEMPORAL__HISTORY__CORE_WRITES: "not-recorded"
+      ANDROMEDA__FEDERATION__QUERY__SPLIT_ENTITIES: "split"
       ANDROMEDA__HTTP__FORWARDED__TRUST: "proxies"
       ANDROMEDA__HTTP__FORWARDED__PROXIES: "192.0.2.0/24"
 

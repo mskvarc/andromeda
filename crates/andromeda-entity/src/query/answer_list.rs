@@ -149,6 +149,25 @@ impl<'q> AnswerList<'q> {
 
     /// `entity` reduced to the list, `None` when the list leaves it unanswered
     /// at `now`.
+    #[must_use]
+    pub fn answered_entity<T: AsRef<EntityState> + AsMut<EntityState>>(self, mut entity: T, now: DateTime<Utc>) -> Option<T> {
+        self.admits(entity.as_ref(), now).then(|| {
+            self.reduce(entity.as_mut());
+            entity
+        })
+    }
+
+    /// Reduce `state`, one the list admits, to it.
+    pub(crate) fn reduce(self, state: &mut EntityState) {
+        narrow_state(state, self.in_force());
+    }
+
+    /// The one list that applies, the `pick` or `omit` before the `attrs`.
+    fn in_force(self) -> ListInForce<'q> {
+        ListInForce::of(Some(self.projection), self.attrs)
+    }
+
+    /// Whether the list answers an Entity of `state` at `now`.
     ///
     /// An Entity is answered when it holds a standing Attribute the `attrs`
     /// list names, or, under a projection, when it keeps a member: an
@@ -157,18 +176,15 @@ impl<'q> AnswerList<'q> {
     /// in a named dataset. One that comes without any
     /// Attribute from holders that kept the named datasets alone was selected
     /// by an instance they left out, so it is answered as it is.
-    #[must_use]
-    pub fn answered_entity<T: AsRef<EntityState> + AsMut<EntityState>>(self, mut entity: T, now: DateTime<Utc>) -> Option<T> {
-        let list = ListInForce::of(Some(self.projection), self.attrs);
+    pub(crate) fn admits(self, state: &EntityState, now: DateTime<Utc>) -> bool {
+        let list = self.in_force();
         if list.is_unrestricted() {
-            return Some(entity);
+            return true;
         }
-        let emptied_at_its_holders = self.instances == HeldInstances::NamedDatasets && entity.as_ref().attributes().is_empty();
-        narrow_state(entity.as_mut(), list);
-        let state = entity.as_ref();
+        let emptied_at_its_holders = self.instances == HeldInstances::NamedDatasets && state.attributes().is_empty();
         let listed = matches!(list, ListInForce::Payload(ListTerms::Attributes(_)));
-        let selected = !listed || emptied_at_its_holders || keeps_a_standing_attribute(state, now);
-        (selected && remainder_under(state, self.members, self.member_datasets, now).is_members()).then_some(entity)
+        let selected = !listed || emptied_at_its_holders || keeps_a_standing_attribute(state, list, now);
+        selected && remainder_under(state, self.members, self.member_datasets, now).is_members()
     }
 }
 

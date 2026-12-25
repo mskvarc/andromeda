@@ -13,6 +13,7 @@ use crate::{
     error::FederationError,
     expanded_constraints::ExpandedConstraints,
     forwarded_query::client_query::ClientQuery,
+    linked_entity_read::LinkedEntityBinding,
     operation::ForwardingOperation,
     read_binding::{ReadIntent, read_binding_for},
     request::{CsrModeFilter, EntityMapInUse},
@@ -87,6 +88,9 @@ pub(crate) enum RegistrationServing {
     /// The registration must advertise one of the two Query Entities bindings
     /// (clause 6.23.1, Table 4.20-1).
     EntityQuery(ReadIntent),
+    /// The registration must advertise an operation a Linked Entity is read by
+    /// (clause 4.5.23): a query or the retrieval of an Entity.
+    LinkedEntity,
     /// Every matching registration, whatever it advertises: the caller decides
     /// what one that cannot serve the operation means.
     Unchecked,
@@ -98,6 +102,7 @@ impl RegistrationServing {
         match self {
             RegistrationServing::Operation(operation) => operation.matches(csr),
             RegistrationServing::EntityQuery(intent) => read_binding_for(intent, csr).is_some(),
+            RegistrationServing::LinkedEntity => LinkedEntityBinding::of(csr).is_some(),
             RegistrationServing::Unchecked => true,
         }
     }

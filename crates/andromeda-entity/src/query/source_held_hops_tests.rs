@@ -139,6 +139,21 @@ async fn a_stored_query_names_the_source_held_entities_its_hop_holds_for() {
     pretty_assertions::assert_eq!(tenant.asked(), vec![vec!["urn:r:1".to_owned(), "urn:r:2".to_owned()]]);
 }
 
+/// Table 4.20-1: a source that offers the retrieval of an entity and no query is asked for
+/// each Room on its own, as the join of the same answer asks it. An auxiliary one never
+/// supplies a missing Room (clause 4.3.6.2), so it is asked for none.
+#[tokio::test]
+async fn a_hop_lands_on_the_entities_of_a_source_that_offers_no_query() {
+    let rooms = || vec![room("urn:r:1", 35, "urn:b:1"), room("urn:r:2", 20, "urn:b:2")];
+    let sources = |retrieving: Source| Sources::from(vec![retrieving.retrieved(), Source::of_rooms(rooms()).retrieved().auxiliary()]);
+    let tenant = Tenant::of(two_rooms_elsewhere(), sources(Source::of_rooms(rooms())));
+    let followed = followed(&tenant, WARM).await.expect("the hop is followed");
+    let query = followed.applied_to(Arc::new(compiled(WARM)));
+    pretty_assertions::assert_eq!(named(&query), vec![("https://example.com/room".to_owned(), vec!["urn:r:1".to_owned()])]);
+    let asked: Vec<(usize, Vec<String>)> = tenant.sent().into_iter().map(|request| (request.source, request.ids)).collect();
+    pretty_assertions::assert_eq!(asked, [(0, vec!["urn:r:1".to_owned()]), (0, vec!["urn:r:2".to_owned()])]);
+}
+
 /// Two terms crossing one Relationship read its targets once.
 #[tokio::test]
 async fn two_terms_across_one_relationship_list_and_fetch_its_targets_once() {

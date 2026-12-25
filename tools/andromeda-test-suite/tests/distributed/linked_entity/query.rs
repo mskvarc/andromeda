@@ -8,3 +8,6 @@ mod n_lnk_qry_9880;
 mod n_lnk_qry_9881;
 mod n_lnk_qry_9882;
 mod n_lnk_qry_9883;
+mod n_lnk_qry_9884;
+mod n_lnk_qry_9885;
+mod n_lnk_qry_9890;

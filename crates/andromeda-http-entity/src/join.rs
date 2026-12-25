@@ -2,7 +2,7 @@
 //!
 //! All three read endpoints (`GET /entities`, `GET /entities/{id}` and
 //! `POST /entityOperations/query`) run the Linked Entity engine the same way
-//! before they render: traverse from the roots through the Core source, give
+//! before they render: traverse from the roots through the Core reading, give
 //! every node the names the representation uses, index those names, and ask
 //! the engine for the plan the writer renders. None of the handlers decides
 //! anything about Linked Entities itself; they describe the join with a
@@ -11,16 +11,16 @@
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
     error::EntityError,
-    query::{EntityQueryService, core_linked_source::CoreLinkedSource},
+    query::{EntityQueryService, linked_graph::LinkedReading, reached_entities::ReachedEntities},
 };
 use andromeda_jsonld::{context_spec::ContextSpec, term_expansion::ContextualExpander};
 use andromeda_linked_retrieval::{
     graph::{LinkedGraph, RootEdges},
+    holding::LinkedHolding,
     join::{RetrievingJoin, TraversalBounds},
     narrowing::{list::ListInForce, member::MemberRule},
     plan::JoinPlan,
     representation::LinkedRepresentation,
-    traversal::traverse,
     typed::TypedEntities,
 };
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
@@ -50,8 +50,12 @@ pub(crate) struct JoinRequest<'a> {
     /// The clause 4.21 list the request narrows its roots by, which reaches
     /// every Linked Entity (clause 5.7.1.5).
     pub(crate) list: ListInForce<'a>,
+    /// Whether each holder has the linked entities whole, as the `splitEntities` in
+    /// force says.
+    pub(crate) holding: LinkedHolding,
     /// The Linked Entities the holders of the roots nested under them, read
-    /// into the model: they stand for an entity the store does not hold.
+    /// into the model: they stand for an entity the store does not hold, or, where
+    /// entities are split, for one no holder answers.
     pub(crate) carried: &'a [ReceivedState],
 }
 
@@ -59,12 +63,14 @@ impl<'a> JoinRequest<'a> {
     /// The join an entity query asked for.
     ///
     /// Both query bindings describe their traversal with the very same
-    /// parameter set, so neither spells the request out itself. `carried` is
-    /// what the roots' holders nested under them.
+    /// parameter set, so neither spells the request out itself. `holding` says
+    /// whether linked entities are split, and `carried` is what the roots' holders
+    /// nested under them.
     pub(crate) fn of_query(
         query: &'a EntityQueryParameters,
         sys_attrs: SysAttrsInclusion,
         list: ListInForce<'a>,
+        holding: LinkedHolding,
         carried: &'a [ReceivedState],
     ) -> JoinRequest<'a> {
         JoinRequest {
@@ -73,6 +79,7 @@ impl<'a> JoinRequest<'a> {
             contained_by: query.contained_by.as_deref(),
             sys_attrs,
             list,
+            holding,
             carried,
         }
     }
@@ -95,7 +102,9 @@ impl<'a> ResolvedJoin<'a> {
     ///
     /// A request that asked for no join answers `None`: `@none` and an absent
     /// `join` retrieve no linked entity at all (clause 4.5.23), so nothing is
-    /// traversed rather than a traversal being paid for and discarded.
+    /// traversed rather than a traversal being paid for and discarded. `reached` is
+    /// what the `q` of the request assembled of the split entities its hops name, if it
+    /// has any.
     ///
     /// # Errors
     ///
@@ -106,13 +115,20 @@ impl<'a> ResolvedJoin<'a> {
         roots: &[Entity],
         context: &ContextSpec,
         request: &JoinRequest<'a>,
+        reached: Option<ReachedEntities>,
     ) -> Result<Option<ResolvedJoin<'a>>, EntityError> {
         let Some(join) = RetrievingJoin::from_mode(request.join) else {
             return Ok(None);
         };
         let bounds = TraversalBounds::of(request.join_level, request.contained_by);
-        let source = CoreLinkedSource::new(service, target, request.sys_attrs, context).with_carried(request.carried);
-        let graph = traverse(&source, RootEdges::of::<TypedEntities>(roots), &bounds).await?;
+        let reading = LinkedReading {
+            target,
+            holding: request.holding,
+            sys_attrs: request.sys_attrs,
+            context,
+            carried: request.carried,
+        };
+        let graph = service.linked_graph(RootEdges::of::<TypedEntities>(roots), &bounds, reading, reached).await?;
         Ok(Some(ResolvedJoin {
             join,
             graph,

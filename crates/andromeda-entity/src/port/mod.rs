@@ -1,5 +1,9 @@
 //! Caller-shaped ports consumed by entity policy.
 
+/// One information block a context source is asked by.
+pub(crate) mod asked_block;
+/// The part of a split Entity one context source was asked for.
+pub mod asked_part;
 /// Historical dataset identifiers needed by attribute deletion.
 pub mod attribute_history;
 /// Runtime-neutral execution of CPU-bound policy work.
@@ -33,12 +37,14 @@ pub mod retrieved_entity;
 pub mod retrieved_entity_reader;
 /// The caller-owned ports entity policy is constructed over.
 pub mod service_ports;
+/// What an answer says of the split Entities a request named.
+pub(crate) mod settled_request;
 /// The wake that asks for a background spatial catch-up pass.
 pub mod spatial_catch_up_signal;
 /// Typed reads of the store's entity locations, for the spatial index.
 pub mod spatial_snapshot;
-/// What the context sources are asked of a page of split Entities, and which
-/// parts of their answers are the targets' own.
+/// What the context sources are asked of a page of split Entities, and what each
+/// answer says of whom.
 pub mod split_page;
 /// A split Entity the context sources are asked for their parts of.
 pub mod split_target;
@@ -46,3 +52,5 @@ pub mod split_target;
 pub mod stored_entry;
 /// Which targets of a Relationship a context source is registered for.
 pub mod target_coverage;
+/// What linked Entities are read from the context sources for.
+pub mod target_reader;

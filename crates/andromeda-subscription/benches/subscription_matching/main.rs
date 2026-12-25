@@ -250,6 +250,7 @@ fn subscription(key: i64, q: Option<Filter<Expanded>>, geo_q: SubscriptionGeoFil
         notification_join: None,
         notification_join_level: NonZeroU32::MIN,
         local_only: false,
+        split_entities: None,
         ngsild_conformance: None,
         lang: None,
         notification_projection: ExpandedProjection::default(),

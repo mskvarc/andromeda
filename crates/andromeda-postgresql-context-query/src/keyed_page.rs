@@ -862,30 +862,6 @@ mod tests {
         assert_statement_snapshot!("keyed-page-a-page-passes-over-the-linked-entities-assembled-from-their-parts", built.select);
     }
 
-    /// The page is planned with the identifiers it passes over whether or not one
-    /// of the assembled entities holds.
-    #[test]
-    fn a_page_passing_over_linked_entities_is_planned_with_their_identifiers() {
-        for holding in [&[][..], &[2]] {
-            let mut query = query("\"https://example.com/hasTrip\"{\"https://example.com/temperature\"}==\"x\"");
-            let q = query.selection.q.as_ref().expect("a filter");
-            query.selection.q = Some(q.reaching(&|_, _| JudgedTargets {
-                assembled: trips(&[1, 2]),
-                holding: named_trips(holding, TargetHolders::StoreAndSources),
-            }));
-            let built = build_query(
-                &ContextTarget::Live,
-                &query,
-                &PageWindow::offset(100, 0),
-                CountPolicy::Omit,
-                &names(),
-                OrderingReach::Whole,
-            )
-            .expect("valid entity query");
-            assert_eq!(built.planning, StatementPlanning::GatedBranches, "{holding:?}");
-        }
-    }
-
     /// A Date is held as its fixed-width text, so its candidates range over the
     /// string index, and the index branch leaves the ordering out.
     #[test]

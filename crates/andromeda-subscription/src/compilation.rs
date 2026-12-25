@@ -80,6 +80,7 @@ pub fn compile_subscription(stored: &StoredSubscription, language_matching: Lang
         notification_join: sub.notification.join,
         notification_join_level: sub.notification.effective_join_level(),
         local_only: sub.delivery.local_only.unwrap_or(false),
+        split_entities: sub.delivery.split_entities_in_force(),
         ngsild_conformance: sub.delivery.ngsild_conformance,
         lang: sub.delivery.lang.clone(), // clone: compiled state owns the language filter.
     }

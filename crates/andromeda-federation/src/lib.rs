@@ -119,6 +119,8 @@ pub mod language_negotiation;
 mod large_id_list_forwarding_tests;
 /// The whole Scope of the entities a source first answers over the rest of a window.
 pub mod late_scopes;
+/// Which context sources a Linked Entity a join shows is read from, and how.
+pub mod linked_entity_read;
 /// A forwarded query links a source's map only for a registration read once.
 #[cfg(test)]
 mod linked_map_forwarding_tests;
@@ -130,6 +132,8 @@ pub mod local_entity_type;
 pub mod local_source;
 /// The registrations a read matched, read once and split by forwarding phase.
 pub mod matched_registrations;
+/// What the sources of a forwarded read say as a whole.
+pub mod matched_sources;
 /// A mock Context Source answering the forwarding tests.
 #[cfg(test)]
 mod mock_source;
@@ -221,6 +225,8 @@ mod shared_answers;
 /// A source several registrations lead to is asked a read once.
 #[cfg(test)]
 mod shared_read_forwarding_tests;
+/// The registrations that gave one reading of Linked Entities no response.
+pub mod silent_registrations;
 /// Clause 6.3.17 single-source failure classification.
 pub mod single_source_failure;
 /// The warnings of a source's answer that is not read in full.

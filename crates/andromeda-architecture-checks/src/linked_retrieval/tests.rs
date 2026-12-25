@@ -134,6 +134,7 @@ fn an_admission_error_matched_on_passes() {
 #[test]
 fn an_adapter_outside_the_registered_files_is_flagged() {
     assert_eq!(violations(OUTSIDE, "impl LinkedSource for NotificationSource {}").len(), 1);
+    assert_eq!(violations(OUTSIDE, "impl SplitLinkedSource for NotificationSource {}").len(), 1);
 }
 
 #[test]
@@ -144,13 +145,18 @@ fn an_adapter_in_the_engine_outside_the_registered_files_is_flagged() {
 
 #[test]
 fn a_registered_adapter_passes() {
-    assert_eq!(
-        violations(
+    for (path, source) in [
+        (
             "crates/andromeda-entity/src/query/core_linked_source.rs",
-            "impl LinkedSource for CoreLinkedSource<'_> {}"
+            "impl LinkedSource for CoreLinkedSource<'_> {}",
         ),
-        Vec::<String>::new()
-    );
+        (
+            "crates/andromeda-entity/src/query/split_linked_source.rs",
+            "impl SplitLinkedSource for AssemblingLinkedSource<'_> {}",
+        ),
+    ] {
+        assert_eq!(violations(path, source), Vec::<String>::new(), "{path}");
+    }
 }
 
 #[test]
@@ -164,6 +170,7 @@ fn a_private_walk_outside_the_engine_is_flagged() {
         1
     );
     assert_eq!(violations(OUTSIDE, "fn resolve_linked_level() {}").len(), 1);
+    assert_eq!(violations(OUTSIDE, "struct SplitCandidate;").len(), 1);
 }
 
 #[test]

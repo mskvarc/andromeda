@@ -19,8 +19,9 @@ const INDEX_OWNER: &str = "crates/andromeda-ngsi-ld-query/src/projection/attribu
 
 /// The registered adapters: where a source or a representation may be
 /// implemented.
-const REGISTERED_ADAPTERS: [&str; 4] = [
+const REGISTERED_ADAPTERS: [&str; 5] = [
     "crates/andromeda-entity/src/query/core_linked_source.rs",
+    "crates/andromeda-entity/src/query/split_linked_source.rs",
     "crates/andromeda-linked-retrieval/src/typed.rs",
     "crates/andromeda-temporal/src/linked/temporal_linked_source.rs",
     "crates/andromeda-ngsi-ld-render/src/temporal/temporal_evolutions.rs",

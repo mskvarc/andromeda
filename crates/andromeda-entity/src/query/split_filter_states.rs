@@ -12,6 +12,7 @@
 
 use crate::{
     error::EntityError,
+    port::target_reader::TargetReader,
     query::{
         EntityQueryService,
         pending_step::{PendingStep, first_steps, named_targets},
@@ -81,8 +82,8 @@ impl EntityQueryService {
         if !self.consults_sources(target) {
             return Ok(HashSet::new());
         }
-        let named = named_targets(level.iter(), |id| reached.stored_types(id));
+        let named = named_targets(level.iter().map(PendingStep::target), |id| reached.stored_types(id));
         let registered = self.registered_targets(named).await?;
-        self.ask_sources(registered, reached).await
+        self.ask_sources(registered, reached, TargetReader::Filter).await
     }
 }

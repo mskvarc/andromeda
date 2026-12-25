@@ -1,7 +1,8 @@
 use crate::{
     fixed_registration_store::offline_service,
     forwarded_query::client_query::ClientQuery,
-    outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedResponse, ForwardedTemporalEntities, MatchedSources},
+    matched_sources::MatchedSources,
+    outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedResponse, ForwardedTemporalEntities},
     received_temporal_answer::ReceivedTemporalAnswer,
     source_continuation::SourceContinuation,
     temporal_answer_reading::ReadTemporalEntity,

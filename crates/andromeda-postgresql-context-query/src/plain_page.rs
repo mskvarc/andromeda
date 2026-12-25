@@ -10,22 +10,27 @@ use crate::{
     entity_total::{CarryingRows, TotalSource, selection_count},
     gated_page::PageSource,
     page_shape::{CutPage, carried_on_rows},
+    passed_over_planning::passed_over_planning,
     walk_streams::streamed_page,
 };
-use andromeda_ngsi_ld_query::{count_policy::CountPolicy, geo::read_through::ReadThrough};
+use andromeda_ngsi_ld_query::{count_policy::CountPolicy, entity_selection::EntitySelection, geo::read_through::ReadThrough};
 use andromeda_postgresql_query::error::RenderError;
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sea_query::Condition;
 
-/// How the plain page over `relations` is planned before its geo-query is
-/// weighed ([`geo_target_planning`](crate::geo_target_planning::geo_target_planning)):
+/// How the plain page of `selection` over `relations` is planned before its
+/// geo-query is weighed
+/// ([`geo_target_planning`](crate::geo_target_planning::geo_target_planning)):
 /// any plan the plan cache chooses, run without parallel workers over the
-/// several streams of a type walk ([`StatementPlanning::BoundedStreams`]).
-pub(crate) const fn plain_planning(relations: &EntityRelations) -> StatementPlanning {
-    match relations.stream_count() {
+/// several streams of a type walk ([`StatementPlanning::BoundedStreams`]),
+/// and with its bound values where its `q` passes over linked entities
+/// ([`passed_over_planning`]).
+pub(crate) fn plain_planning(selection: &EntitySelection, relations: &EntityRelations) -> StatementPlanning {
+    let planning = match relations.stream_count() {
         StreamCount::One => StatementPlanning::Cached,
         StreamCount::Several => StatementPlanning::BoundedStreams,
-    }
+    };
+    passed_over_planning(planning, selection)
 }
 
 /// The plain page of `source` under the query's whole filter, planned

@@ -125,14 +125,11 @@ impl<'t> IndexPath<'t> {
     /// Whether the path stays the same whatever is bound to `term`, the term
     /// it was found for: a B-tree over the compared column, an own value's
     /// or, across a hop, the linked entity's, where an equality with several
-    /// operands reads one such B-tree per operand. A hop that passes over
-    /// entities compares each linked entity with every one of these, which only a
-    /// plan holding their identifiers looks up by a hash.
+    /// operands reads one such B-tree per operand.
     pub(crate) fn access(self, term: &ResolvedTerm<'_>) -> AccessPath {
         match self {
             IndexPath::OwnValueEquality(..) | IndexPath::Ordering(..) => AccessPath::Fixed,
             IndexPath::Carriers(_) | IndexPath::SubAttributeEquality(_) | IndexPath::Pattern(..) | IndexPath::Targets(..) => AccessPath::ByValue,
-            IndexPath::Inward(hop) if hop.guard().passed_over().is_some() => AccessPath::ByValue,
             IndexPath::Inward(_) => match IndexPath::at_attribute(term) {
                 Some(inner) => inner.access(term),
                 None if several_own_values(term) => AccessPath::Fixed,

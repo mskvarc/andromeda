@@ -4,10 +4,11 @@ use crate::{
     count_walk::{count_planning, narrowed_walk},
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_page::{PageOrder, PageTotal, ProjectedPage, projected_page},
-    entity_relations::{EntityRelations, StreamCount},
+    entity_relations::EntityRelations,
     entity_total::{EntityTotal, TotalSource, entity_total},
     gated_page::PageSource,
     page_shape::PageShape,
+    plain_page::plain_planning,
     walk_streams::merged,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -56,13 +57,14 @@ pub struct EntityQuery {
     /// values, every other gated page with its bound values, and each gated
     /// page without the parallel workers a gated-off branch would launch. A
     /// plain page whose geo-query reads a named `GeoProperty`'s instance rows
-    /// is planned with its bound values too.
+    /// is planned with its bound values too, and so is any page whose `q` passes over
+    /// linked entities.
     pub planning: StatementPlanning,
     /// How PostgreSQL may plan the statement `total` runs: a keyed count with
     /// its bound values, for the same pricing, and so a count walking behind
     /// the `Object` level of its guard, whose equalities read typed columns
-    /// alone, and a count whose geo-query reads a named `GeoProperty`'s
-    /// instance rows.
+    /// alone, a count whose geo-query reads a named `GeoProperty`'s
+    /// instance rows, and one whose `q` passes over linked entities.
     pub total_planning: StatementPlanning,
     /// Whether the rows `select` reads are the page.
     pub answer: PageAnswer,
@@ -99,7 +101,7 @@ pub struct EntityIdsQuery {
     pub read_order: ReadOrder,
     /// How PostgreSQL may plan and run `select`: any plan the plan cache
     /// chooses, without parallel workers over the several streams of a type
-    /// walk.
+    /// walk, or with its bound values where its `q` passes over linked entities.
     pub planning: StatementPlanning,
 }
 
@@ -236,10 +238,7 @@ pub fn build_narrowed_count(
 /// reference geometry (clause 4.23).
 pub fn build_ids_query(target: &ContextTarget, query: &CompiledEntityQuery, window: &PageWindow, names: &QueryNames) -> Result<EntityIdsQuery, RenderError> {
     let QueryRows { schema, relations, rows } = QueryRows::of(target, query, names);
-    let planning = match relations.stream_count() {
-        StreamCount::One => StatementPlanning::Cached,
-        StreamCount::Several => StatementPlanning::BoundedStreams,
-    };
+    let planning = plain_planning(&query.selection, &relations);
     let reading = ReferenceReading::under(planning);
     let condition = build_entity_conditions(query, names, &rows, &relations.source, QFilter::Whole, GeoFilter::Matched, reading)?;
     let identifiers = |stream: EntityRelations| -> Result<(ProjectedPage, ReadOrder), RenderError> {

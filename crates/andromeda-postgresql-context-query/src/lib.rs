@@ -45,6 +45,7 @@ mod nearest_page;
 mod occupied_columns;
 mod page_shape;
 mod page_walk;
+mod passed_over_planning;
 mod plain_page;
 pub mod selector_predicate;
 mod value_order;

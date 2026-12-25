@@ -16,6 +16,7 @@ use crate::{
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, entity_type_name::EntityTypeName};
 use andromeda_ngsi_ld_query::{entity::compiled::CompiledEntityQuery, filter::listed_holders::ListedHolders};
+use std::sync::Arc;
 
 /// A query the store decides, whose hops are followed to the context sources.
 #[derive(Clone, Copy)]
@@ -49,6 +50,7 @@ impl EntityQueryService {
                 chain,
                 holders: ListedHolders::SourcesAlone,
                 uncovered: &uncovered,
+                unsupplemented: &[],
                 from: pages.start(),
             };
             let page = self.query_store.linked_targets(query.target, query.compiled, &listing).await?;
@@ -75,18 +77,19 @@ impl EntityQueryService {
         Ok(targets.into_iter().filter(|target| coverage.covers(target)).collect())
     }
 
-    /// What the context sources register of the types of `targets`.
+    /// What the context sources a linked Entity is read from register of the types of
+    /// `targets`.
     ///
     /// # Errors
     ///
     /// Returns the store's failure when the registrations cannot be read.
-    pub(crate) async fn coverage_of(&self, targets: &[LinkedTarget]) -> Result<TargetCoverage, EntityError> {
+    pub(crate) async fn coverage_of(&self, targets: &[LinkedTarget]) -> Result<Arc<TargetCoverage>, EntityError> {
         let mut types: Vec<EntityTypeName> = targets.iter().flat_map(|target| &target.types).cloned().collect(); // clone: a list of the types the targets keep
         types.sort_unstable();
         types.dedup();
         match self.remote_linked.as_ref().filter(|_| !types.is_empty()) {
-            Some(remote) => remote.coverage(&types).await,
-            None => Ok(TargetCoverage::default()),
+            Some(remote) => remote.coverage(&types).await.map(Arc::new),
+            None => Ok(Arc::default()),
         }
     }
 }

@@ -18,7 +18,7 @@
 
 use crate::{
     error::EntityError,
-    query::{EntityQueryService, covered_targets::StoredQuery, local_read::LocalRead},
+    query::{EntityQueryService, covered_targets::StoredQuery, local_read::LocalRead, reached_entities::ReachedEntities},
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::split_entities::SplitEntities;
@@ -47,6 +47,9 @@ pub struct SourceHeldHops {
     /// What the context sources left unanswered: the hops reach nothing
     /// through it.
     failures: Vec<LinkedResolutionFailure>,
+    /// The split Entities the hops reached, `None` where Entities are whole or
+    /// nothing was followed.
+    reached: Option<ReachedEntities>,
 }
 
 /// The verdicts on the targets the hops of a query land on.
@@ -57,6 +60,8 @@ pub(crate) struct JudgedHops {
     pub(crate) hops: Vec<JudgedHop>,
     /// What the context sources left unanswered.
     pub(crate) failures: Vec<LinkedResolutionFailure>,
+    /// The split Entities the hops reached, `None` where Entities are whole.
+    pub(crate) reached: Option<ReachedEntities>,
 }
 
 /// What judging the targets of one hop of one term came to.
@@ -81,6 +86,12 @@ impl SourceHeldHops {
         let mut compiled = Arc::unwrap_or_clone(compiled);
         compiled.selection.q = Some(q.clone()); // clone: each read of the request names the same entities
         Arc::new(compiled)
+    }
+
+    /// The split Entities the hops reached, for the join of the same answer to go on
+    /// from. They are handed over once.
+    pub const fn take_reached(&mut self) -> Option<ReachedEntities> {
+        self.reached.take()
     }
 
     /// What the context sources left unanswered.
@@ -135,7 +146,7 @@ impl EntityQueryService {
         };
         let query = StoredQuery { target, compiled };
         let terms = q.reading().terms();
-        let JudgedHops { hops, failures } = match split {
+        let JudgedHops { hops, failures, reached } = match split {
             SplitEntities::Complete => self.whole_hops(query, &terms, at).await?,
             SplitEntities::Split => self.split_hops(query, &terms, at).await?,
         };
@@ -147,7 +158,7 @@ impl EntityQueryService {
                     .map_or_default(|hop| hop.targets.clone()) // clone: the filter owns the entities it names
             })
         });
-        Ok(SourceHeldHops { q, failures })
+        Ok(SourceHeldHops { q, failures, reached })
     }
 }
 

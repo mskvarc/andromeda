@@ -1,5 +1,5 @@
-//! Where the Core reads and both kinds of notification read their Linked
-//! Entities from (clause 4.5.23).
+//! Where the Core reads and both kinds of notification read whole Linked Entities
+//! from (clause 4.5.23).
 //!
 //! The traversal, its order and its bounds belong to the Linked Entity engine;
 //! this source answers its two questions. The local store answers for what it
@@ -10,9 +10,11 @@
 //! (Tables 6.4.3.2-1 and 6.5.3.1-1), so a holder is always asked for the whole
 //! remaining depth.
 
-use crate::{error::EntityError, port::retrieved_entity::RetrievedEntity, query::EntityQueryService};
-use andromeda_context_space::context_target::ContextTarget;
-use andromeda_jsonld::context_spec::ContextSpec;
+use crate::{
+    error::EntityError,
+    port::retrieved_entity::RetrievedEntity,
+    query::{EntityQueryService, linked_graph::LinkedReading},
+};
 use andromeda_linked_retrieval::{
     candidate::LinkedCandidate,
     held::HeldIdentifiers,
@@ -21,7 +23,6 @@ use andromeda_linked_retrieval::{
     typed::TypedEntities,
 };
 use andromeda_ngsi_ld_compaction::entity_compactor::{EntityCompactor, EntityRead};
-use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{entity::Entity, entity_system_times::EntitySystemTimes, notification::SysAttrsSnapshot};
 use andromeda_ngsi_ld_representation::{linked_resolution_failure::LinkedResolutionFailure, sys_attrs::SysAttrsInclusion};
@@ -32,49 +33,20 @@ use std::{
     num::{NonZeroU32, NonZeroUsize},
 };
 
-/// The Linked Entities of one Core read or notification: the branch they are
-/// read from, whether they carry their clause 4.8 system times, and the
-/// context they are compacted under.
+/// The whole Linked Entities of one Core read or notification.
 #[derive(Clone, Copy)]
-pub struct CoreLinkedSource<'s> {
+pub(crate) struct CoreLinkedSource<'s> {
     /// The service holding the store and the remote half.
     service: &'s EntityQueryService,
-    /// The branch the entities are read from.
-    target: &'s ContextTarget,
-    /// Whether the Linked Entities carry their system times.
-    sys_attrs: SysAttrsInclusion,
-    /// The context they are compacted under.
-    context: &'s ContextSpec,
-    /// The Linked Entities the holders of the read's roots nested under the
-    /// roots' Relationships, read into the model: they stand for an entity the
-    /// store does not hold.
-    carried: &'s [ReceivedState],
+    /// How they are read and written. What the holders of the roots nested stands
+    /// for an entity the store does not hold.
+    reading: LinkedReading<'s>,
 }
 
 impl<'s> CoreLinkedSource<'s> {
-    /// The source reading `target` through `service`, compacting under
-    /// `context`.
-    #[must_use]
-    pub const fn new(
-        service: &'s EntityQueryService,
-        target: &'s ContextTarget,
-        sys_attrs: SysAttrsInclusion,
-        context: &'s ContextSpec,
-    ) -> CoreLinkedSource<'s> {
-        CoreLinkedSource {
-            service,
-            target,
-            sys_attrs,
-            context,
-            carried: &[],
-        }
-    }
-
-    /// The same source, answering for an entity the store does not hold with
-    /// the one the roots' holders nested, if one did (clause 4.5.23).
-    #[must_use]
-    pub const fn with_carried(self, carried: &'s [ReceivedState]) -> CoreLinkedSource<'s> {
-        CoreLinkedSource { carried, ..self }
+    /// The source reading as `reading` says through `service`.
+    pub(crate) const fn new(service: &'s EntityQueryService, reading: LinkedReading<'s>) -> CoreLinkedSource<'s> {
+        CoreLinkedSource { service, reading }
     }
 
     /// Read the candidates the local store holds, in candidate order.
@@ -86,9 +58,9 @@ impl<'s> CoreLinkedSource<'s> {
         let ids: Vec<Identifier> = candidates.iter().map(|candidate| candidate.id.clone()).collect();
         // Clause 4.8: the entity-level system times come back with each state
         // from the same read.
-        let retrieved = self.service.retrieved_entities.get_batch(self.target, &ids).await?;
+        let retrieved = self.service.retrieved_entities.get_batch(self.reading.target, &ids).await?;
 
-        let compactor = self.service.engine().compactor(self.context);
+        let compactor = self.service.engine().compactor(self.reading.context);
         let entity_compactor = EntityCompactor::new(&compactor);
         let now = Utc::now();
         let mut nodes = IndexMap::with_capacity(retrieved.len());
@@ -99,19 +71,19 @@ impl<'s> CoreLinkedSource<'s> {
             // delete it.
             let (state, times) = match retrieved.get(&candidate.id).filter(|held| !held.state.expired_at(now)) {
                 Some(RetrievedEntity { state, sys_attrs }) => (&**state, HeldTimes::Stored(sys_attrs)),
-                None => match self.carried.iter().find(|carried| carried.state.id() == &candidate.id) {
+                None => match self.reading.carried.iter().find(|carried| carried.state.id() == &candidate.id) {
                     Some(carried) => (&carried.state, HeldTimes::Carried(carried.system_times)),
                     None => continue,
                 },
             };
             let read = EntityRead {
                 id_override: Some(&candidate.id),
-                sys_attrs: self.sys_attrs,
+                sys_attrs: self.reading.sys_attrs,
                 now,
             };
             match entity_compactor.entity(state, &read).await {
                 Ok(entity) => {
-                    let entity = match (self.sys_attrs, times) {
+                    let entity = match (self.reading.sys_attrs, times) {
                         (SysAttrsInclusion::Include, HeldTimes::Stored(times)) => entity.with_sys_attrs(times),
                         (SysAttrsInclusion::Include, HeldTimes::Carried(times)) => {
                             let mut entity = entity;
@@ -140,7 +112,7 @@ impl<'s> CoreLinkedSource<'s> {
         let Some(remote) = self.service.remote_linked.as_ref() else {
             return RemoteRead::nothing();
         };
-        match remote.fetch_linked(&candidate.id, depth, held, self.context).await {
+        match remote.fetch_linked(&candidate.id, depth, held, self.reading.context).await {
             Ok(RemoteResolution { entities, mut failures }) => {
                 for failure in &failures {
                     tracing::warn!("Linked entity {} was not fully resolved: {} ({})", failure.id, failure.detail, failure.kind);
@@ -154,11 +126,11 @@ impl<'s> CoreLinkedSource<'s> {
                     pending.append(&mut version.linked);
                     received.push(version);
                 }
-                let compactor = self.service.engine().compactor(self.context);
+                let compactor = self.service.engine().compactor(self.reading.context);
                 let entity_compactor = EntityCompactor::new(&compactor);
                 let read = EntityRead {
                     id_override: None,
-                    sys_attrs: self.sys_attrs,
+                    sys_attrs: self.reading.sys_attrs,
                     now: Utc::now(),
                 };
                 let mut nodes = Vec::with_capacity(received.len());
@@ -166,7 +138,7 @@ impl<'s> CoreLinkedSource<'s> {
                 for version in received.into_iter().rev() {
                     match entity_compactor.entity(&version.state, &read).await {
                         Ok(mut entity) => {
-                            if self.sys_attrs == SysAttrsInclusion::Include {
+                            if self.reading.sys_attrs == SysAttrsInclusion::Include {
                                 version.system_times.restore(&mut entity);
                             }
                             TypedEntities::edges(&entity, &mut edges);
@@ -212,7 +184,7 @@ impl LinkedSource for CoreLinkedSource<'_> {
         self.service
             .remote_linked
             .as_ref()
-            .filter(|_| self.target.permits_federation())
+            .filter(|_| self.reading.target.permits_federation())
             .map(|remote| remote.concurrency())
     }
 
@@ -232,20 +204,24 @@ mod tests {
             retrieved_entity_reader::RetrievedEntityReader,
             split_target::{SplitTarget, TargetAnswers},
             target_coverage::TargetCoverage,
+            target_reader::TargetReader,
         },
         query::{core_linked_source::*, remote_linked::RemoteLinkedEntitySource},
         spatial_acceleration::SpatialAcceleration,
     };
     use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
+    use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_federation::split_entities::SplitEntities;
     use andromeda_json_literal::JsonLiteral;
-    use andromeda_jsonld::engine::processor::JsonLdEngine;
+    use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_linked_retrieval::{
         graph::{LinkedGraph, RootEdges},
+        holding::LinkedHolding,
         join::TraversalBounds,
         traversal::traverse,
     };
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
-    use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
+    use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, received_state::ReceivedState};
     use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
     use andromeda_ngsi_ld_model::notification::SysAttrsSnapshot;
     use andromeda_ngsi_ld_query::{
@@ -272,7 +248,14 @@ mod tests {
     async fn resolve(service: &EntityQueryService, roots: &[Entity], depth: u32, contained_by: &[Identifier]) -> LinkedGraph<Entity> {
         let context = context();
         let target = ContextTarget::Live;
-        let source = CoreLinkedSource::new(service, &target, SysAttrsInclusion::Strip, &context);
+        let reading = LinkedReading {
+            target: &target,
+            holding: LinkedHolding::Whole,
+            sys_attrs: SysAttrsInclusion::Strip,
+            context: &context,
+            carried: &[],
+        };
+        let source = CoreLinkedSource::new(service, reading);
         let bounds = TraversalBounds::of(NonZeroU32::new(depth), Some(contained_by));
         traverse(&source, RootEdges::of::<TypedEntities>(roots), &bounds).await.expect("resolves")
     }
@@ -514,6 +497,10 @@ mod tests {
             false
         }
 
+        fn split_entities(&self, _explicit: Option<bool>) -> SplitEntities {
+            SplitEntities::Complete
+        }
+
         fn target_limit(&self) -> NonZeroU32 {
             NonZeroU32::MIN
         }
@@ -526,7 +513,7 @@ mod tests {
             Err(unsupported("fetch_targets"))
         }
 
-        async fn fetch_parts(&self, _targets: &[SplitTarget]) -> Result<TargetAnswers, EntityError> {
+        async fn fetch_parts(&self, _targets: &[&SplitTarget], _reader: TargetReader) -> Result<TargetAnswers, EntityError> {
             Err(unsupported("fetch_parts"))
         }
     }

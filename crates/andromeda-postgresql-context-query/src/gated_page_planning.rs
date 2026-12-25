@@ -19,7 +19,7 @@
 //! times on trips with one of five headsigns spends 3.6 ms planning and
 //! executes in 0.7 ms, or 0.6 ms on the generic plan.
 //!
-//! Four reads change with their values, and a page holding one is planned
+//! Three reads change with their values, and a page holding one is planned
 //! with them:
 //!
 //! - a literal pattern is read as a B-tree range over its anchored prefix or
@@ -30,18 +30,19 @@
 //!   their values as well, and so is a hop whose inner term is one of them:
 //!   `hasTrip{headSign}~="^Vaj.*"` executes in 35 ms planned without its
 //!   values and in 24 ms with them;
-//! - a hop that passes over the linked entities assembled from their parts
-//!   compares every linked entity with all of their identifiers, thousands at
-//!   most, which a hash finds only where the plan holds them;
 //! - a literal `scopeQ` lets a probe reject an Entity through the scope index;
 //! - a Linked Entity hop beside any other term of `q`, in a disjunction or
 //!   behind a complement included: `hasTrip{headSign}=="Vajnory";stopSequence>30`
 //!   executes in 44.4 ms planned without its values and in 38.4 ms with them.
 //!
+//! So is a page whose `q` passes over linked entities
+//! ([`passed_over_planning`]).
+//!
 //! The planning decides how the page reads a geo-query's reference geometry
 //! (`ReferenceReading::under`): once per execution under a generic plan, spelled
 //! into every test under a plan made with the values.
 
+use crate::passed_over_planning::passed_over_planning;
 use andromeda_ngsi_ld_query::entity_selection::EntitySelection;
 use andromeda_postgresql_query::q_predicate::keyed_term::{AccessPath, CandidateRead, KeyedCandidates};
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
@@ -51,17 +52,18 @@ use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 ///
 /// One generic plan per connection serves it when every term takes one access
 /// path whatever is bound, `selection` has no `scopeQ`, and `q` crosses no
-/// Linked Entity or is one hop alone, read as the one term in `terms`. The
-/// page is planned with its values otherwise.
+/// Linked Entity or is one hop alone, read as the one term in `terms`, that
+/// passes over none. The page is planned with its values otherwise.
 pub(crate) fn gated_page_planning(selection: &EntitySelection, terms: &[KeyedCandidates<'_>]) -> StatementPlanning {
     let fixed_paths = terms.iter().all(|keyed| keyed.access == AccessPath::Fixed);
     let scoped = selection.scope_q.is_some();
     let terms_of_q = selection.q.as_ref().map_or_else(Vec::new, |q| q.filter().terms());
     let hopped = terms_of_q.iter().any(|term| term.path().is_linked());
     let lone_keyed_hop = matches!((terms_of_q.as_slice(), terms), ([_], [keyed]) if keyed.read == CandidateRead::Linked);
-    if fixed_paths && !scoped && (!hopped || lone_keyed_hop) {
+    let planning = if fixed_paths && !scoped && (!hopped || lone_keyed_hop) {
         StatementPlanning::GenericSerial
     } else {
         StatementPlanning::GatedBranches
-    }
+    };
+    passed_over_planning(planning, selection)
 }

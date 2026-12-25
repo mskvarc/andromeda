@@ -18,16 +18,22 @@ use crate::{
         query::{EntityQueryStore, PageRead},
         retrieved_entity::RetrievedEntity,
         retrieved_entity_reader::RetrievedEntityReader,
-        split_page::{PartsRequest, SplitPage},
-        split_target::{AskingPhase, SplitTarget, TargetAnswers},
-        target_coverage::TargetCoverage,
+        split_page::{PartRetrieval, PartsRequest, SplitPage},
+        split_target::{SplitTarget, TargetAnswers},
+        target_coverage::{RegisteredSource, TargetCoverage},
+        target_reader::TargetReader,
     },
-    query::{EntityQueryService, remote_linked::RemoteLinkedEntitySource},
+    query::{EntityQueryService, answer_list::AnswerList, remote_linked::RemoteLinkedEntitySource},
     spatial_acceleration::SpatialAcceleration,
 };
-use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
+use andromeda_configuration::schema::{federation::query::SplitEntitiesDefault, request_limits::RequestLimitsConfig};
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::outcome::ForwardedEntities;
+use andromeda_federation::{
+    linked_entity_read::LinkedEntityBinding,
+    outcome::ForwardedEntities,
+    split_entities::{SplitEntities, resolve_split_entities},
+};
+use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -51,7 +57,7 @@ use andromeda_ngsi_ld_query::{
         compiled_filter::CompiledFilter,
         language_matching::LanguageMatching,
         language_targeting::LanguageTargeting,
-        listed_holders::ListedHolders,
+        listed_holders::{ListedHolders, RegisteredIdentifiers},
         reading::source_held_targets::{SourceHeldTargets, TargetHolders},
     },
     geo::{admission::GeoQueryAdmission, near_distance_band::NearDistanceBand},
@@ -71,6 +77,7 @@ use sonic_rs::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     num::{NonZeroU32, NonZeroUsize},
+    slice::from_ref,
     sync::{Arc, Mutex},
 };
 
@@ -107,14 +114,24 @@ impl Store {
     }
 
     /// The targets the last Relationship of `chain` names, read from the Sensors
-    /// whose own state `compiled` admits, in the order of their identifiers.
-    fn targets_of(&self, compiled: &CompiledEntityQuery, chain: &[&AttributeIri], passed_over: &[Option<&SourceHeldTargets>]) -> Vec<LinkedTarget> {
+    /// whose own state `compiled` admits, in the order of their identifiers. An instance
+    /// names one by the types it declares and those it is stored with, and counts where
+    /// `is_listed` holds for these.
+    fn targets_of(
+        &self,
+        compiled: &CompiledEntityQuery,
+        chain: &[&AttributeIri],
+        passed_over: &[Option<&SourceHeldTargets>],
+        is_listed: impl Fn(&LinkedTarget) -> bool,
+    ) -> Vec<LinkedTarget> {
         let Some((last, before)) = chain.split_last() else {
             return Vec::new();
         };
         let own = compiled.selection.q.as_ref().and_then(CompiledFilter::without_hops);
         let selected = |state: &&EntityState| {
-            state.id().as_str().starts_with("urn:s:") && own.as_ref().is_none_or(|own| filter_holds(own.reading(), *state, NoLinkedEntities))
+            state.id().as_str().starts_with("urn:s:")
+                && own.as_ref().is_none_or(|own| filter_holds(own.reading(), *state, NoLinkedEntities))
+                && AnswerList::of(compiled).admits(state, Utc::now())
         };
         let mut holders: Vec<&EntityState> = self.entities.iter().filter(selected).collect();
         for (crossed, relationship) in before.iter().enumerate() {
@@ -130,16 +147,27 @@ impl Store {
         for step in holders.iter().flat_map(|state| hop_steps(*state, last)) {
             let id: Identifier = step.object.parse().expect("an identifier");
             let held = self.held(&id);
-            let target = targets.entry(step.object.to_owned()).or_insert_with(|| LinkedTarget {
-                types: held.map_or_default(|state| state.types().to_vec()),
+            let named = LinkedTarget {
+                types: held
+                    .map_or_default(|state| state.types().to_vec())
+                    .into_iter()
+                    .chain(step.object_types)
+                    .collect(),
                 holders: if held.is_some() {
                     TargetHolders::StoreAndSources
                 } else {
                     TargetHolders::Sources
                 },
                 id,
+            };
+            if !is_listed(&named) {
+                continue;
+            }
+            let target = targets.entry(step.object.to_owned()).or_insert_with(|| LinkedTarget {
+                types: Vec::new(),
+                ..named.clone()
             });
-            for object_type in step.object_types {
+            for object_type in named.types {
                 if !target.types.contains(&object_type) {
                     target.types.push(object_type);
                 }
@@ -229,20 +257,31 @@ impl EntityQueryStore for Store {
             .lock()
             .expect("the log is not poisoned")
             .push(listing.chain.iter().map(ToString::to_string).collect());
+        let identified = |target: &LinkedTarget| match listing.holders {
+            ListedHolders::SourcesAlone => false,
+            ListedHolders::Identified { ids, .. } => ids.contains(&target.id),
+            ListedHolders::EveryHolder { registered, supplemented, .. } => {
+                let by = |identifiers: &RegisteredIdentifiers| identifiers.unidentified([&target.id]).is_empty();
+                by(registered) || target.holders == TargetHolders::StoreAndSources && by(supplemented)
+            }
+        };
+        let is_listed = |target: &LinkedTarget| {
+            let left_out = match target.holders {
+                TargetHolders::Sources => listing.uncovered,
+                TargetHolders::StoreAndSources => listing.unsupplemented,
+            };
+            identified(target) || target.types.iter().any(|entity_type| !left_out.contains(entity_type))
+        };
         let mut left: Vec<LinkedTarget> = match listing.holders {
             ListedHolders::SourcesAlone => {
-                let mut unheld = self.targets_of(compiled, listing.chain, &[]);
-                unheld.retain(|target| target.holders == TargetHolders::Sources);
-                unheld.extend(self.unheld.iter().cloned());
-                unheld
+                let unheld = |target: &LinkedTarget| target.holders == TargetHolders::Sources && is_listed(target);
+                let mut named = self.targets_of(compiled, listing.chain, &[], unheld);
+                named.extend(self.unheld.iter().filter(|target| is_listed(target)).cloned());
+                named
             }
-            ListedHolders::EveryHolder { passed_over, .. } => self.targets_of(compiled, listing.chain, passed_over),
+            ListedHolders::EveryHolder { passed_over, .. } => self.targets_of(compiled, listing.chain, passed_over, is_listed),
+            ListedHolders::Identified { passed_over, .. } => self.targets_of(compiled, listing.chain, passed_over, identified),
         };
-        let registered = |target: &LinkedTarget| match listing.holders {
-            ListedHolders::SourcesAlone => false,
-            ListedHolders::EveryHolder { registered, .. } => registered.unidentified([&target.id]).is_empty(),
-        };
-        left.retain(|target| registered(target) || target.types.iter().any(|entity_type| !listing.uncovered.contains(entity_type)));
         left.retain(|target| listing.from.is_none_or(|from| target.id.as_str() >= from.as_str()));
         let continues_from = left.get(PAGE).map(|next| next.id.as_uri().clone());
         left.truncate(PAGE);
@@ -255,12 +294,16 @@ impl EntityQueryStore for Store {
 pub(crate) struct Source {
     /// The mode of the registration.
     pub(crate) mode: ForwardingMode,
+    /// The operation the registration advertises.
+    pub(crate) binding: LinkedEntityBinding,
     /// The blocks the registration declares.
     pub(crate) blocks: Vec<RegistrationInfo>,
     /// The entities it holds.
     pub(crate) entities: Vec<EntityState>,
     /// The calls it leaves unanswered, counted from one.
     pub(crate) silent: Vec<usize>,
+    /// The entity-level system times of each entity it answers with.
+    pub(crate) system_times: EntitySystemTimes,
 }
 
 impl Source {
@@ -270,14 +313,34 @@ impl Source {
         Source::of("Room", entities)
     }
 
+    /// A source holding `entities`, registered as an inclusive one by one block for the
+    /// entities of each of the types `kinds` names.
+    pub(crate) fn of_each(kinds: &[&str], entities: Vec<EntityState>) -> Source {
+        let of_each: Vec<Value> = kinds.iter().map(|kind| json!({"type": format!("https://example.com/{kind}")})).collect();
+        Source {
+            blocks: vec![sonic_rs::from_value(&json!({"entities": of_each})).expect("a registration block")],
+            ..Source::of_rooms(entities)
+        }
+    }
+
     /// A source holding `entities`, registered as an inclusive one for those of
     /// `entity_type` named `urn:r:…` or `urn:f:…`.
     pub(crate) fn of(entity_type: &str, entities: Vec<EntityState>) -> Source {
         Source {
             mode: ForwardingMode::Inclusive,
+            binding: LinkedEntityBinding::Query,
             blocks: vec![block(entity_type)],
             entities,
             silent: Vec::new(),
+            system_times: EntitySystemTimes::default(),
+        }
+    }
+
+    /// The source, offering the retrieval of an entity and no query.
+    pub(crate) fn retrieved(self) -> Source {
+        Source {
+            binding: LinkedEntityBinding::Retrieval,
+            ..self
         }
     }
 
@@ -314,6 +377,32 @@ pub(crate) struct Sources {
     pub(crate) asked_as: Mutex<Vec<Vec<String>>>,
     /// The requests the sources were sent.
     pub(crate) sent: Mutex<Vec<SentRequest>>,
+    /// Whether the registrations can be read.
+    pub(crate) registrations: RegistrationReads,
+    /// How often they were read for what the sources are registered for.
+    pub(crate) coverage_reads: Mutex<usize>,
+    /// What the deployment takes Entities for where a request says nothing.
+    pub(crate) split_default: SplitEntitiesDefault,
+}
+
+/// Which registrations are asked at once (clause 4.3.6.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AskingPhase {
+    /// The exclusive, redirect and inclusive ones: their sources hold entities of
+    /// their own.
+    Holders,
+    /// The auxiliary ones: their sources add to an entity that exists.
+    Supplements,
+}
+
+/// Whether the store reads the registrations of a tenant.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum RegistrationReads {
+    /// It does.
+    #[default]
+    Answered,
+    /// Every read fails.
+    Refused,
 }
 
 impl Default for Sources {
@@ -332,13 +421,16 @@ impl From<Vec<Source>> for Sources {
             asked: Mutex::default(),
             asked_as: Mutex::default(),
             sent: Mutex::default(),
+            registrations: RegistrationReads::Answered,
+            coverage_reads: Mutex::default(),
+            split_default: SplitEntitiesDefault::Complete,
         }
     }
 }
 
 impl Sources {
     /// The registration of the source at `place`.
-    fn registration(&self, place: usize) -> ContextSourceRegistration {
+    pub(crate) fn registration(&self, place: usize) -> ContextSourceRegistration {
         let source = &self.registered[place];
         let document = json!({
             "id": format!("urn:csr:{place}"),
@@ -349,6 +441,10 @@ impl Sources {
                 ForwardingMode::Exclusive => "exclusive",
                 ForwardingMode::Redirect => "redirect",
                 ForwardingMode::Auxiliary => "auxiliary",
+            },
+            "operations": match source.binding {
+                LinkedEntityBinding::Query => ["queryEntity"],
+                LinkedEntityBinding::Retrieval => ["retrieveEntity"],
             },
             "information": [{"entities": [{"type": "Any"}]}],
             "status": "ok",
@@ -386,10 +482,11 @@ impl Sources {
     }
 
     /// Send the sources of `registrations` the query naming `ids`, of any of
-    /// `types`, and answer what they do and which leave it unanswered.
-    fn send(&self, registrations: &[ContextSourceRegistration], ids: &[&Identifier], types: &[&EntityTypeName]) -> TargetAnswers {
+    /// `types`, and answer what they do. One that leaves it unanswered answers with a
+    /// warning alone, as the forwarding reports it.
+    fn send(&self, registrations: &[ContextSourceRegistration], ids: &[&Identifier], types: &[&EntityTypeName]) -> Vec<ForwardedEntities> {
         let call = self.asked.lock().expect("the log is not poisoned").len();
-        let mut answered = TargetAnswers::default();
+        let mut answers = Vec::new();
         for registration in registrations {
             let place: usize = registration
                 .id
@@ -418,42 +515,62 @@ impl Sources {
                 }
             }
             for (request, attributes, blocks) in requests {
-                if source.silent.contains(&call) {
-                    answered
-                        .failures
-                        .extend(ids.first().map(|first| LinkedResolutionFailure::unreachable(first, &"no response")));
-                } else {
-                    answered.answers.push(ForwardedEntities {
-                        registration_id: Some(registration.id.clone()),
-                        mode: source.mode,
-                        information: blocks.into(),
-                        entities: source
-                            .entities
-                            .iter()
-                            .filter_map(|held| selected(held, &request, &attributes))
-                            .map(received)
-                            .collect(),
-                        warnings: Vec::new(),
-                        linked_map: None,
-                    });
-                }
+                let is_silent = source.silent.contains(&call);
+                let held = source.entities.iter().filter(|_| !is_silent);
+                answers.push(ForwardedEntities {
+                    registration_id: Some(registration.id.clone()),
+                    mode: source.mode,
+                    information: blocks.into(),
+                    entities: held
+                        .filter_map(|held| selected(held, &request, &attributes))
+                        .map(|held| ReceivedState {
+                            system_times: source.system_times,
+                            ..received(held)
+                        })
+                        .collect(),
+                    warnings: is_silent
+                        .then(|| NgsiLdWarning::new(WarnCode::MiscellaneousWarning, "no response"))
+                        .into_iter()
+                        .collect(),
+                    linked_map: None,
+                });
                 self.sent.lock().expect("the log is not poisoned").push(request);
             }
         }
-        answered
+        answers
     }
 
-    /// Send what `request` asks of the sources, and answer the parts of its targets.
+    /// Send what `request` asks of the sources, and answer what they do.
     fn parts(&self, mut request: PartsRequest<'_>) -> TargetAnswers {
         let ids: Vec<&Identifier> = request.targets().iter().map(|target| &target.id).collect();
         let types: Vec<&EntityTypeName> = request.targets().iter().flat_map(|target| &target.types).collect();
-        let registrations = request.take_registrations();
-        let TargetAnswers { answers, failures } = self.send(&registrations, &ids, &types);
-        TargetAnswers {
-            answers: request.parts_of(answers),
+        let mut queried = self.send(&request.take_queried(), &ids, &types);
+        let retrieved = request.take_retrieved();
+        let silent = queried
+            .iter()
+            .filter_map(|answer| Some(failures_of(request.first_asked_of(answer)?, from_ref(answer))));
+        let failures = silent.flatten().collect();
+        let mut answers = TargetAnswers {
+            parts: request.queried(Some(&mut queried)),
             failures,
+        };
+        for PartRetrieval { target, registrations } in &retrieved {
+            for registration in registrations {
+                let mut retrieved = self.send(from_ref(registration), &[&target.id], &target.types.iter().collect::<Vec<_>>());
+                answers.failures.extend(failures_of(&target.id, &retrieved));
+                answers
+                    .parts
+                    .extend(request.retrieved(target, from_ref(&registration.id), Some(&mut retrieved)));
+            }
         }
+        answers
     }
+}
+
+/// What `answers`, the ones to a request that names `first`, left unanswered.
+fn failures_of(first: &Identifier, answers: &[ForwardedEntities]) -> Vec<LinkedResolutionFailure> {
+    let warnings = answers.iter().flat_map(|answer| &answer.warnings);
+    warnings.map(|_| LinkedResolutionFailure::unreachable(first, &"no response")).collect()
 }
 
 /// `held` as a source answers `request` with it, narrowed to `attributes` where
@@ -518,18 +635,31 @@ impl RemoteLinkedEntitySource for Sources {
         !self.registered.is_empty()
     }
 
+    fn split_entities(&self, explicit: Option<bool>) -> SplitEntities {
+        resolve_split_entities(self.split_default, explicit)
+    }
+
     fn target_limit(&self) -> NonZeroU32 {
         self.limit
     }
 
     async fn coverage(&self, types: &[EntityTypeName]) -> Result<TargetCoverage, EntityError> {
-        let blocks = |phase: AskingPhase| {
+        *self.coverage_reads.lock().expect("the count is not poisoned") += 1;
+        match self.registrations {
+            RegistrationReads::Answered => {}
+            RegistrationReads::Refused => return Err(EntityError::StoreUnavailable),
+        }
+        let registered = |phase: AskingPhase| {
             let matching = self.matching(types, phase).into_iter();
-            matching.flat_map(|registration| registration.coverage.information).collect()
+            let sources = matching.map(|registration| RegisteredSource {
+                registration: registration.id,
+                information: registration.coverage.information,
+            });
+            sources.collect()
         };
         Ok(TargetCoverage {
-            holding: blocks(AskingPhase::Holders),
-            supplementing: blocks(AskingPhase::Supplements),
+            holding: registered(AskingPhase::Holders),
+            supplementing: registered(AskingPhase::Supplements),
         })
     }
 
@@ -537,22 +667,32 @@ impl RemoteLinkedEntitySource for Sources {
         self.note(targets.iter().map(|target| (&target.id, target.types.as_slice())));
         let ids: Vec<&Identifier> = targets.iter().map(|target| &target.id).collect();
         let types: Vec<EntityTypeName> = targets.iter().flat_map(|target| &target.types).cloned().collect();
-        let TargetAnswers { answers, failures } = self.send(&self.matching(&types, AskingPhase::Holders), &ids, &types.iter().collect::<Vec<_>>());
+        let mut registrations = self.matching(&types, AskingPhase::Holders);
+        let takes_no_query = |registration: &mut ContextSourceRegistration| LinkedEntityBinding::of(registration) == Some(LinkedEntityBinding::Retrieval);
+        let retrieved: Vec<ContextSourceRegistration> = registrations.extract_if(.., takes_no_query).collect();
+        let mut answers = self.send(&registrations, &ids, &types.iter().collect::<Vec<_>>());
+        let mut failures = ids.first().map_or_default(|first| failures_of(first, &answers));
+        for (registration, target) in retrieved
+            .iter()
+            .flat_map(|registration| targets.iter().map(move |target| (registration, target)))
+        {
+            let answered = self.send(from_ref(registration), &[&target.id], &target.types.iter().collect::<Vec<_>>());
+            failures.extend(failures_of(&target.id, &answered));
+            answers.extend(answered);
+        }
         Ok(RemoteResolution {
-            entities: EntityQueryService::merge_with_forwarded(Vec::new(), answers),
             failures,
+            entities: EntityQueryService::merge_with_forwarded(Vec::new(), answers),
         })
     }
 
-    async fn fetch_parts(&self, targets: &[SplitTarget]) -> Result<TargetAnswers, EntityError> {
+    async fn fetch_parts(&self, targets: &[&SplitTarget], _reader: TargetReader) -> Result<TargetAnswers, EntityError> {
         self.note(targets.iter().map(|target| (&target.id, target.types.as_slice())));
         let types: Vec<EntityTypeName> = targets.iter().flat_map(|target| &target.types).cloned().collect();
         let page = SplitPage::new(targets);
-        let mut answered = self.parts(page.asked_of_holders(self.matching(&types, AskingPhase::Holders)));
-        let supplements = self.parts(page.asked_of_supplements(self.matching(&types, AskingPhase::Supplements), &answered.answers));
-        answered.answers.extend(supplements.answers);
-        answered.failures.extend(supplements.failures);
-        Ok(answered)
+        let answered = self.parts(page.asked_of_holders(self.matching(&types, AskingPhase::Holders)));
+        let supplements = page.asked_of_supplements(self.matching(&types, AskingPhase::Supplements), &answered.parts);
+        Ok(answered.joined([self.parts(supplements)]))
     }
 }
 
@@ -606,6 +746,20 @@ impl Tenant {
     /// The requests the sources were sent.
     pub(crate) fn sent(&self) -> Vec<SentRequest> {
         self.sources.sent.lock().expect("the log is not poisoned").clone()
+    }
+
+    /// The requests the sources were sent, the entities each names in order.
+    pub(crate) fn sent_in_order(&self) -> Vec<SentRequest> {
+        let mut sent = self.sent();
+        for request in &mut sent {
+            request.ids.sort_unstable();
+        }
+        sent
+    }
+
+    /// How often the registrations were read for what the sources are registered for.
+    pub(crate) fn coverage_reads(&self) -> usize {
+        *self.sources.coverage_reads.lock().expect("the count is not poisoned")
     }
 
     /// The types each call asked the sources for targets by.

@@ -136,7 +136,9 @@ impl<'q> PageShape<'q> {
     /// still launches them. A keyed page and a geo page, indexed or not, are
     /// planned as the reads of their selection allow
     /// ([`gated_page_planning`]), and every other gated page with its bound
-    /// values. The planning is decided before the box hits of a geo-query are
+    /// values. So is a page of any shape whose `q` passes over linked entities
+    /// ([`passed_over_planning`](crate::passed_over_planning::passed_over_planning)).
+    /// The planning is decided before the box hits of a geo-query are
     /// rendered, and every test of the reference the page renders reads it as
     /// [`ReferenceReading::under`] says for that planning, so a statement
     /// planned without its values never spells the reference into a test.
@@ -181,7 +183,7 @@ impl<'q> PageShape<'q> {
                 planning,
             });
         }
-        let plain = plain_planning(relations);
+        let plain = plain_planning(&query.selection, relations);
         if let Some(nearest) = nearest_cut(query, names, window, count, reach, rows, ReferenceReading::under(plain)) {
             let planning = nearest.planning(plain);
             return Ok(PlannedShape {

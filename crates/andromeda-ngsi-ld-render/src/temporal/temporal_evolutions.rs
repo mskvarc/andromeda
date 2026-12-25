@@ -91,7 +91,7 @@ mod tests {
         let mut out: Vec<LinkedEdge> = Vec::new();
         TemporalEvolutions::edges(node, &mut out);
         out.into_iter()
-            .map(|edge| (edge.attribute.to_string(), edge.target.to_string(), edge.eligibility))
+            .map(|edge| (edge.attribute.to_string(), edge.target.to_string(), edge.eligibility()))
             .collect()
     }
 

@@ -50,4 +50,7 @@ mod n_fed_qry_9032;
 mod n_fed_qry_9034;
 mod n_fed_qry_9873;
 mod n_fed_qry_9879;
+mod n_fed_qry_9886;
+mod n_fed_qry_9887;
+mod n_fed_qry_9891;
 mod o_fed_qry_0020;

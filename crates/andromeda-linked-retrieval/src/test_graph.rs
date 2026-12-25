@@ -3,7 +3,7 @@
 
 use crate::{
     candidate::LinkedCandidate,
-    edge::{LinkedEdge, RemoteEligibility},
+    edge::{DeclaredTypes, LinkedEdge},
     graph::LinkedGraph,
     held::HeldIdentifiers,
     keyword::Keyword,
@@ -11,6 +11,7 @@ use crate::{
     source::{LevelRead, LinkedSource, RemoteReach, RemoteRead},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::attribute::one_or_many::OneOrMany;
 use andromeda_ngsi_ld_query::projection::{attribute_iri_index::AttributeIriIndex, expanded_projection_term::ExpandedProjectionTerm};
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailureKind;
 use enumset::EnumSet;
@@ -47,8 +48,8 @@ pub(crate) struct Link {
     pub(crate) attribute: AttributeName,
     /// The target.
     pub(crate) target: Identifier,
-    /// Whether the Relationship carried an `objectType`.
-    pub(crate) eligibility: RemoteEligibility,
+    /// The `objectType` of the Relationship.
+    pub(crate) declared: DeclaredTypes,
 }
 
 /// One test entity.
@@ -74,7 +75,7 @@ pub(crate) fn node(raw: &str, links: &[(&str, &str)]) -> Node {
             .map(|(attribute, target)| Link {
                 attribute: name(attribute),
                 target: id(target),
-                eligibility: RemoteEligibility::LocalOnly,
+                declared: DeclaredTypes::default(),
             })
             .collect(),
         properties: Vec::new(),
@@ -84,9 +85,14 @@ pub(crate) fn node(raw: &str, links: &[(&str, &str)]) -> Node {
 
 impl Node {
     /// The node with every Relationship annotated with an `objectType`.
-    pub(crate) fn annotated(mut self) -> Node {
+    pub(crate) fn annotated(self) -> Node {
+        self.declaring("Thing")
+    }
+
+    /// The node with every Relationship annotated with the `objectType` `declared`.
+    pub(crate) fn declaring(mut self, declared: &str) -> Node {
         for link in &mut self.links {
-            link.eligibility = RemoteEligibility::Eligible;
+            link.declared = DeclaredTypes::of(Some(&OneOrMany::One(declared.parse().expect("valid term"))));
         }
         self
     }
@@ -109,7 +115,7 @@ impl Node {
             from: self.id.clone(),
             attribute: link.attribute.clone(),
             target: link.target.clone(),
-            eligibility: link.eligibility,
+            declared: link.declared.clone(),
         })
     }
 }

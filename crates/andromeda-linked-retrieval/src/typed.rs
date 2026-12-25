@@ -8,7 +8,7 @@
 //! an [`Identifier`] names no entity any store can hold, so it is no edge.
 
 use crate::{
-    edge::{LinkedEdge, RemoteEligibility},
+    edge::{DeclaredTypes, LinkedEdge},
     keyword::Keyword,
     representation::LinkedRepresentation,
 };
@@ -59,7 +59,7 @@ pub fn instance_edges(from: &Identifier, attribute: &AttributeName, instance: &A
                 from,
                 attribute,
                 relationship.object.read().into_iter().flat_map(|object| object.iter()),
-                eligibility(relationship.object_type.as_ref()),
+                &DeclaredTypes::of(relationship.object_type.as_ref()),
                 out,
             );
         }
@@ -68,7 +68,7 @@ pub fn instance_edges(from: &Identifier, attribute: &AttributeName, instance: &A
                 from,
                 attribute,
                 list.object_list.read().into_iter().flat_map(|object_list| object_list.iter()),
-                eligibility(list.object_type.as_ref()),
+                &DeclaredTypes::of(list.object_type.as_ref()),
                 out,
             );
         }
@@ -81,29 +81,15 @@ pub fn instance_edges(from: &Identifier, attribute: &AttributeName, instance: &A
     }
 }
 
-/// Whether an instance's `objectType` annotation makes its targets eligible.
-const fn eligibility<T>(object_type: Option<&T>) -> RemoteEligibility {
-    match object_type {
-        Some(_) => RemoteEligibility::Eligible,
-        None => RemoteEligibility::LocalOnly,
-    }
-}
-
 /// One edge per object an identifier can hold.
-fn targets_of<'a>(
-    from: &Identifier,
-    attribute: &AttributeName,
-    objects: impl Iterator<Item = &'a Uri>,
-    eligibility: RemoteEligibility,
-    out: &mut Vec<LinkedEdge>,
-) {
+fn targets_of<'a>(from: &Identifier, attribute: &AttributeName, objects: impl Iterator<Item = &'a Uri>, declared: &DeclaredTypes, out: &mut Vec<LinkedEdge>) {
     // clone: Identifier::try_from takes its input by value. An object too long for
     // an identifier is skipped.
     out.extend(objects.filter_map(|object| Identifier::try_from(object.clone()).ok()).map(|target| LinkedEdge {
         from: from.clone(),           // clone: each edge owns the entity it leaves
         attribute: attribute.clone(), // clone: each edge owns its attribute key
         target,
-        eligibility,
+        declared: declared.clone(), // clone: the edges of one instance share its types
     }));
 }
 
@@ -115,6 +101,7 @@ mod tests {
         representation::LinkedRepresentation,
         typed::TypedEntities,
     };
+    use andromeda_ngsi_ld_lexicon::coerced_term::CoercedTerm;
     use andromeda_ngsi_ld_model::entity::Entity;
     use enumset::EnumSet;
     use pretty_assertions::assert_eq;
@@ -140,7 +127,7 @@ mod tests {
     fn summary(edges: &[LinkedEdge]) -> Vec<(&str, &str, &str, RemoteEligibility)> {
         edges
             .iter()
-            .map(|edge| (edge.from.as_str(), edge.attribute.as_str(), edge.target.as_str(), edge.eligibility))
+            .map(|edge| (edge.from.as_str(), edge.attribute.as_str(), edge.target.as_str(), edge.eligibility()))
             .collect()
     }
 
@@ -184,7 +171,9 @@ mod tests {
     #[test]
     fn an_object_type_makes_the_edge_eligible() {
         let entity = building(json!({"owner": {"type": "Relationship", "object": "urn:ngsi-ld:Person:P", "objectType": "Person"}}));
-        assert_eq!(edges(&entity)[0].eligibility, RemoteEligibility::Eligible);
+        let edges = edges(&entity);
+        assert_eq!(edges[0].eligibility(), RemoteEligibility::Eligible);
+        assert_eq!(edges[0].declared.iter().map(CoercedTerm::as_str).collect::<Vec<_>>(), ["Person"]);
     }
 
     #[test]

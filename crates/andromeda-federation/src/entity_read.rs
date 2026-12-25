@@ -12,8 +12,9 @@ use crate::{
     forwarding_context::BodyPresence,
     forwarding_url::{build_batch_query_url, build_query_url, build_retrieve_url},
     matched_registrations::MatchedRegistrations,
+    matched_sources::MatchedSources,
     operation::ForwardingOperation,
-    outcome::{ForwardReadOutcome, ForwardedEntities, MatchedSources},
+    outcome::{ForwardReadOutcome, ForwardedEntities},
     query_forwarding_error::QueryForwardingError,
     read_binding::{ReadBinding, ReadIntent, read_binding_for},
     read_fan_out::{ForwardedGetConditions, ForwardedRead, read_outcome},
@@ -21,6 +22,7 @@ use crate::{
     registration_selection::{RegistrationSelection, RegistrationServing},
     request::{CsrModeFilter, ForwardQueryRequest, ForwardRetrieveRequest, QueryDelivery},
     retrieval_answer::{document, settle, shape_of},
+    silent_registrations::SilentRegistrations,
     source_reach::SourceReach,
     split_entities::SplitEntities,
     term_resolver::TermResolver,
@@ -78,6 +80,22 @@ impl FederationService {
     /// As [`FederationService::forward_query`] for the selection of
     /// registrations.
     pub async fn match_query(&self, target: &ContextTarget, request: &ForwardQueryRequest<'_>) -> Result<MatchedRegistrations, QueryForwardingError> {
+        self.matched_serving(target, request, RegistrationServing::EntityQuery(read_intent(request.delivery)))
+            .await
+    }
+
+    /// The registrations `request` matches, whatever their mode, that serve it as
+    /// `serving` says.
+    ///
+    /// # Errors
+    ///
+    /// As [`FederationService::match_query`].
+    pub(crate) async fn matched_serving(
+        &self,
+        target: &ContextTarget,
+        request: &ForwardQueryRequest<'_>,
+        serving: RegistrationServing,
+    ) -> Result<MatchedRegistrations, QueryForwardingError> {
         if !target.permits_federation() || self.is_loop_detected(request.triggering.via) {
             return Ok(MatchedRegistrations::new(Vec::new()));
         }
@@ -91,7 +109,7 @@ impl FederationService {
                     scope_q: request.split.registration_scope_query(request.client_query.scope_q()),
                     geo: request.geo,
                     dataset: request.client_query.forwarded_dataset_ids(request.split),
-                    serving: RegistrationServing::EntityQuery(read_intent(request.delivery)),
+                    serving,
                     mode_filter: CsrModeFilter::All,
                     entity_map: request.entity_map,
                 },
@@ -185,6 +203,7 @@ impl FederationService {
                         acted_on: ActedOnAnswer::NoErrorAnswer,
                         pages: AnswerPages::Entities,
                         answers: None,
+                        silent: None,
                     },
                     budget,
                 )
@@ -248,6 +267,23 @@ impl FederationService {
         request: ForwardRetrieveRequest<'_>,
         registrations: Vec<ContextSourceRegistration>,
     ) -> Result<ForwardReadOutcome<ForwardedEntities>, FederationError> {
+        self.retrieved_from(target, request, registrations, None).await
+    }
+
+    /// Forward an entity retrieval as [`FederationService::forward_retrieve`] does, but
+    /// to none of `silent`, the registrations that gave the reading it belongs to no
+    /// response, unless the cache holds the answer.
+    ///
+    /// # Errors
+    ///
+    /// As [`FederationService::forward_retrieve`].
+    pub(crate) async fn retrieved_from(
+        &self,
+        target: &ContextTarget,
+        request: ForwardRetrieveRequest<'_>,
+        registrations: Vec<ContextSourceRegistration>,
+        silent: Option<&SilentRegistrations>,
+    ) -> Result<ForwardReadOutcome<ForwardedEntities>, FederationError> {
         let timer = federation_ops::start(FederationOperation::Retrieve);
         let result = async move {
             if !target.permits_federation() {
@@ -307,6 +343,7 @@ impl FederationService {
                         acted_on: ActedOnAnswer::NoErrorAnswer,
                         pages: AnswerPages::Entities,
                         answers: None,
+                        silent,
                     },
                 )
                 .await;

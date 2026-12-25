@@ -9,7 +9,10 @@ use crate::{
     executor::{SnapshotExecutor, capture_sources::SnapshotCaptureSources, temporal_double::judging},
     store_double::{ClaimHold, StoreDouble},
 };
-use andromeda_configuration::schema::{federation::FederationConfig, request_limits::RequestLimitsConfig};
+use andromeda_configuration::schema::{
+    federation::{FederationConfig, query::SplitEntitiesDefault},
+    request_limits::RequestLimitsConfig,
+};
 use andromeda_context_commit::{
     atomic_write::AtomicWrite,
     commit_replay::CommitReplay,
@@ -24,6 +27,7 @@ use andromeda_entity::{
     entity_snapshot::EntitySnapshot,
     error::EntityError,
     port::{
+        asked_part::AskedPart,
         entity_snapshot_reader::EntitySnapshotReader,
         linked_target::{LinkedTarget, ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads, StoredRow},
@@ -33,11 +37,18 @@ use andromeda_entity::{
         split_target::{SplitTarget, TargetAnswers},
         stored_entry::StoredEntry,
         target_coverage::TargetCoverage,
+        target_reader::TargetReader,
     },
     query::{EntityQueryService, remote_linked::RemoteLinkedEntitySource},
     spatial_acceleration::SpatialAcceleration,
 };
-use andromeda_federation::{FederationService, local_entity_type::LocalEntityTypeResolver, local_source::LocalSource, outcome::ForwardedEntities};
+use andromeda_federation::{
+    FederationService,
+    local_entity_type::LocalEntityTypeResolver,
+    local_source::LocalSource,
+    outcome::ForwardedEntities,
+    split_entities::{SplitEntities, resolve_split_entities},
+};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -347,6 +358,10 @@ impl RemoteLinkedEntitySource for CapturedBroker {
         true
     }
 
+    fn split_entities(&self, explicit: Option<bool>) -> SplitEntities {
+        resolve_split_entities(SplitEntitiesDefault::Complete, explicit)
+    }
+
     fn target_limit(&self) -> NonZeroU32 {
         self.limit
     }
@@ -359,14 +374,21 @@ impl RemoteLinkedEntitySource for CapturedBroker {
         unreached("fetch_targets")
     }
 
-    async fn fetch_parts(&self, targets: &[SplitTarget]) -> Result<TargetAnswers, EntityError> {
+    async fn fetch_parts(&self, targets: &[&SplitTarget], _reader: TargetReader) -> Result<TargetAnswers, EntityError> {
         self.asked
             .lock()
             .expect("the log is not poisoned")
             .push(targets.iter().map(|target| target.id.to_string()).collect());
-        let named = self.at_sources.iter().filter(|state| targets.iter().any(|target| target.id == *state.id()));
+        let asked = |target: &&SplitTarget| AskedPart {
+            id: target.id.clone(),
+            registration: "urn:ngsi-ld:ContextSourceRegistration:1".parse().expect("an identifier"),
+            mode: ForwardingMode::Inclusive,
+            information: self.coverage.holding.iter().flat_map(|source| source.information.clone()).collect(),
+            types: target.types.as_slice().into(),
+            state: self.at_sources.iter().find(|state| *state.id() == target.id).cloned().map(received),
+        };
         Ok(TargetAnswers {
-            answers: vec![answered(named.cloned().collect())],
+            parts: targets.iter().map(asked).collect(),
             failures: self.failures.clone(),
         })
     }

@@ -233,6 +233,7 @@ impl FederationService {
                     acted_on: ActedOnAnswer::NoErrorAnswer,
                     pages: AnswerPages::Entities,
                     answers: None,
+                    silent: None,
                 },
             )
             .await;

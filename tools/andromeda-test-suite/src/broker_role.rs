@@ -29,9 +29,9 @@ pub enum BrokerRole {
     F,
     /// The andromeda stack broker in conformance mode.
     Conformance,
-    /// The andromeda stack broker that leaves Core writes out of the Temporal Evolution, keeps every other setting at
-    /// its default (the extension flags and the geometry position budget included), advertises no URL of its own and
-    /// believes forwarded fields only from a proxy range the runner is outside of.
+    /// The andromeda stack broker that leaves Core writes out of the Temporal Evolution, takes Entities to be split,
+    /// keeps every other setting at its default (the extension flags and the geometry position budget included),
+    /// advertises no URL of its own and believes forwarded fields only from a proxy range the runner is outside of.
     NotRecorded,
     /// The andromeda stack broker that terminates TLS itself.
     Tls,

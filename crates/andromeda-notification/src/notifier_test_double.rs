@@ -18,7 +18,7 @@ use andromeda_entity::{
         retrieved_entity::RetrievedEntity,
         retrieved_entity_reader::RetrievedEntityReader,
     },
-    query::EntityQueryService,
+    query::{EntityQueryService, remote_linked::RemoteLinkedEntitySource},
     spatial_acceleration::SpatialAcceleration,
 };
 use andromeda_jsonld::engine::processor::JsonLdEngine;
@@ -212,6 +212,12 @@ pub(crate) fn transport() -> Arc<TransportDispatcher> {
 /// The entity query service answering queries from `query_store` and
 /// reading no entity, under the default request limits.
 pub(crate) fn entity_query(query_store: Arc<dyn EntityQueryStore>) -> Arc<EntityQueryService> {
+    entity_query_beside(query_store, None)
+}
+
+/// The service of [`entity_query`], reading the linked entities it does not store
+/// from `sources`.
+pub(crate) fn entity_query_beside(query_store: Arc<dyn EntityQueryStore>, sources: Option<Arc<dyn RemoteLinkedEntitySource>>) -> Arc<EntityQueryService> {
     Arc::new(
         EntityQueryService::builder()
             .retrieved_entities(Arc::new(NoEntities))
@@ -219,7 +225,7 @@ pub(crate) fn entity_query(query_store: Arc<dyn EntityQueryStore>) -> Arc<Entity
             .engine(offline_engine())
             .spatial(SpatialAcceleration::StoreVerified)
             .tenant(TenantRef::UnnamedDefault)
-            .remote_linked(None)
+            .remote_linked(sources)
             .geo_admission(GeoQueryAdmission::new(
                 geometry_census_limits(&RequestLimitsConfig::default()),
                 NearDistanceBand::Refused,

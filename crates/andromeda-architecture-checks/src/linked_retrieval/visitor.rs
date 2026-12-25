@@ -70,13 +70,13 @@ const ADMISSION_VARIANTS: [&str; 7] = [
 ];
 
 /// The engine's adapter traits.
-const ADAPTER_TRAITS: [&str; 2] = ["LinkedSource", "LinkedRepresentation"];
+const ADAPTER_TRAITS: [&str; 3] = ["LinkedSource", "SplitLinkedSource", "LinkedRepresentation"];
 
 /// The port the `q` compile entry admits a filter's hops through.
 const HOP_ADMISSION_PORT: &str = "FilterHopAdmission";
 
 /// The names every private walk so far has used.
-const WALK_NAMES: [&str; 5] = ["JoinPath", "Ancestor", "LinkedCandidate", "resolve_linked", "traverse"];
+const WALK_NAMES: [&str; 6] = ["JoinPath", "Ancestor", "LinkedCandidate", "SplitCandidate", "resolve_linked", "traverse"];
 
 /// Collects what one parsed source decides about Linked Entity retrieval.
 #[derive(Default)]

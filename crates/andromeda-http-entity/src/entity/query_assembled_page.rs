@@ -57,6 +57,9 @@ pub(crate) struct AssembledRead<'a> {
     pub(crate) projection: &'a RequestProjection,
     /// What the context sources answered, if any were asked.
     pub(crate) forwarded: Option<ForwardedQueryResults>,
+    /// The split Entities the store was told of for the hops of its `q`, where it
+    /// decides that one.
+    pub(crate) followed: Option<ReachedEntities>,
 }
 
 /// Answer a page that needs every Entity of the page before any is written,
@@ -80,6 +83,7 @@ pub(crate) async fn answer_assembled_page(
         reading,
         projection: request_projection,
         forwarded,
+        followed,
     } = read;
     let service = &answering.state.entity_query;
     let uri = answering.uri;
@@ -92,6 +96,7 @@ pub(crate) async fn answer_assembled_page(
     } = merge_contributions(local.versions, forwarded, reading.merge_list(list, named_datasets(answering.query)), uri)?;
     let map_listing = reading.map_listing(local_query);
     let split_entities = reading.is_split();
+    let holding = reading.linked_holding();
     let GatheredAnswer { entities: versions, reached } = reading.answered(service, answering.target, entities, list, local_query, uri).await?;
     // Clause 6.3.17: a query evaluated by tag equality because a reached
     // source lacks extended filtering says so.
@@ -102,10 +107,15 @@ pub(crate) async fn answer_assembled_page(
     let carried = ResolvedJoin::carried_by(&mut versions);
     let mut entities = compacted_page(service, &versions, answering.opts.sys_attrs, answering.query, answering.context, uri).await?;
 
+    // Either the store decided the hops of `q` or they were decided on the merged
+    // entities. The join goes on from what they reached, and reports only what it
+    // was left without itself.
+    let mut reached = reached.or(followed);
+    let unanswered = reached.as_mut().map_or_default(ReachedEntities::take_failures);
     // The join resolves before the EntityMap is recorded so a minted map can
     // include the linked ids (clauses 5.5.14 and 5.7.2.4).
-    let join = JoinRequest::of_query(answering.query, answering.opts.sys_attrs, request_projection.list(), &carried);
-    let mut resolved = ResolvedJoin::prepare(service, answering.target, &entities, answering.context, &join)
+    let join = JoinRequest::of_query(answering.query, answering.opts.sys_attrs, request_projection.list(), holding, &carried);
+    let mut resolved = ResolvedJoin::prepare(service, answering.target, &entities, answering.context, &join, reached)
         .await
         .with_entity_instance(uri)?;
     // Clause 6.3.17: a Linked Entity the join could not reach leaves the body
@@ -114,7 +124,7 @@ pub(crate) async fn answer_assembled_page(
     // an entity from the answer.
     let warnings = [
         local_query.reached.map_or(&[][..], SourceHeldHops::failures),
-        reached.as_ref().map_or(&[], ReachedEntities::failures),
+        &unanswered,
         ResolvedJoin::failures_of(resolved.as_ref()),
     ]
     .into_iter()

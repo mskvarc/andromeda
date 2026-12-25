@@ -18,12 +18,15 @@ pub mod edge;
 pub mod filter_hops;
 pub mod graph;
 pub mod held;
+pub mod holding;
 pub mod join;
 pub mod keyword;
 pub mod narrowing;
 pub mod plan;
 pub mod representation;
 pub mod source;
+pub mod split_source;
+pub mod split_traversal;
 #[cfg(test)]
 mod test_graph;
 pub mod traversal;

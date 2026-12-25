@@ -179,6 +179,13 @@ impl FilterReading {
         self.with_alternatives(judged).normal_form()
     }
 
+    /// Whether a hop of one of its terms passes over entities assembled from their
+    /// parts.
+    #[must_use]
+    pub fn passes_over_entities(&self) -> bool {
+        self.terms().iter().any(|term| term.hops().iter().any(|hop| hop.passed_over().is_some()))
+    }
+
     /// The reading of [`FilterReading::reaching`] before its normal form.
     fn with_alternatives(&self, judged: &impl Fn(&TermReading, usize) -> JudgedTargets) -> FilterReading {
         match self {

@@ -4,6 +4,7 @@
 use crate::{
     entity_conditions::{GeoFilter, QFilter, build_entity_conditions},
     entity_relations::EntityRelations,
+    passed_over_planning::listing_planning,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_query::{entity::compiled::CompiledEntityQuery, filter::compiled_filter::CompiledFilter};
@@ -17,6 +18,16 @@ use andromeda_postgresql_query::{
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use andromeda_postgresql_stored_values::attribute_name_key::AttributeNameKey;
 use sea_query::SelectStatement;
+
+/// The statement listing the entities a chain of Relationships names.
+pub struct LinkedTargetsQuery {
+    /// The statement.
+    pub select: SelectStatement,
+    /// How PostgreSQL may plan it: any plan the plan cache chooses, or with its
+    /// bound values where it passes over entities or lists some by their
+    /// identifiers.
+    pub planning: StatementPlanning,
+}
 
 /// Builds the statement listing `page` of the entities the last Relationship of
 /// `chain` names in the branch `target`, as [`linked_targets`] reads them.
@@ -37,7 +48,8 @@ pub fn build_linked_targets(
     chain: &[AttributeNameKey],
     page: TargetPage<'_>,
     names: &QueryNames,
-) -> Result<Option<SelectStatement>, RenderError> {
+) -> Result<Option<LinkedTargetsQuery>, RenderError> {
+    let planning = listing_planning(StatementPlanning::Cached, &page);
     let mut selected_by = query.clone(); // clone: the compilation is shared by every read of the query
     selected_by.selection.q = query.selection.q.as_ref().and_then(CompiledFilter::without_hops);
     let schema = schema_iden(target);
@@ -50,12 +62,12 @@ pub fn build_linked_targets(
         &relations.source,
         QFilter::Whole,
         GeoFilter::Matched,
-        ReferenceReading::under(StatementPlanning::Cached),
+        ReferenceReading::under(planning),
     )?;
     let mut selected = selected_keys(&rows);
     relations.apply_from(&mut selected, schema.as_ref(), selected_by.selection.standing);
     selected.cond_where(conditions);
-    Ok(linked_targets(selected, chain, &rows, page))
+    Ok(linked_targets(selected, chain, &rows, page).map(|select| LinkedTargetsQuery { select, planning }))
 }
 
 #[cfg(test)]
@@ -93,12 +105,14 @@ mod tests {
         let page = TargetPage {
             holders: ListedHolders::SourcesAlone,
             uncovered: &[],
+            unsupplemented: &[],
             from: None,
             at_most: 11,
         };
         build_linked_targets(&ContextTarget::Live, &query, &[AttributeNameKey::from(14)], page, &names)
             .expect("the filters render")
             .expect("a chain of one")
+            .select
     }
 
     /// An entity that fails a conjunct without a hop, or the Scope query, is in

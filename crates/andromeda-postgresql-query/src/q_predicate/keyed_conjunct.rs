@@ -224,17 +224,17 @@ mod tests {
     }
 
     /// An entity assembled from a stored part that fails the term is judged by
-    /// no part: the hop passes over it and nothing names it. The read is planned
-    /// with the identifiers it passes over, of which there may be thousands.
+    /// no part: the hop passes over it and nothing names it. The read keeps the one path
+    /// the hop has.
     #[test]
-    fn a_hop_passing_over_entities_that_all_fail_it_is_read_by_value() {
+    fn a_hop_passing_over_entities_that_all_fail_it_keeps_its_index_path() {
         let reading = reading_of(NAMED).reaching(&|_, _| JudgedTargets {
             assembled: trips(&[3]),
             holding: Vec::new(),
         });
         let read = keyed(&reading).pop().expect("the hop is keyed");
-        assert_eq!((read.conjunct, read.read, read.access), (&reading, CandidateRead::Linked, AccessPath::ByValue));
-        assert_statement_snapshot!("keyed-conjunct-a-hop-passing-over-entities-that-all-fail-it-is-read-by-value", read.select);
+        assert_eq!((read.conjunct, read.read, read.access), (&reading, CandidateRead::Linked, AccessPath::Fixed));
+        assert_statement_snapshot!("keyed-conjunct-a-hop-passing-over-entities-that-all-fail-it-keeps-its-index-path", read.select);
     }
 
     /// Where the tenant never recorded what the hop asks, the store holds no

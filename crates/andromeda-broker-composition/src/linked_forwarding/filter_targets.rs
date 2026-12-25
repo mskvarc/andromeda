@@ -1,49 +1,74 @@
 //! Fetching the whole entities the hops of a `q` filter name at context sources
 //! (clauses 4.9 and 4.5.23.1).
 //!
-//! A join retrieves each Linked Entity on its own, for it to be nested under
-//! the entity naming it. A filter has to be decided on every entity a query
-//! selects, so the targets it names are asked for in pages: one "Query Entities"
-//! by identifier and declared type (clause 5.7.2) for a page of them, to each
-//! source whose registration covers one. The requests grow with the pages.
+//! A join of whole entities retrieves each Linked Entity on its own, for it to be nested
+//! under the entity naming it, so it asks no source that takes a query alone. A filter
+//! has to be decided on every entity a query selects, so the targets it names are asked
+//! for in pages where a source takes a query, and one at a time of the others.
 
-use crate::linked_forwarding::{LinkedForwarding, resolution_failure::source_failures};
+use crate::linked_forwarding::{
+    LinkedForwarding,
+    linked_requests::{LinkedRequests, TARGETS_PER_REQUEST, left_unanswered, query_for, selection_of, unresolved},
+};
 use andromeda_entity::{
     error::EntityError,
-    port::{linked_target::LinkedTarget, target_coverage::TargetCoverage},
+    port::{
+        linked_target::LinkedTarget,
+        target_coverage::{RegisteredSource, TargetCoverage},
+    },
     query::EntityQueryService,
 };
 use andromeda_federation::{
     error::FederationError,
-    forwarded_query::client_query::ClientQuery,
+    linked_entity_read::{LinkedEntityBinding, by_source},
     outcome::ForwardedEntities,
     query_forwarding_error::QueryForwardingError,
-    request::{EntityMapInUse, ForwardQueryRequest, QueryDelivery, TriggeringRequest},
     result_budget::ResultBudget,
     split_entities::SplitEntities,
 };
-use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::source::RemoteResolution;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, info::RegistrationInfo};
-use andromeda_ngsi_ld_query::{name_stage::Written, type_selection::TypeSelection};
+use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
+use andromeda_ngsi_ld_model::{
+    registration::{ContextSourceRegistration, info::RegistrationInfo},
+    registration_matching::entity_specification::EntitySpecification,
+};
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_registration::error::RegistrationError;
-use futures::{Stream, StreamExt, TryStreamExt, stream};
-use std::mem;
+use futures::{
+    StreamExt,
+    TryStreamExt,
+    future::{try_join, try_join_all},
+    stream,
+};
 use tracing::warn;
 
-/// How many targets one request names. Their identifiers travel in the query
-/// string of the request (clause 6.4.3.2), which this many keep within what an
-/// HTTP server reads.
-pub(super) const TARGETS_PER_REQUEST: usize = 100;
+/// What the sources answered of a page of targets, or of one of them.
+#[derive(Default)]
+struct PageAnswers {
+    /// The answers.
+    answers: Vec<ForwardedEntities>,
+    /// What they left unanswered.
+    failures: Vec<LinkedResolutionFailure>,
+}
+
+impl PageAnswers {
+    /// Add what `others` hold, one after another.
+    fn joined(mut self, others: impl IntoIterator<Item = PageAnswers>) -> PageAnswers {
+        for PageAnswers { answers, failures } in others {
+            self.answers.extend(answers);
+            self.failures.extend(failures);
+        }
+        self
+    }
+}
 
 impl LinkedForwarding {
-    /// What the registrations a query of `types` is forwarded to register: those
-    /// clause 5.12 matches by type that serve a query, the auxiliary ones apart,
-    /// since they never supply a missing entity (clause 4.3.6.2).
+    /// What the registrations whose sources a linked entity of one of `types` is read
+    /// from register: those clause 5.12 matches by type that serve a query or the
+    /// retrieval of an entity, the auxiliary ones apart, since they never supply a
+    /// missing entity (clause 4.3.6.2).
     ///
     /// # Errors
     ///
@@ -51,23 +76,18 @@ impl LinkedForwarding {
     /// [`EntityError::StoreUnavailable`] when the registrations cannot be read.
     pub(super) async fn coverage_of_types(&self, types: &[EntityTypeName]) -> Result<TargetCoverage, EntityError> {
         let budget = ResultBudget::new(self.federation.result_limits());
-        let context = ContextSpec::core_only();
         let query = EntityQueryParameters {
             entity_type: selection_of(types.iter()),
             ..EntityQueryParameters::default()
         };
         // What a registration covers is the same however Entities are held, and
         // the query of types carries no filter the two readings differ in.
-        let request = request_for(&query, SplitEntities::Complete, &context, &budget);
-        match self.federation.match_query(&self.live_target, &request).await {
-            Ok(matched) => {
-                let phases = matched.into_phases();
-                Ok(TargetCoverage {
-                    holding: registered_by(phases.primary),
-                    supplementing: registered_by(phases.auxiliary),
-                })
-            }
-            Err(error) => unanswered(error).map(|_| TargetCoverage::default()),
+        match self.requests(SplitEntities::Complete).matched(&query, &budget).await {
+            Ok(phases) => Ok(TargetCoverage {
+                holding: registered_by(phases.primary),
+                supplementing: registered_by(phases.auxiliary),
+            }),
+            Err(error) => unanswered(error).map(|()| TargetCoverage::default()),
         }
     }
 
@@ -82,163 +102,110 @@ impl LinkedForwarding {
     /// targets out and is reported.
     pub(super) async fn targets_of_a_filter(&self, targets: &[LinkedTarget]) -> Result<RemoteResolution<ReceivedState>, EntityError> {
         let budget = ResultBudget::new(self.federation.result_limits());
-        // The names are written as the IRIs they are, so no `@context` of the
-        // request is needed to read them.
-        let context = ContextSpec::core_only();
-        let pages = targets.chunks(TARGETS_PER_REQUEST);
-        let queries: Vec<EntityQueryParameters> = pages
-            .clone()
-            .map(|page| query_for(page.iter().map(|target| (&target.id, target.types.as_slice()))))
+        let requests = self.requests(SplitEntities::Complete);
+        // Collected, since a stream that maps borrowed pages itself is not `Send`.
+        let asked: Vec<_> = targets
+            .chunks(TARGETS_PER_REQUEST)
+            .map(|page| page_of_targets(&requests, page, &budget))
             .collect();
-        let asked = stream::iter(queries).map(|query| self.page_of_targets(query, &context, &budget));
-        let firsts = pages.filter_map(|page| page.first()).map(|target| &target.id);
-        let (answers, failures) = self.gathered(asked, firsts).await?;
+        let pages: Vec<PageAnswers> = stream::iter(asked)
+            .buffered(self.federation.forwarding_concurrency().get())
+            .try_collect()
+            .await?;
+        let PageAnswers { answers, failures } = PageAnswers::default().joined(pages);
         Ok(RemoteResolution {
             entities: EntityQueryService::merge_with_forwarded(Vec::new(), answers),
             failures,
         })
     }
+}
 
-    /// What the sources answered the pages `asked` asks for, and what they left
-    /// unanswered, `firsts` naming the first target of each page.
-    ///
-    /// A source that answered a page with a warning left some of it out, and does
-    /// not say which: the first target stands for the page.
-    ///
-    /// # Errors
-    ///
-    /// Returns the failure of a page.
-    pub(super) async fn gathered<'t, F: Future<Output = Result<Vec<ForwardedEntities>, EntityError>>>(
-        &self,
-        asked: impl Stream<Item = F>,
-        firsts: impl Iterator<Item = &'t Identifier>,
-    ) -> Result<(Vec<ForwardedEntities>, Vec<LinkedResolutionFailure>), EntityError> {
-        let pages: Vec<Vec<ForwardedEntities>> = asked.buffered(self.federation.forwarding_concurrency().get()).try_collect().await?;
-        let mut answers = Vec::new();
-        let mut failures: Vec<LinkedResolutionFailure> = Vec::new();
-        for (page, first) in pages.into_iter().zip(firsts) {
-            for mut answer in page {
-                failures.extend(source_failures(first, mem::take(&mut answer.warnings)));
-                answers.push(answer);
-            }
+/// Ask every source covering one of the targets of `page` for them, by the requests
+/// `requests` sends.
+async fn page_of_targets(requests: &LinkedRequests<'_>, page: &[LinkedTarget], budget: &ResultBudget) -> Result<PageAnswers, EntityError> {
+    let query = query_for(page.iter().map(|target| (&target.id, target.types.as_slice())));
+    // Clause 4.3.6.2: an auxiliary context source only supplements an entity
+    // that already exists, never supplies a missing one.
+    let mut registrations = match requests.matched(&query, budget).await {
+        Ok(matched) => matched.primary,
+        Err(error) => return unanswered(error).map(|()| PageAnswers::default()),
+    };
+    let takes_no_query = |registration: &mut ContextSourceRegistration| LinkedEntityBinding::of(registration) == Some(LinkedEntityBinding::Retrieval);
+    let retrieved: Vec<ContextSourceRegistration> = registrations.extract_if(.., takes_no_query).collect();
+    let retrievals = page.iter().flat_map(|target| {
+        let covering = retrieved.iter().filter(|registration| covers(&registration.coverage.information, target));
+        let sources = by_source(covering.cloned().collect()); // clone: one retrieval for each target of the registration
+        sources.map(move |registrations| retrieved_target(requests, target, registrations, budget))
+    });
+    let queried = async {
+        match requests.queried(&query, registrations, budget).await {
+            Ok(mut answers) => Ok(PageAnswers {
+                failures: left_unanswered(&mut answers, |answer| {
+                    let asked_of = page.iter().find(|target| covers(&answer.information, target));
+                    asked_of.or_else(|| page.first()).map(|target| &target.id)
+                }),
+                answers,
+            }),
+            Err(error) => unanswered(error).map(|()| PageAnswers::default()),
         }
-        Ok((answers, failures))
-    }
+    };
+    let (queried, retrieved) = try_join(queried, try_join_all(retrievals)).await?;
+    Ok(queried.joined(retrieved))
+}
 
-    /// Ask every source covering one of the targets `query` names for them.
-    async fn page_of_targets(&self, query: EntityQueryParameters, context: &ContextSpec, budget: &ResultBudget) -> Result<Vec<ForwardedEntities>, EntityError> {
-        let request = || request_for(&query, SplitEntities::Complete, context, budget);
-        let matched = match self.federation.match_query(&self.live_target, &request()).await {
-            Ok(matched) => matched.into_phases(),
-            Err(error) => return unanswered(error),
-        };
-        // Clause 4.3.6.2: an auxiliary context source only supplements an entity
-        // that already exists, never supplies a missing one.
-        self.answers_to(request(), matched.primary).await
-    }
-
-    /// What the sources of `registrations` answer `request` with.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`EntityError::LinkedTargets`] when they answer more than the budget
-    /// of the request admits.
-    pub(super) async fn answers_to(
-        &self,
-        request: ForwardQueryRequest<'_>,
-        registrations: Vec<ContextSourceRegistration>,
-    ) -> Result<Vec<ForwardedEntities>, EntityError> {
-        match self.federation.forward_query(&self.live_target, request, registrations).await {
-            Ok(outcome) => Ok(outcome.results),
-            Err(error) => unanswered(error),
-        }
+/// Retrieve `target` from the source `registrations` lead to.
+///
+/// # Errors
+///
+/// Returns [`EntityError::LinkedTargets`] once the sources answered more than `budget`
+/// admits.
+async fn retrieved_target(
+    requests: &LinkedRequests<'_>,
+    target: &LinkedTarget,
+    registrations: Vec<ContextSourceRegistration>,
+    budget: &ResultBudget,
+) -> Result<PageAnswers, EntityError> {
+    match requests.retrieved(&target.id, &target.types, registrations, budget).await {
+        Ok(mut retrieved) => Ok(PageAnswers {
+            failures: retrieved.left_unanswered(&target.id),
+            answers: retrieved.answers,
+        }),
+        Err(QueryForwardingError::TooManyResults(exceeded)) => Err(exceeded.into()),
+        Err(error @ (QueryForwardingError::Federation(_) | QueryForwardingError::TooManyInstances(_))) => Ok(PageAnswers {
+            answers: Vec::new(),
+            failures: vec![unresolved(&target.id, &error)],
+        }),
     }
 }
 
-/// The blocks `registrations` register.
-fn registered_by(registrations: Vec<ContextSourceRegistration>) -> Vec<RegistrationInfo> {
-    registrations.into_iter().flat_map(|registration| registration.coverage.information).collect()
+/// Whether one of `blocks` registers `target` (clause 5.12).
+fn covers(blocks: &[RegistrationInfo], target: &LinkedTarget) -> bool {
+    let wanted = EntitySpecification::of_entity(&target.types, &target.id);
+    blocks.iter().any(|block| wanted.matches_entity_axis(block))
 }
 
-/// The forwarded query `query` is, over Entities split as `split` says.
-pub(super) fn request_for<'q>(
-    query: &'q EntityQueryParameters,
-    split: SplitEntities,
-    context: &'q ContextSpec,
-    budget: &'q ResultBudget,
-) -> ForwardQueryRequest<'q> {
-    ForwardQueryRequest {
-        client_query: ClientQuery::EntityQuery(query),
-        delivery: QueryDelivery::Query,
-        split,
-        context,
-        // The read starts at this broker rather than being a hop of an inbound
-        // one, so there is no `Via` chain to extend and no headers to pass
-        // through.
-        triggering: TriggeringRequest::default(),
-        csf: None,
-        geo: None,
-        entity_map: EntityMapInUse::None,
-        budget,
-    }
+/// The sources of `registrations`, with what each is registered for.
+fn registered_by(registrations: Vec<ContextSourceRegistration>) -> Vec<RegisteredSource> {
+    let registered = registrations.into_iter().map(|registration| RegisteredSource {
+        registration: registration.id,
+        information: registration.coverage.information,
+    });
+    registered.collect()
 }
 
-/// The selection of an entity of any of `types`, each named once.
-fn selection_of<'t>(types: impl Iterator<Item = &'t EntityTypeName>) -> Option<TypeSelection<Written>> {
-    let mut types: Vec<&EntityTypeName> = types.collect();
-    types.sort_unstable();
-    types.dedup();
-    TypeSelection::of_alternatives(types.into_iter().map(|declared| vec![declared.clone()]).collect()) // clone: the selection owns the names it alternates
-}
-
-/// The query naming the entities of a page, of any of the types beside them.
-pub(super) fn query_for<'t>(page: impl Iterator<Item = (&'t Identifier, &'t [EntityTypeName])> + Clone) -> EntityQueryParameters {
-    EntityQueryParameters {
-        id: Some(page.clone().map(|(id, _)| id.clone()).collect()), // clone: the query owns the identifiers it names
-        entity_type: selection_of(page.flat_map(|(_, types)| types)),
-        ..EntityQueryParameters::default()
-    }
-}
-
-/// A page no source answered for `error`: the failure of the request when it is
-/// this broker's own or its budget's, and a page without an entity otherwise.
+/// What targets no source answered for `error` come to: the failure of the request when
+/// it is this broker's own or its budget's, and targets nobody holds otherwise.
 ///
 /// A broker whose own registration store cannot be read does not know which
 /// sources exist, so going on without them would hide every one unsaid.
-pub(super) fn unanswered(error: QueryForwardingError) -> Result<Vec<ForwardedEntities>, EntityError> {
+pub(super) fn unanswered(error: QueryForwardingError) -> Result<(), EntityError> {
     match error {
         QueryForwardingError::TooManyResults(exceeded) => Err(exceeded.into()),
         QueryForwardingError::Federation(FederationError::Registration(RegistrationError::StoreSaturated)) => Err(EntityError::StoreSaturated),
         QueryForwardingError::Federation(FederationError::Registration(RegistrationError::StoreUnavailable)) => Err(EntityError::StoreUnavailable),
         error @ (QueryForwardingError::Federation(_) | QueryForwardingError::TooManyInstances(_)) => {
             warn!(%error, "the entities a q filter names could not be asked of the context sources");
-            Ok(Vec::new())
+            Ok(())
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::linked_forwarding::filter_targets::query_for;
-    use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
-
-    /// Clause 5.12 matches a registration by the type and the identifier of what
-    /// is asked for, so a page names every type its targets are declared of,
-    /// each once.
-    #[test]
-    fn a_page_of_targets_is_asked_for_by_identifier_and_every_declared_type() {
-        let target = |id: &str, types: &[&str]| -> (Identifier, Vec<EntityTypeName>) {
-            let types = types.iter().map(|name| format!("https://example.com/{name}").parse().expect("a type"));
-            (id.parse().expect("an identifier"), types.collect())
-        };
-        let page = [target("urn:r:1", &["Room"]), target("urn:r:2", &["Room", "Hall"])];
-        let query = query_for(page.iter().map(|(id, types)| (id, types.as_slice())));
-        let ids: Vec<String> = query.id.expect("identifiers").iter().map(ToString::to_string).collect();
-        pretty_assertions::assert_eq!(ids, ["urn:r:1", "urn:r:2"]);
-        pretty_assertions::assert_eq!(
-            query.entity_type.expect("a type selection").to_string(),
-            "https://example.com/Hall,https://example.com/Room"
-        );
-        assert!(query.q.is_none());
     }
 }

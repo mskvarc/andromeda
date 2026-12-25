@@ -5,83 +5,32 @@
 
 use crate::{
     error::EntityError,
-    port::split_target::SplitTarget,
+    port::{asked_part::AskedPart, split_target::SplitTarget, target_reader::TargetReader},
     query::{
-        answer_list::AnswerList,
-        hop_tenant_test_double::{SentRequest, Source, Sources, Store, Tenant, block, block_of_attributes, compiled, expanded, received, sensor, state},
-        linked_filter_states::standing,
+        decided_filter_fixture::DecidedBy,
+        expanded_fixture::{link, modified, named, observed, part, property, undeclared, until},
+        hop_tenant_test_double::{SentRequest, Source, Sources, Store, Tenant, block, block_of_attributes, compiled, expanded, sensor, state},
         pending_step::chains_of,
         remote_linked::RemoteLinkedEntitySource,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_federation::split_entities::SplitEntities;
-use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_linked_retrieval::{admission::LinkedOperation, filter_hops::FilterHops};
-use andromeda_ngsi_ld_entity::{entity_state::EntityState, queried::linked_states::LinkedStates};
-use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier, time::system_instant::SystemInstant};
-use andromeda_ngsi_ld_query::{
-    filter::{Filter, compilation::admit_q_filter, language_targeting::LanguageTargeting, reading::source_held_targets::TargetHolders},
-    name_stage::Written,
-};
-use andromeda_ngsi_ld_query_evaluation::{q::filter_run::filter_holds, queried_entity::linked_entities::TargetDeclaration};
-use andromeda_ngsi_ld_representation::{join_mode::JoinMode, linked_resolution_failure::LinkedResolutionFailure};
-use andromeda_ngsi_ld_request::{deferred_split_filters::DeferredSplitFilters, error::ParameterError};
+use andromeda_ngsi_ld_entity::entity_state::EntityState;
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+use andromeda_ngsi_ld_model::registration::info::RegistrationInfo;
+use andromeda_ngsi_ld_query::filter::reading::source_held_targets::TargetHolders;
+use andromeda_ngsi_ld_query_evaluation::queried_entity::linked_entities::TargetDeclaration;
+use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
 use chrono::Utc;
 use sonic_rs::{Value, json};
 use std::{num::NonZeroU32, slice::from_ref, sync::Arc};
 
 const ROOM: Option<&str> = Some("https://example.com/Room");
 
-/// `q` with the names of the tests' Attributes written as the IRIs they are.
-fn named(q: &str) -> String {
-    ["room", "temperature", "humidity", "floor", "level", "wing", "far", "bare"]
-        .iter()
-        .fold(q.to_owned(), |q, name| q.replace(name, &format!("\"https://example.com/{name}\"")))
-}
-
-fn property(value: i64) -> Value {
-    json!({"@type": ["https://uri.etsi.org/ngsi-ld/Property"], "https://uri.etsi.org/ngsi-ld/hasValue": [{"@value": value}]})
-}
-
-/// `instance` valid until `at`.
-fn until(mut instance: Value, at: &str) -> Value {
-    instance["https://uri.etsi.org/ngsi-ld/expiresAt"] = date_time(at);
-    instance
-}
-
-/// `instance` observed at `at`.
-fn observed(mut instance: Value, at: &str) -> Value {
-    instance["https://uri.etsi.org/ngsi-ld/observedAt"] = date_time(at);
-    instance
-}
-
-fn date_time(at: &str) -> Value {
-    json!([{"@type": "https://uri.etsi.org/ngsi-ld/DateTime", "@value": at}])
-}
-
-/// The part of the entity `id` of `entity_type` holding `attributes`.
-fn part(id: &str, entity_type: &str, attributes: &[(&str, Value)]) -> EntityState {
-    let mut document = json!({"@id": id, "@type": [format!("https://example.com/{entity_type}")]});
-    for (name, instance) in attributes {
-        document[format!("https://example.com/{name}").as_str()] = json!([instance.clone()]);
-    }
-    state(&json!([document]))
-}
-
 /// A Relationship to the Floor `id`, declared of its type.
 fn floor(id: &str) -> Value {
     link(id, "Floor")
-}
-
-/// A Relationship to `id`, declared of `object_type`.
-fn link(id: &str, object_type: &str) -> Value {
-    json!({
-        "@type": ["https://uri.etsi.org/ngsi-ld/Relationship"],
-        "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": id}],
-        "https://uri.etsi.org/ngsi-ld/hasObjectType": [{"@id": format!("https://example.com/{object_type}")}]
-    })
 }
 
 /// The Sensor `id` holding `attributes`.
@@ -91,13 +40,6 @@ fn sensing(id: &str, attributes: &[(&str, Value)]) -> EntityState {
 
 fn room(id: &str, attributes: &[(&str, Value)]) -> EntityState {
     part(id, "Room", attributes)
-}
-
-/// `state`, every instance of it modified in `year`.
-fn modified(mut state: EntityState, year: u16) -> EntityState {
-    let at: SystemInstant = format!("{year}-01-01T00:00:00Z").parse().expect("an instant");
-    state.stamp_attribute_instants(None, at);
-    state
 }
 
 /// Room 1 with its `temperature` here and its `humidity` at a source, Room 2 at
@@ -175,47 +117,14 @@ fn numbers<'i>(ids: impl Iterator<Item = &'i str>) -> Vec<u8> {
 /// The Sensors `q` holds for as the store decides it: by the filter it is told
 /// to run, over the entities it stores.
 async fn selected_by_the_store(tenant: &Tenant, q: &str) -> Result<Vec<u8>, EntityError> {
-    let compiled = Arc::new(compiled(&named(q)));
-    let hops = tenant.service.source_held_hops(&ContextTarget::Live, &compiled, SplitEntities::Split).await?;
-    let compiled = hops.applied_to(compiled);
-    let now = Utc::now();
-    let mut stored = LinkedStates::new();
-    for held in tenant.store.entities.iter().filter(|held| !held.expired_at(now)) {
-        stored.insert(standing(Arc::new(held.clone()), now));
-    }
-    let q = compiled.selection.q.as_ref().expect("the query keeps its filter");
-    let selected = tenant.store.entities.iter().filter(|entity| filter_holds(q.reading(), *entity, &stored));
-    Ok(numbers(selected.map(|entity| entity.id().as_str())))
+    let answered = DecidedBy::Store.answered(tenant, q, &compiled(&named(q))).await?;
+    Ok(numbers(answered.iter().map(String::as_str)))
 }
 
 /// The Sensors `q` holds for as the memory decides it, over the merged ones.
 async fn selected_in_memory(tenant: &Tenant, q: &str) -> Result<Vec<u8>, EntityError> {
-    let hops = FilterHops::new(LinkedOperation::QueryEntities, Some(JoinMode::Inline), NonZeroU32::new(4));
-    let q = named(q).parse::<Filter<Written>>().expect("q parses");
-    let deferred = DeferredSplitFilters {
-        q: Some(admit_q_filter::<ParameterError, _>(&q, tenant.service.filter_admission(), &hops).expect("the filter is admitted")),
-        ..DeferredSplitFilters::default()
-    };
-    let sensors: Vec<ReceivedState> = tenant
-        .store
-        .entities
-        .iter()
-        .filter(|entity| entity.id().as_str().starts_with("urn:s:"))
-        .cloned()
-        .map(received)
-        .collect();
-    let answered = tenant
-        .service
-        .answer_gathered(
-            &ContextTarget::Live,
-            sensors,
-            &deferred,
-            AnswerList::UNRESTRICTED,
-            &ContextSpec::core_only(),
-            LanguageTargeting::Specification,
-        )
-        .await?;
-    Ok(numbers(answered.entities.iter().map(|entity| entity.state.id().as_str())))
+    let answered = DecidedBy::Memory.answered(tenant, q, &compiled(&named(q))).await?;
+    Ok(numbers(answered.iter().map(String::as_str)))
 }
 
 /// Both ways of deciding `q` over the tenant `tenant` makes select `sensors`.
@@ -269,11 +178,6 @@ fn rooms_held_as_halls() -> Tenant {
             ],
         ),
     )
-}
-
-/// A Relationship to `id` that declares it of no type.
-fn undeclared(id: &str) -> Value {
-    json!({"@type": ["https://uri.etsi.org/ngsi-ld/Relationship"], "https://uri.etsi.org/ngsi-ld/hasObject": [{"@id": id}]})
 }
 
 /// A Room is judged by all its parts, two hops of one filter by the same whole,
@@ -338,11 +242,12 @@ async fn the_newer_instance_decides_whoever_holds_it() {
 
 /// Clause 4.22: a part past its `expiresAt` is no part, whoever holds it. Without
 /// the one stored here the Room is a source's alone, and only an annotated
-/// Relationship reaches it.
+/// Relationship reaches it. Without any other it does not exist, and an auxiliary
+/// source supplies no missing one (clause 4.3.6.2).
 #[tokio::test]
 async fn an_expired_part_is_left_out_of_the_whole() {
     let expired = |mut entity: Value| {
-        entity["https://uri.etsi.org/ngsi-ld/expiresAt"] = date_time("2020-01-01T00:00:00Z");
+        entity = until(entity, "2020-01-01T00:00:00Z");
         entity
     };
     let warm = |id: &str, name: &str, value: i64| {
@@ -367,6 +272,14 @@ async fn an_expired_part_is_left_out_of_the_whole() {
     };
     assert_selected(received_expired, "room{humidity}>50", &[]).await;
     assert_selected(received_expired, "room{temperature}>30", &[1, 2]).await;
+    let held_expired = || {
+        let sources = vec![
+            Source::of_rooms(vec![part_of(expired(warm("urn:r:1", "temperature", 35)))]),
+            Source::of_rooms(vec![part_of(warm("urn:r:1", "humidity", 60))]).auxiliary(),
+        ];
+        one_room(Vec::new(), Sources::from(sources))
+    };
+    assert_selected(held_expired, "room{humidity}>50", &[]).await;
 }
 
 /// Clause 4.5.5.3: an instance whose `expiresAt` has passed "shall be discarded,
@@ -993,31 +906,44 @@ async fn an_auxiliary_source_passed_over_adds_to_an_entity_found_to_exist_later(
     );
 }
 
-/// The target `id` of `types`, asked for by all of them but for the first
-/// `asked_by`.
-fn asked_for(id: &str, types: &[&str], asked_by: usize) -> SplitTarget {
+/// The target `id` of `types`, with what it was `asked` for before.
+fn target(id: &str, types: &[&str], asked: Vec<AskedPart>) -> SplitTarget {
     let types: Vec<EntityTypeName> = types
         .iter()
         .map(|name| format!("https://example.com/{name}").parse().expect("a type"))
         .collect();
     SplitTarget {
         id: id.parse().expect("an identifier"),
-        gained: types.iter().skip(asked_by).cloned().collect(),
         types,
         holders: TargetHolders::Sources,
-        answered: Vec::new(),
+        asked,
     }
+}
+
+/// What the sources of `sources` were asked of Room 1, known as a Room, and answered.
+async fn asked_of_room_1(sources: &Sources) -> Vec<AskedPart> {
+    let room = target("urn:r:1", &["Room"], Vec::new());
+    let answered = sources.fetch_parts(&[&room], TargetReader::Filter).await.expect("the sources answer");
+    sources.sent.lock().expect("the log is not poisoned").clear();
+    answered.parts
 }
 
 /// The parts `source` holds of `targets`, each asked for by the types beside it, by
 /// the identifier and the Attributes of each.
 async fn parts_of(source: &Source, targets: &[(&str, &[&str])]) -> Vec<(String, Vec<String>)> {
-    let targets: Vec<SplitTarget> = targets.iter().map(|(id, types)| asked_for(id, types, 0)).collect();
-    let answered = Sources::from(vec![source.clone()]).fetch_parts(&targets).await.expect("the source answers");
-    let mut parts: Vec<(String, Vec<String>)> = answered
-        .answers
+    let mut targets: Vec<SplitTarget> = targets.iter().map(|(id, types)| target(id, types, Vec::new())).collect();
+    let answered = Sources::from(vec![source.clone()])
+        .fetch_parts(&targets.iter().collect::<Vec<_>>(), TargetReader::Filter)
+        .await
+        .expect("the source answers");
+    for asked in answered.parts {
+        let of = targets.iter_mut().find(|target| target.id == asked.id).expect("a target");
+        of.asked.push(asked);
+    }
+    let mut parts: Vec<(String, Vec<String>)> = targets
         .iter()
-        .flat_map(|answer| &answer.entities)
+        .flat_map(SplitTarget::parts)
+        .filter_map(|asked| asked.state.as_ref())
         .map(|part| {
             let mut names: Vec<String> = part.state.attributes().names().map(ToString::to_string).collect();
             names.sort_unstable();
@@ -1106,8 +1032,11 @@ async fn a_target_gets_beside_others_what_it_gets_alone() {
 #[tokio::test]
 async fn a_source_asked_for_an_entity_before_is_asked_for_the_others_beside_it() {
     let sources = Sources::from(vec![Source::of_rooms(Vec::new()), Source::of("Hall", Vec::new())]);
-    let targets = [asked_for("urn:r:1", &["Room", "Hall"], 1), asked_for("urn:r:3", &["Room"], 0)];
-    sources.fetch_parts(&targets).await.expect("the sources answer");
+    let targets = [
+        &target("urn:r:1", &["Room", "Hall"], asked_of_room_1(&sources).await),
+        &target("urn:r:3", &["Room"], Vec::new()),
+    ];
+    sources.fetch_parts(&targets, TargetReader::Filter).await.expect("the sources answer");
     let sent = sources.sent.lock().expect("the log is not poisoned").clone();
     let of = |source: usize, id: &str, kind: &str| SentRequest {
         source,
@@ -1138,8 +1067,41 @@ async fn two_blocks_of_one_request_stay_one_where_an_entity_was_asked_for_by_one
         ..Source::of_rooms(vec![part("urn:r:1", "Hall", &[("humidity", property(60))])])
     };
     let sources = Sources::from(vec![source]);
-    let targets = [asked_for("urn:r:1", &["Room", "Hall"], 1), asked_for("urn:r:3", &["Room"], 0)];
-    let answered = sources.fetch_parts(&targets).await.expect("the source answers");
-    pretty_assertions::assert_eq!(answered.answers.iter().map(|answer| answer.entities.len()).sum::<usize>(), 1);
+    let targets = [
+        &target("urn:r:1", &["Room", "Hall"], asked_of_room_1(&sources).await),
+        &target("urn:r:3", &["Room"], Vec::new()),
+    ];
+    let answered = sources.fetch_parts(&targets, TargetReader::Filter).await.expect("the source answers");
+    pretty_assertions::assert_eq!(answered.parts.iter().filter(|asked| targets[0].owns(asked)).count(), 1);
     pretty_assertions::assert_eq!(sources.sent.lock().expect("the log is not poisoned").len(), 1);
+}
+
+/// The first block was answered with a part of Room 1 as a Room. It is a Hall too by
+/// now, which only the second registers it as, and beside Room 3 the two are one
+/// request. What the source says to that is about the second block as well: it is not
+/// asked for Room 1 by it again.
+#[tokio::test]
+async fn a_request_shared_with_a_block_that_gave_a_part_is_an_answer_to_the_other() {
+    let block = |entities: Value| sonic_rs::from_value(&json!({"entities": entities})).expect("a registration block");
+    let (room, hall) = ("https://example.com/Room", "https://example.com/Hall");
+    let blocks: Vec<RegistrationInfo> = vec![
+        block(json!([{"type": room}, {"type": hall, "id": "urn:r:3"}])),
+        block(json!([{"type": hall}, {"type": room, "id": "urn:r:3"}])),
+    ];
+    for silent in [Vec::new(), vec![2]] {
+        let source = Source {
+            blocks: blocks.clone(),
+            silent,
+            ..Source::of_rooms(vec![part("urn:r:1", "Room", &[("humidity", property(60))])])
+        };
+        let sources = Sources::from(vec![source]);
+        let first = asked_of_room_1(&sources).await;
+        let mut both = target("urn:r:1", &["Room", "Hall"], first);
+        let other = target("urn:r:3", &["Room"], Vec::new());
+        let answered = sources.fetch_parts(&[&both, &other], TargetReader::Filter).await.expect("the source answers");
+        pretty_assertions::assert_eq!(sources.sent.lock().expect("the log is not poisoned").len(), 1);
+        both.asked.extend(answered.parts.into_iter().filter(|asked| asked.id == both.id));
+        let registration = "urn:csr:0".parse().expect("an identifier");
+        assert!(blocks.iter().all(|block| !both.is_due_at(&registration, block)), "asked for by both blocks");
+    }
 }

@@ -2,9 +2,8 @@
 
 use crate::{
     answer_body::AnswerBody,
-    asked_source::AskedSource,
     error::FederationError,
-    linked_pages::LinkedPages,
+    matched_sources::MatchedSources,
     partial_page::{PartialPage, nearest_range_end, says_where_it_stops},
     remote_effect::RemoteEffect,
     source_continuation::SourceContinuation,
@@ -67,6 +66,9 @@ pub enum TransportFailure {
     /// Names (clauses 4.3.6.6 and 6.3.6).
     #[error("the context source's answer could not be read: {0}")]
     Unreadable(Arc<FederationError>),
+    /// Another request of the reading got no response for the registration, and stands for this one.
+    #[error("the context source did not respond to another request")]
+    PassedOver,
 }
 
 impl TransportFailure {
@@ -92,7 +94,9 @@ impl TransportFailure {
     pub fn remote_effect(&self) -> RemoteEffect {
         match self {
             TransportFailure::Undelivered(error) if error.is_connect() => RemoteEffect::Untouched,
-            TransportFailure::CoolingDown { .. } | TransportFailure::Unprepared(_) | TransportFailure::Refused(_) => RemoteEffect::Untouched,
+            TransportFailure::CoolingDown { .. } | TransportFailure::Unprepared(_) | TransportFailure::Refused(_) | TransportFailure::PassedOver => {
+                RemoteEffect::Untouched
+            }
             TransportFailure::TimedOut { .. } | TransportFailure::Undelivered(_) | TransportFailure::Unreadable(_) => RemoteEffect::Possible,
         }
     }
@@ -253,36 +257,6 @@ impl ForwardedTemporalEntities {
     }
 }
 
-/// What a forwarded read learnt about the registrations it selected, beyond
-/// the entities they returned.
-///
-/// Table 6.4.3.2-3 lets a source's 501 stand for the operation when that source
-/// alone holds the data, which is a fact about the selection rather than about
-/// any one answer.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct MatchedSources {
-    /// How many registrations matched and were (or would have been) contacted.
-    pub registrations: usize,
-    /// The error status of the one exclusive or redirect registration that
-    /// holds all the data, when it declined the request in a way Table
-    /// 6.4.3.2-3 lets the broker relay: a 501 for an unsupported representation.
-    pub single_source_status: Option<u16>,
-    /// The registrations whose source refused a read it was sent: with 400, or
-    /// with an error status the read acts on.
-    pub refusing: Vec<Identifier>,
-    /// The registrations whose source failed a read it was sent: it answered
-    /// another error status, or not at all.
-    pub failing: Vec<Identifier>,
-    /// The sources of a temporal read, one for each registration sent it.
-    pub asked: Vec<AskedSource>,
-    /// The next pages the sources of a temporal read of one explicit page named.
-    pub linked: LinkedPages,
-    /// The places among the results of the answers that hold the history of the
-    /// entities the query selects without its filters, which leave out instances of
-    /// the Attributes they name: the reader narrows each of them as its source would.
-    pub unfiltered: Vec<usize>,
-}
-
 /// The result of forwarding a read: what each registration answered, and what
 /// the selection of registrations itself says.
 #[derive(Debug)]
@@ -374,7 +348,11 @@ impl ForwardedWriteResult {
             ForwardedWriteOutcome::Completed { status, .. } | ForwardedWriteOutcome::RemoteHttpFailure { status, .. } => *status,
             ForwardedWriteOutcome::Transport(TransportFailure::TimedOut { .. } | TransportFailure::CoolingDown { .. }) => 504,
             ForwardedWriteOutcome::Transport(
-                TransportFailure::Unprepared(_) | TransportFailure::Undelivered(_) | TransportFailure::Refused(_) | TransportFailure::Unreadable(_),
+                TransportFailure::Unprepared(_)
+                | TransportFailure::Undelivered(_)
+                | TransportFailure::Refused(_)
+                | TransportFailure::Unreadable(_)
+                | TransportFailure::PassedOver,
             ) => 502,
             ForwardedWriteOutcome::LoopDetected => 508,
             ForwardedWriteOutcome::NotAdvertised => 409,

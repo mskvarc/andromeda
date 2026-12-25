@@ -53,7 +53,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_delivery::{dispatch::TransportDispatcher, http::config::HttpTransportConfig, mqtt::config::MqttPoolConfig};
 use andromeda_entity::{
     configured_policy::{filter_complexity_limits, geometry_census_limits},
-    query::EntityQueryService,
+    query::{EntityQueryService, remote_linked::RemoteLinkedEntitySource},
     spatial_acceleration::SpatialAcceleration,
 };
 use andromeda_federation::{FederationService, local_source::LocalSource};
@@ -120,6 +120,9 @@ pub(crate) struct SceneSpec {
     pub(crate) subscription_members: Value,
     /// The entities the broker holds.
     pub(crate) held: Vec<EntityState>,
+    /// Where the broker reads the linked entities of a join it does not hold, absent
+    /// for nowhere.
+    pub(crate) linked_source: Option<Arc<dyn RemoteLinkedEntitySource>>,
     /// The registrations a retrieval of a split entity finds holders through.
     pub(crate) registrations: Vec<ContextSourceRegistration>,
     /// The `information` of the registration of the source that sends the
@@ -230,15 +233,16 @@ fn federation_over(store: &Arc<ScriptedRegistrations>, split_default: SplitEntit
     .expect("the federation service builds")
 }
 
-/// The entity queries over what is `held` locally.
-fn entity_query_over(held: Arc<HeldEntities>) -> EntityQueryService {
+/// The entity queries over what is `held` locally, the linked entities it lacks read
+/// from `linked_source`.
+fn entity_query_over(held: Arc<HeldEntities>, linked_source: Option<Arc<dyn RemoteLinkedEntitySource>>) -> EntityQueryService {
     EntityQueryService::builder()
         .retrieved_entities(held.clone())
         .query_store(held)
         .engine(offline_engine())
         .spatial(SpatialAcceleration::StoreVerified)
         .tenant(TenantRef::UnnamedDefault)
-        .remote_linked(None)
+        .remote_linked(linked_source)
         .geo_admission(GeoQueryAdmission::new(
             geometry_census_limits(&RequestLimitsConfig::default()),
             NearDistanceBand::Refused,
@@ -254,6 +258,7 @@ impl ReassemblyScene {
         let SceneSpec {
             subscription_members,
             held,
+            linked_source,
             registrations,
             sender_information,
             registration_failures,
@@ -301,7 +306,7 @@ impl ReassemblyScene {
         let held = Arc::new(HeldEntities::new(held));
         let store = Arc::new(ScriptedRegistrations::new(registrations, sender_of(&sender_information), registration_failures));
         let federation = federation_over(&store, split_default.unwrap_or(SplitEntitiesDefault::Complete));
-        let entity_query = entity_query_over(held);
+        let entity_query = entity_query_over(held, linked_source);
         let steps = Arc::new(DetachedSteps::new(patience.unwrap_or(LONGER_THAN_ANY_TEST)));
         let left_copy_waits = Arc::new(HeldMoment::default());
         let service = SubscriptionForwardingService::builder()

@@ -26,9 +26,14 @@ pub struct TargetListing<'l> {
     pub chain: &'l [&'l AttributeIri],
     /// Which of the entities named are listed, by who holds them.
     pub holders: ListedHolders<'l>,
-    /// The types no context source is registered for, or for some entities
-    /// alone: a target of these alone is left out unless `holders` lists it.
+    /// The types no context source that holds entities of its own is registered for,
+    /// or for some entities alone: a target of these alone that the store does not hold
+    /// is left out unless `holders` lists it.
     pub uncovered: &'l [EntityTypeName],
+    /// Those of them no auxiliary source is registered for either, or for some
+    /// entities alone: one of these alone that the store holds a part of is left out
+    /// unless `holders` lists it.
+    pub unsupplemented: &'l [EntityTypeName],
     /// The object the page starts at, `None` for the first page.
     pub from: Option<&'l Uri>,
 }

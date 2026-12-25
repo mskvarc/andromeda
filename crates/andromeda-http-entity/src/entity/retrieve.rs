@@ -213,9 +213,12 @@ pub(crate) async fn get(
         contained_by: params.contained_by.as_deref(),
         sys_attrs,
         list: request_projection.list(),
+        // A retrieval has no `splitEntities` of its own, so the default of the
+        // deployment applies, except where only the local scope is read.
+        holding: service.linked_holding(is_local.then_some(false)),
         carried: &carried,
     };
-    let mut resolved = ResolvedJoin::prepare(service, &target, from_ref(&entity), &context, &request)
+    let mut resolved = ResolvedJoin::prepare(service, &target, from_ref(&entity), &context, &request, None)
         .await
         .with_entity_instance(&uri)?;
     // Clause 6.3.17: a Linked Entity the join could not reach leaves the body

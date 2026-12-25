@@ -70,6 +70,7 @@ use crate::{
     entity_relations::EntityRelations,
     nearest_matches::{NearestWalk, nearest_matches},
     page_shape::{carried_on_rows, keyed_terms},
+    passed_over_planning::passed_over_planning,
     selector_predicate::search_row_types,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -115,7 +116,8 @@ pub const MATCHED_COLUMN: &str = "matched";
 /// metres; `NULL` when it kept none.
 pub const FARTHEST_COLUMN: &str = "farthest";
 
-/// How the read is planned.
+/// How the read is planned where its `q` passes over no linked entity
+/// ([`passed_over_planning`]).
 const HORIZON_PLANNING: StatementPlanning = StatementPlanning::GenericSerial;
 
 /// The location rows the read walks nearest first.
@@ -225,7 +227,8 @@ pub fn horizon_read(
         Some(keys) => Some(scalar_subquery(census_count(&keys, schema.as_ref())).gt(whole_sort_bound(need))),
         None => None,
     };
-    let reading = ReferenceReading::under(HORIZON_PLANNING);
+    let planning = passed_over_planning(HORIZON_PLANNING, &query.selection);
+    let reading = ReferenceReading::under(planning);
     let nearest = EntityRowRefs::aliased(schema.clone(), Nearest, NearestSearch)
         .located_by(Nearest)
         .standing_at(standing);
@@ -255,7 +258,7 @@ pub fn horizon_read(
     };
     Ok(Some(HorizonRead {
         select: nearest_matches(walk, need),
-        planning: HORIZON_PLANNING,
+        planning,
         need,
     }))
 }

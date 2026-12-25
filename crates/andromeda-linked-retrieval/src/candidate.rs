@@ -22,8 +22,8 @@ pub fn candidates_of<'e>(edges: impl IntoIterator<Item = &'e LinkedEdge>, visite
     for edge in edges.into_iter().filter(|edge| !visited.contains(&edge.target)) {
         candidates
             .entry(&edge.target)
-            .and_modify(|eligibility| *eligibility = eligibility.either(edge.eligibility))
-            .or_insert(edge.eligibility);
+            .and_modify(|eligibility| *eligibility = eligibility.either(edge.eligibility()))
+            .or_insert_with(|| edge.eligibility());
     }
     candidates
         .into_iter()
@@ -38,9 +38,10 @@ pub fn candidates_of<'e>(edges: impl IntoIterator<Item = &'e LinkedEdge>, visite
 mod tests {
     use crate::{
         candidate::{LinkedCandidate, candidates_of},
-        edge::{LinkedEdge, RemoteEligibility},
+        edge::{DeclaredTypes, LinkedEdge, RemoteEligibility},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_ngsi_ld_model::attribute::one_or_many::OneOrMany;
     use indexmap::IndexSet;
     use pretty_assertions::assert_eq;
 
@@ -53,7 +54,10 @@ mod tests {
             from: id("A"),
             attribute: "linksTo".parse().expect("valid attribute name"),
             target: id(target),
-            eligibility,
+            declared: match eligibility {
+                RemoteEligibility::Eligible => DeclaredTypes::of(Some(&OneOrMany::One("Thing".parse().expect("a term")))),
+                RemoteEligibility::LocalOnly => DeclaredTypes::default(),
+            },
         }
     }
 

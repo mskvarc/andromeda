@@ -97,6 +97,7 @@ impl PeriodicPayload<'_> {
             Some(_) => {
                 let join = NotificationJoin {
                     target: self.target,
+                    holding: self.entity_query.linked_holding(sub.delivery.split_entities_in_force()),
                     join_level: sub.notification.effective_join_level(),
                     sys_attrs,
                     context: &context,

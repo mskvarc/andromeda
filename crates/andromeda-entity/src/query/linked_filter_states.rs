@@ -143,7 +143,8 @@ impl EntityQueryService {
                 }
             }
             if asks_sources {
-                let unheld = named_targets(pending.iter().filter(|step| !gathered.linked.holds(step.id())), |_| None);
+                let unheld = pending.iter().filter(|step| !gathered.linked.holds(step.id())).map(PendingStep::target);
+                let unheld = named_targets(unheld, |_| None);
                 let covered = self.covered_targets(unheld).await?;
                 let resolved = self.fetch_targets(&asked.admit(covered), asked.len()).await?;
                 for received in resolved.entities {

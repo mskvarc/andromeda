@@ -32,14 +32,38 @@ pub const TARGET_ID_COLUMN: &str = "id";
 pub struct TargetPage<'p> {
     /// Which of the entities named are listed, by who holds them.
     pub holders: ListedHolders<'p>,
-    /// The keys of the types no context source is registered for, or for some
-    /// entities alone: a target of these alone is left out unless `holders`
-    /// lists it.
+    /// The keys of the types no context source that holds entities of its own is
+    /// registered for, or for some entities alone: a target of these alone that the
+    /// store does not hold is left out unless `holders` lists it.
     pub uncovered: &'p [i32],
+    /// The keys of those of them no auxiliary source is registered for either, or for
+    /// some entities alone: one of these alone that the store holds is left out unless
+    /// `holders` lists it.
+    pub unsupplemented: &'p [i32],
     /// The object the page starts at, `None` for the first.
     pub from: Option<&'p str>,
     /// The most rows it reads.
     pub at_most: u32,
+}
+
+impl TargetPage<'_> {
+    /// Whether the statement compares the entities named with identifiers one by one:
+    /// with those a Relationship is not read on, or those listed whatever their types.
+    #[must_use]
+    pub fn names_entities(&self) -> bool {
+        match self.holders {
+            ListedHolders::SourcesAlone => false,
+            ListedHolders::Identified { .. } => true,
+            ListedHolders::EveryHolder {
+                passed_over,
+                registered,
+                supplemented,
+            } => {
+                let by_identifier = || !registered.ids.is_empty() || !supplemented.ids.is_empty();
+                passed_over.iter().any(Option::is_some) || !self.uncovered.is_empty() && by_identifier()
+            }
+        }
+    }
 }
 
 /// `SELECT DISTINCT "id", "object_type_keys"`: the entities the last
@@ -74,19 +98,29 @@ pub fn linked_targets(selected: SelectStatement, chain: &[AttributeNameKey], row
                 select.and_where(array_contained_by_keys(declared(), page.uncovered).not());
             }
         }
-        ListedHolders::EveryHolder { registered, .. } => {
-            let stored = hop.join_standing_types(&mut select, rows);
-            select
-                .expr_as(stored.clone(), EntitySearch::EntityTypeNameKeys) // clone: the types are returned and tested
-                .cond_where(Condition::any().add(declared().is_not_null()).add(stored.clone().is_not_null())); // clone: the types are tested twice
+        ListedHolders::EveryHolder { registered, supplemented, .. } => {
+            let stored = select_stored_types(&mut select, &hop, rows);
             if !page.uncovered.is_empty() {
                 // A comparison with a NULL array holds for no row, so the types a
                 // row lacks list nothing.
                 let further = Condition::any()
                     .add(array_contained_by_keys(declared(), page.uncovered).not())
-                    .add(array_contained_by_keys(stored, page.uncovered).not());
-                select.cond_where(registered_among(&object, registered).fold(further, Condition::add));
+                    .add(array_contained_by_keys(stored.clone(), page.unsupplemented).not()); // clone: the types are tested twice
+                let further = registered_among(&object, registered).fold(further, Condition::add);
+                let is_supplemented =
+                    (page.unsupplemented.len() < page.uncovered.len()).then(|| array_contained_by_keys(declared(), page.unsupplemented).not());
+                let supplements: Vec<SimpleExpr> = is_supplemented.into_iter().chain(registered_among(&object, supplemented)).collect();
+                select.cond_where(if supplements.is_empty() {
+                    further
+                } else {
+                    let added_to = supplements.into_iter().fold(Condition::any(), Condition::add);
+                    further.add(Condition::all().add(stored.is_not_null()).add(added_to))
+                });
             }
+        }
+        ListedHolders::Identified { ids, .. } => {
+            select_stored_types(&mut select, &hop, rows);
+            select.and_where(named_by(&object, ids));
         }
     }
     if let Some(from) = page.from {
@@ -96,7 +130,7 @@ pub fn linked_targets(selected: SelectStatement, chain: &[AttributeNameKey], row
         ListedHolders::SourcesAlone => {
             select.and_where(Expr::exists(hop.standing_entity(object, rows)).not());
         }
-        ListedHolders::EveryHolder { .. } => {}
+        ListedHolders::EveryHolder { .. } | ListedHolders::Identified { .. } => {}
     }
     select
         .order_by(Alias::new(TARGET_ID_COLUMN), Order::Asc)
@@ -105,11 +139,27 @@ pub fn linked_targets(selected: SelectStatement, chain: &[AttributeNameKey], row
     Some(select)
 }
 
+/// Have `select`, the read of what `hop` names, yield the keys of the types the store
+/// holds each entity of, and leave out one it holds nothing of that no instance declares
+/// a type of. Answers the keys.
+fn select_stored_types(select: &mut SelectStatement, hop: &LinkedHop, rows: &EntityRowRefs) -> SimpleExpr {
+    let stored = hop.join_standing_types(select, rows);
+    let declared = Expr::col((hop.instances(), CurrentAttributes::ObjectTypeKeys));
+    select
+        .expr_as(stored.clone(), EntitySearch::EntityTypeNameKeys) // clone: the types are returned and tested
+        .cond_where(Condition::any().add(declared.is_not_null()).add(stored.clone().is_not_null())); // clone: the types are tested twice
+    stored
+}
+
+/// Whether `object` names one of `ids`.
+fn named_by(object: &SimpleExpr, ids: &[Identifier]) -> SimpleExpr {
+    is_any_of(object.clone(), ids.iter().map(Identifier::to_string)) // clone: every test reads the object
+}
+
 /// The tests of whether `object` names an entity `registered` identifies, any of
 /// which is enough; none where it identifies none.
 fn registered_among<'r>(object: &'r SimpleExpr, registered: &'r RegisteredIdentifiers) -> impl Iterator<Item = SimpleExpr> + 'r {
-    let ids = &registered.ids;
-    let named = (!ids.is_empty()).then(|| is_any_of(object.clone(), ids.iter().map(Identifier::to_string))); // clone: every test reads the object
+    let named = (!registered.ids.is_empty()).then(|| named_by(object, &registered.ids));
     let matching = registered
         .patterns
         .iter()
@@ -122,7 +172,7 @@ fn registered_among<'r>(object: &'r SimpleExpr, registered: &'r RegisteredIdenti
 fn passed_over_after(holders: ListedHolders<'_>, crossed: usize) -> Option<&SourceHeldTargets> {
     match holders {
         ListedHolders::SourcesAlone => None,
-        ListedHolders::EveryHolder { passed_over, .. } => passed_over.get(crossed).copied().flatten(),
+        ListedHolders::EveryHolder { passed_over, .. } | ListedHolders::Identified { passed_over, .. } => passed_over.get(crossed).copied().flatten(),
     }
 }
 
@@ -158,6 +208,7 @@ mod tests {
             TargetPage {
                 holders: ListedHolders::SourcesAlone,
                 uncovered: &[],
+                unsupplemented: &[],
                 from: None,
                 at_most: 11,
             },
@@ -199,6 +250,7 @@ mod tests {
         let page = TargetPage {
             holders: ListedHolders::SourcesAlone,
             uncovered: &[417, 418],
+            unsupplemented: &[],
             from: Some("urn:ngsi-ld:Room:7"),
             at_most: 11,
         };
@@ -216,8 +268,10 @@ mod tests {
             holders: ListedHolders::EveryHolder {
                 passed_over: &[],
                 registered: &RegisteredIdentifiers::default(),
+                supplemented: &RegisteredIdentifiers::default(),
             },
             uncovered: &[],
+            unsupplemented: &[],
             from: None,
             at_most: 11,
         };
@@ -236,8 +290,10 @@ mod tests {
             holders: ListedHolders::EveryHolder {
                 passed_over: &[assembled.as_ref()],
                 registered: &RegisteredIdentifiers::default(),
+                supplemented: &RegisteredIdentifiers::default(),
             },
             uncovered: &[417, 418],
+            unsupplemented: &[417, 418],
             from: Some("urn:ngsi-ld:Floor:7"),
             at_most: 11,
         };
@@ -261,13 +317,62 @@ mod tests {
             holders: ListedHolders::EveryHolder {
                 passed_over: &[],
                 registered: &registered,
+                supplemented: &RegisteredIdentifiers::default(),
             },
             uncovered: &[417],
+            unsupplemented: &[417],
             from: Some("urn:ngsi-ld:Room:5"),
             at_most: 11,
         };
         assert_statement_snapshot!(
             "linked-target-a-later-page-lists-the-registered-entities-of-a-type-left-out",
+            page_of(&[34], page).expect("a chain of one")
+        );
+    }
+
+    /// What a chain says of entities known already is read of these alone, by every type,
+    /// and through none of those assembled before.
+    #[test]
+    fn a_listing_of_identified_entities_reads_no_other() {
+        let assembled = SourceHeldTargets::new(["urn:ngsi-ld:Room:1"].map(|id| id.parse().expect("an identifier")));
+        let page = TargetPage {
+            holders: ListedHolders::Identified {
+                passed_over: &[assembled.as_ref()],
+                ids: &["urn:ngsi-ld:Floor:7", "urn:ngsi-ld:Floor:9"].map(|id| id.parse().expect("an identifier")),
+            },
+            uncovered: &[],
+            unsupplemented: &[],
+            from: Some("urn:ngsi-ld:Floor:8"),
+            at_most: 11,
+        };
+        assert_statement_snapshot!(
+            "linked-target-a-listing-of-identified-entities-reads-no-other",
+            page_of(&[34, 26], page).expect("a chain of two")
+        );
+    }
+
+    /// Clause 4.3.6.2: an auxiliary source adds to an entity that exists. A type it
+    /// alone is registered for, 418 here for every entity and 417 for one of them, is
+    /// left out of what the store does not hold, and lists what it does.
+    #[test]
+    fn a_later_page_lists_what_an_auxiliary_source_adds_to_where_the_store_holds_it() {
+        let supplemented = RegisteredIdentifiers {
+            ids: vec!["urn:ngsi-ld:Room:7".parse().expect("an identifier")],
+            patterns: Vec::new(),
+        };
+        let page = TargetPage {
+            holders: ListedHolders::EveryHolder {
+                passed_over: &[],
+                registered: &RegisteredIdentifiers::default(),
+                supplemented: &supplemented,
+            },
+            uncovered: &[417, 418],
+            unsupplemented: &[417],
+            from: Some("urn:ngsi-ld:Room:5"),
+            at_most: 11,
+        };
+        assert_statement_snapshot!(
+            "linked-target-a-later-page-lists-what-an-auxiliary-source-adds-to-where-the-store-holds-it",
             page_of(&[34], page).expect("a chain of one")
         );
     }

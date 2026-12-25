@@ -33,10 +33,12 @@ pub(crate) fn narrow_state(state: &mut EntityState, list: ListInForce<'_>) {
     }
 }
 
-/// Whether any attribute of `state` still has an instance standing at `now`
-/// (clause 4.22): the attributes the compacted entity will carry.
-pub(crate) fn keeps_a_standing_attribute(state: &EntityState, now: DateTime<Utc>) -> bool {
-    state.attributes().names().any(|name| state.attribute_stands(name.as_str(), now))
+/// Whether any attribute of `state` that `list` returns still has an instance
+/// standing at `now` (clause 4.22): the attributes the compacted entity will carry.
+pub(crate) fn keeps_a_standing_attribute(state: &EntityState, list: ListInForce<'_>, now: DateTime<Utc>) -> bool {
+    let expanded = AttributeIriIndex::default();
+    let mut names = state.attributes().names();
+    names.any(|name| list.returns_attribute(name.as_str(), &expanded) && state.attribute_stands(name.as_str(), now))
 }
 
 #[cfg(test)]
@@ -178,7 +180,7 @@ mod tests {
         let state = EntityState::from_slice(&sonic_rs::to_vec(&document).expect("JSON")).expect("a stored state");
         let before = "2029-12-31T00:00:00Z".parse::<NgsiLdDateTime>().expect("instant").get();
         let after = "2030-01-01T00:00:00Z".parse::<NgsiLdDateTime>().expect("instant").get();
-        assert!(keeps_a_standing_attribute(&state, before));
-        assert!(!keeps_a_standing_attribute(&state, after));
+        assert!(keeps_a_standing_attribute(&state, ListInForce::Unrestricted, before));
+        assert!(!keeps_a_standing_attribute(&state, ListInForce::Unrestricted, after));
     }
 }

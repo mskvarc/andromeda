@@ -4,6 +4,10 @@
 /// The list a query answers its merged Entities by (clauses 4.21, 5.7.2.4
 /// and 5.7.2.5).
 pub mod answer_list;
+/// What a source answered of a linked entity beside others, over the tenant of the
+/// hop tests.
+#[cfg(test)]
+mod answered_parts_tests;
 /// The whole Entities a request has asked the context sources for.
 pub(crate) mod asked_targets;
 /// The hops of a filter over linked entities held in parts.
@@ -15,18 +19,23 @@ pub mod attribute_expansion;
 pub mod attribute_projection;
 /// Compiling request parameters into a [`CompiledEntityQuery`].
 pub mod compilation;
-/// Where the Core reads and notifications read their Linked Entities from
-/// (clause 4.5.23).
-pub mod core_linked_source;
+/// Where a join reads whole Linked Entities from (clause 4.5.23).
+pub(crate) mod core_linked_source;
 /// The whole Entities a hop names that a context source is registered for.
 pub(crate) mod covered_targets;
 /// Narrowing an entity's attribute instances by `datasetId`.
 pub mod dataset_filter;
+/// Both ways to decide a filter over split entities, for the tests.
+#[cfg(test)]
+pub(crate) mod decided_filter_fixture;
 /// The filters `splitEntities` holds back, decided on the merged entities
 /// (clause 5.7.2.4).
 pub mod deferred_filters;
 /// Locally held entities as versions to merge, and merged versions compacted.
 pub mod entity_versions;
+/// Expanded entities the tests over split linked entities hold.
+#[cfg(test)]
+pub(crate) mod expanded_fixture;
 /// Merging locally held entities with those a context source returned.
 pub mod forwarded_merge;
 /// The tenant the tests following the hops of a filter are built on.
@@ -38,14 +47,21 @@ pub(crate) mod known_targets;
 /// Gathering the entity states the hops of an in-memory filter cross into
 /// (clause 4.9).
 pub mod linked_filter_states;
+/// The Linked Entities a join reaches (clause 4.5.23).
+pub mod linked_graph;
 /// The query a read of the entities this broker holds runs (clause 5.7.2.4).
 pub mod local_read;
 /// The Linked Entities a subscription's `join` reaches from the entities of
 /// one notification (clause 4.5.23).
 pub mod notification_join;
+/// A context source holding a part of one entity, for the tests of a join.
+#[cfg(feature = "test-support")]
+pub mod one_part_source;
 /// Reading one page of an entity query: its heads, then the Entities of the
 /// heads kept.
 pub mod page_read;
+/// The hops of a filter that left types out of their listing, for the join after it.
+pub(crate) mod partly_listed_hops;
 /// The objects the hops of a filter name, each still to be read.
 pub(crate) mod pending_step;
 /// Continuing a page cut from a prefix of the spatial index's candidates
@@ -89,6 +105,11 @@ pub(crate) mod split_filter_states;
 /// Following the hops of a stored query to the split Entities context sources
 /// hold a part of.
 pub(crate) mod split_hops;
+/// Where a join reads split Linked Entities from (clauses 4.3.6.7 and 4.5.23).
+pub(crate) mod split_linked_source;
+/// The join of split Linked Entities, over the tenant of the hop tests.
+#[cfg(test)]
+mod split_linked_source_tests;
 /// Listing the split Entities a hop of a stored query names.
 pub(crate) mod split_listing;
 /// Narrowing a stored state to what a read selected, before compaction.

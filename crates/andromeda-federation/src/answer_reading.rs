@@ -6,7 +6,7 @@ use crate::{
     FederationService,
     dropped_entities::DroppedEntities,
     entity_reading::EntityReading,
-    outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedEntities, ForwardedResponse},
+    outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedEntities, ForwardedResponse, TransportFailure},
     read_fan_out::LinkedAnswer,
     source_answer_failure::SourceAnswerFailure,
     source_walk::{ReadPage, WalkedAnswer},
@@ -156,8 +156,12 @@ pub(crate) fn received_answer(registration: &ContextSourceRegistration, outcome:
                 .flatten(),
         ),
         other @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
+            // The request that got no response is logged, and not each one it stands for.
+            let passed_over = matches!(other, ForwardGetOutcome::Transport(TransportFailure::PassedOver));
             ReadPage::empty(other.warning(&registration.id).and_then(|warning| {
-                warn!("Forwarding to context source {} failed: {}", registration.id, warning);
+                if !passed_over {
+                    warn!("Forwarding to context source {} failed: {}", registration.id, warning);
+                }
                 answer(Box::new(ContextSpec::none()), Vec::new(), vec![warning], DroppedEntities::default(), None)
             }))
         }
@@ -279,7 +283,8 @@ mod tests {
     use crate::{
         answer_reading::{AnswerDocument, received_answer},
         fixed_registration_store::offline_service,
-        outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedEntities, ForwardedResponse, MatchedSources},
+        matched_sources::MatchedSources,
+        outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedEntities, ForwardedResponse},
         received_fixture::iri,
         source_continuation::SourceContinuation,
     };

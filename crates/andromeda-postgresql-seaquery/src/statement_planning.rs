@@ -35,7 +35,8 @@ pub enum StatementPlanning {
     /// takes another.
     BoundValues,
     /// Planned with its bound values, and run without parallel workers: a
-    /// `UNION ALL` of branches each gated by a one-time filter.
+    /// `UNION ALL` of branches each gated by a one-time filter, or a merge of
+    /// bounded streams whose best access path depends on the values.
     GatedBranches,
     /// Planned once per connection without its values, and run without
     /// parallel workers: a statement each of whose reads takes one access path

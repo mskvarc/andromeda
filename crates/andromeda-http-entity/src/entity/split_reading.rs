@@ -20,6 +20,7 @@ use andromeda_entity::query::{
     local_read::{LocalRead, MemberDatasets},
 };
 use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_linked_retrieval::holding::LinkedHolding;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_query::{
     candidate_filters::CandidateFilters,
@@ -71,6 +72,14 @@ impl SplitReading {
     /// Whether the query runs under `splitEntities`.
     pub(crate) fn is_split(&self) -> bool {
         self.candidates == CandidateFilters::Deferred
+    }
+
+    /// Whether each holder has the Linked Entities of the query's join whole.
+    pub(crate) const fn linked_holding(&self) -> LinkedHolding {
+        match self.candidates {
+            CandidateFilters::Deferred => LinkedHolding::Split,
+            CandidateFilters::Applied => LinkedHolding::Whole,
+        }
     }
 
     /// The local page read of `query`, its terms expanded under `context`

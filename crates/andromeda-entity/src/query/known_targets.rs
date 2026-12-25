@@ -1,94 +1,95 @@
-//! The split Entities a filter has had the context sources asked for, and the
-//! types they are known by (clauses 4.5.23.1 and 5.12).
+//! The split Entities the context sources were asked for on behalf of one answer, and
+//! the types they are known by (clauses 4.5.23.1 and 5.12).
 //!
-//! Several hops may name one entity, and it is asked for once. A registration
-//! is matched by the types of what is asked for (clause 5.12), so a Relationship
-//! declaring the entity of a further one leads to further sources, which it is
-//! asked of then. A type it was declared of stays with it.
+//! Several hops may name one entity, and it is asked for once. A registration is
+//! matched by the types of what is asked for (clause 5.12), so a Relationship
+//! declaring the entity of a further one leads to further sources, which are asked for
+//! it then. A type it was declared of stays with it.
+//!
+//! This is the one record of who was asked for what, by which types, and what came
+//! back. A filter and the join of the same answer read it, so the join asks a source
+//! only for what the filter did not.
 
-use crate::port::target_coverage::{RegisteredTarget, TargetSupply};
-use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+use crate::port::{asked_part::AskedPart, split_target::SplitTarget, target_coverage::RegisteredTarget};
+use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_query::filter::reading::source_held_targets::TargetHolders;
 use indexmap::IndexSet;
 use std::collections::HashMap;
 
-/// The types each target is known by, and those it was asked for by.
+/// Each target, with what the sources were asked of it.
 #[derive(Debug, Default)]
-pub(crate) struct KnownTargets(HashMap<Identifier, KnownTarget>);
+pub(crate) struct KnownTargets(HashMap<Identifier, SplitTarget>);
 
-/// What is known of one target.
-#[derive(Debug)]
-struct KnownTarget {
-    /// The types a source is registered for it by, in the order they were found.
-    types: Vec<EntityTypeName>,
-    /// How many of them, from the first, it was asked for by.
-    asked_by: usize,
-    /// Whether it is asked for.
-    supply: TargetSupply,
-}
-
-impl KnownTarget {
-    /// Whether it is held somewhere and known by a type it was not asked for by.
-    fn is_due(&self) -> bool {
-        self.supply == TargetSupply::Held && self.types.len() > self.asked_by
-    }
-}
-
-/// A target to ask for.
-#[derive(Debug)]
-pub(crate) struct DueTarget {
-    /// The entity.
-    pub(crate) id: Identifier,
-    /// Every type a source is registered for it by.
-    pub(crate) types: Vec<EntityTypeName>,
-    /// Those of them it was not asked for by yet.
-    pub(crate) gained: Vec<EntityTypeName>,
+/// What taking in targets came to.
+#[derive(Debug, Default)]
+pub(crate) struct AdmittedTargets {
+    /// Those to ask for, each once.
+    pub(crate) due: IndexSet<Identifier>,
+    /// Those a part answered before is now one of: it was answered by a type they
+    /// have gained.
+    pub(crate) completed: IndexSet<Identifier>,
 }
 
 impl KnownTargets {
-    /// Take in `targets`, and answer those of them to ask for, taken as asked from
-    /// here on: each, once, that is held somewhere and known by a type it was not
-    /// asked for by. One only auxiliary sources are registered for is kept with its
-    /// types until it is held.
-    pub(crate) fn admit(&mut self, targets: Vec<RegisteredTarget>) -> Vec<DueTarget> {
-        let mut due: IndexSet<Identifier> = IndexSet::with_capacity(targets.len());
-        for RegisteredTarget { target, supply } in targets {
-            let known = self.0.entry(target.id.clone()).or_insert_with(|| KnownTarget {
-                // clone: the entity stays known once it is handed to the sources
+    /// Take in `targets`, `holders_of` saying who may hold one. To ask for are those a
+    /// registration leads to a source from that was not asked for them by one of their
+    /// types.
+    pub(crate) fn admit(&mut self, targets: Vec<RegisteredTarget>, holders_of: impl Fn(&Identifier) -> TargetHolders) -> AdmittedTargets {
+        let mut admitted = AdmittedTargets::default();
+        for RegisteredTarget { target, coverage, .. } in targets {
+            // clone: the map keys the target by the identifier it also keeps
+            let known = self.0.entry(target.id.clone()).or_insert_with(|| SplitTarget {
+                id: target.id.clone(),
                 types: Vec::new(),
-                asked_by: 0,
-                supply,
+                holders: TargetHolders::Sources,
+                asked: Vec::new(),
             });
-            if supply == TargetSupply::Held {
-                known.supply = supply;
-            }
+            let (existed, owned) = (known.exists(), known.parts().count());
+            known.holders = holders_of(&target.id);
             for entity_type in target.types {
                 if !known.types.contains(&entity_type) {
                     known.types.push(entity_type);
                 }
             }
-            if known.is_due() {
-                due.insert(target.id);
+            if known.parts().count() > owned {
+                admitted.completed.insert(target.id.clone()); // clone: the target may be due too
+            }
+            // An auxiliary source is asked for one that exists alone (clause 4.3.6.2), so
+            // one that has come to exist is asked of those any type of it leads to, which
+            // the coverage of the gained type says nothing of.
+            let came_to_exist = !existed && known.exists();
+            if came_to_exist || coverage.leads_on(known) {
+                admitted.due.insert(target.id);
             }
         }
-        due.into_iter().filter_map(|id| self.due(id)).collect()
+        admitted
     }
 
-    /// `id` to ask for by every type it is known by, `None` where nothing is known of
-    /// it.
-    fn due(&mut self, id: Identifier) -> Option<DueTarget> {
-        let known = self.0.get_mut(&id)?;
-        let gained = known.types.iter().skip(known.asked_by).cloned().collect(); // clone: the types stay known once the target is handed to the sources
-        known.asked_by = known.types.len();
-        Some(DueTarget {
-            id,
-            types: known.types.clone(), // clone: the types stay known once the target is handed to the sources
-            gained,
-        })
+    /// The targets `ids` name.
+    pub(crate) fn targets<'k>(&'k self, ids: impl IntoIterator<Item = &'k Identifier>) -> Vec<&'k SplitTarget> {
+        ids.into_iter().filter_map(|id| self.0.get(id)).collect()
     }
 
-    /// How many entities were asked for.
-    pub(crate) fn asked(&self) -> usize {
-        self.0.values().filter(|known| known.asked_by > 0).count()
+    /// Hold `asked` with the target it is about, and answer whether that has a part more.
+    pub(crate) fn hold(&mut self, asked: AskedPart) -> bool {
+        let Some(known) = self.0.get_mut(&asked.id) else {
+            return false;
+        };
+        let owned = known.owns(&asked);
+        known.asked.push(asked);
+        owned && known.exists()
+    }
+
+    /// The parts the sources answered of `id`.
+    pub(crate) fn parts_of(&self, id: &Identifier) -> impl Iterator<Item = &AskedPart> {
+        self.0.get(id).into_iter().flat_map(SplitTarget::parts)
+    }
+
+    /// How many entities the sources were asked for, with those of `due` that are about
+    /// to be.
+    pub(crate) fn asked_with(&self, due: &IndexSet<Identifier>) -> usize {
+        let is_counted = |target: &&SplitTarget| !target.asked.is_empty() || due.contains(&target.id);
+        self.0.values().filter(is_counted).count()
     }
 }
 
@@ -96,48 +97,112 @@ impl KnownTargets {
 mod tests {
     use crate::{
         port::{
+            asked_part::AskedPart,
             linked_target::LinkedTarget,
-            target_coverage::{RegisteredTarget, TargetSupply},
+            target_coverage::{RegisteredSource, RegisteredTarget, TargetCoverage},
         },
-        query::known_targets::KnownTargets,
+        query::{
+            hop_tenant_test_double::{block, received, state},
+            known_targets::{AdmittedTargets, KnownTargets},
+        },
     };
-    use andromeda_ngsi_ld_lexicon::entity_type_name::EntityTypeName;
+    use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
+    use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
     use andromeda_ngsi_ld_query::filter::reading::source_held_targets::TargetHolders;
+    use indexmap::IndexSet;
+    use sonic_rs::json;
+    use std::sync::Arc;
 
-    fn target(id: &str, entity_type: &str) -> RegisteredTarget {
-        RegisteredTarget {
-            target: LinkedTarget {
-                id: id.parse().expect("an identifier"),
-                types: vec![entity_type.parse().expect("a type")],
-                holders: TargetHolders::Sources,
-            },
-            supply: TargetSupply::Held,
+    /// The registration of the source that holds Rooms and Halls.
+    const HOLDER: &str = "urn:csr:holder";
+
+    /// The registration of the auxiliary source of Floors.
+    const AUXILIARY: &str = "urn:csr:auxiliary";
+
+    fn id(value: &str) -> Identifier {
+        value.parse().expect("an identifier")
+    }
+
+    fn types(names: &[&str]) -> Vec<EntityTypeName> {
+        names
+            .iter()
+            .map(|name| format!("https://example.com/{name}").parse().expect("a type"))
+            .collect()
+    }
+
+    /// The entity `target`, declared of `entity_type`.
+    fn declared(target: &str, entity_type: &str) -> RegisteredTarget {
+        let source = |registration: &str, registered: &[&str]| RegisteredSource {
+            registration: id(registration),
+            information: registered.iter().map(|name| block(name)).collect(),
+        };
+        let coverage = Arc::new(TargetCoverage {
+            holding: vec![source(HOLDER, &["Room", "Hall"])],
+            supplementing: vec![source(AUXILIARY, &["Floor"])],
+        });
+        let target = LinkedTarget {
+            id: id(target),
+            types: types(&[entity_type]),
+            holders: TargetHolders::Sources,
+        };
+        coverage.registration_of(target).expect("a source is registered for it")
+    }
+
+    fn admitted(known: &mut KnownTargets, targets: Vec<RegisteredTarget>) -> AdmittedTargets {
+        known.admit(targets, |_| TargetHolders::Sources)
+    }
+
+    /// What the holder answered of `target`, asked for it by the types `named`: the part
+    /// it holds of the type `held`.
+    fn answered(target: &str, named: &[&str], held: Option<&str>) -> AskedPart {
+        AskedPart {
+            id: id(target),
+            registration: id(HOLDER),
+            mode: ForwardingMode::Inclusive,
+            information: Arc::new([block("Room"), block("Hall")]),
+            types: types(named).into(),
+            state: held.map(|held| received(state(&json!([{"@id": target, "@type": [format!("https://example.com/{held}")]}])))),
         }
     }
 
-    /// The targets due once `targets` are taken in, by their identifiers, their
-    /// types and those of them they gained.
-    fn due(known: &mut KnownTargets, targets: Vec<RegisteredTarget>) -> Vec<(String, String, String)> {
-        let written = |types: &[EntityTypeName]| types.iter().map(ToString::to_string).collect::<Vec<_>>().join(" ");
-        let due = known.admit(targets).into_iter();
-        due.map(|due| (due.id.to_string(), written(&due.types), written(&due.gained))).collect()
-    }
-
-    fn entry(id: &str, types: &str, gained: &str) -> (String, String, String) {
-        (id.to_owned(), types.to_owned(), gained.to_owned())
+    fn ids(names: &[&str]) -> IndexSet<Identifier> {
+        names.iter().map(|name| id(name)).collect()
     }
 
     #[test]
-    fn an_entity_is_due_once_under_every_type_and_again_by_a_further_one() {
+    fn an_entity_is_due_once_under_every_type_and_again_by_one_it_was_not_asked_for_by() {
         let mut known = KnownTargets::default();
-        let first = vec![target("urn:r:1", "Room"), target("urn:r:2", "Room"), target("urn:r:1", "Hall")];
-        pretty_assertions::assert_eq!(
-            due(&mut known, first),
-            [entry("urn:r:1", "Room Hall", "Room Hall"), entry("urn:r:2", "Room", "Room")]
-        );
-        pretty_assertions::assert_eq!(due(&mut known, vec![target("urn:r:2", "Room"), target("urn:r:1", "Hall")]), []);
-        pretty_assertions::assert_eq!(due(&mut known, vec![target("urn:r:2", "Hall")]), [entry("urn:r:2", "Room Hall", "Hall")]);
-        pretty_assertions::assert_eq!(known.asked(), 2);
+        let first = vec![declared("urn:r:1", "Room"), declared("urn:r:2", "Room"), declared("urn:r:1", "Hall")];
+        let due = admitted(&mut known, first).due;
+        pretty_assertions::assert_eq!(due, ids(&["urn:r:1", "urn:r:2"]));
+        pretty_assertions::assert_eq!(known.asked_with(&due), 2);
+        pretty_assertions::assert_eq!(known.targets(&due)[0].types, types(&["Room", "Hall"]));
+        assert!(!known.hold(answered("urn:r:1", &["Room", "Hall"], None)));
+        assert!(!known.hold(answered("urn:r:2", &["Room"], None)));
+
+        let again = vec![declared("urn:r:2", "Room"), declared("urn:r:1", "Hall")];
+        pretty_assertions::assert_eq!(admitted(&mut known, again).due, ids(&[]));
+        pretty_assertions::assert_eq!(admitted(&mut known, vec![declared("urn:r:2", "Hall")]).due, ids(&["urn:r:2"]));
+        pretty_assertions::assert_eq!(known.asked_with(&ids(&["urn:r:2"])), 2);
+    }
+
+    /// One request names the types of every entity it asks for, so the source answered
+    /// Room 1 as the Hall another one is. The part is one of it once a Relationship
+    /// declares it a Hall, and nobody is asked again.
+    #[test]
+    fn a_part_counts_once_the_entity_is_declared_of_the_type_it_was_answered_by() {
+        let mut known = KnownTargets::default();
+        admitted(&mut known, vec![declared("urn:r:1", "Room"), declared("urn:r:2", "Hall")]);
+        assert!(!known.hold(answered("urn:r:1", &["Room", "Hall"], Some("Hall"))));
+        pretty_assertions::assert_eq!(known.parts_of(&id("urn:r:1")).count(), 0);
+
+        let AdmittedTargets { due, completed } = admitted(&mut known, vec![declared("urn:r:1", "Hall")]);
+        pretty_assertions::assert_eq!(completed, ids(&["urn:r:1"]));
+        pretty_assertions::assert_eq!(known.parts_of(&id("urn:r:1")).count(), 1);
+        // It has come to exist, so an auxiliary source may add to it.
+        pretty_assertions::assert_eq!(due, ids(&["urn:r:1"]));
+        let again = admitted(&mut known, vec![declared("urn:r:1", "Hall")]);
+        pretty_assertions::assert_eq!((again.due, again.completed), (ids(&[]), ids(&[])));
     }
 
     /// Clause 4.3.6.2: an auxiliary source supplies no missing entity, so one it
@@ -145,15 +210,13 @@ mod tests {
     /// a source that may hold it is.
     #[test]
     fn an_entity_only_auxiliary_sources_are_registered_for_waits_for_a_holder() {
-        let supplemented = || RegisteredTarget {
-            supply: TargetSupply::Supplemented,
-            ..target("urn:r:1", "Hall")
-        };
         let mut known = KnownTargets::default();
-        pretty_assertions::assert_eq!(due(&mut known, vec![supplemented()]), []);
-        pretty_assertions::assert_eq!(known.asked(), 0);
-        pretty_assertions::assert_eq!(due(&mut known, vec![target("urn:r:1", "Room")]), [entry("urn:r:1", "Hall Room", "Hall Room")]);
-        pretty_assertions::assert_eq!(due(&mut known, vec![supplemented()]), []);
-        pretty_assertions::assert_eq!(known.asked(), 1);
+        let due = admitted(&mut known, vec![declared("urn:r:1", "Floor")]).due;
+        pretty_assertions::assert_eq!(due, ids(&[]));
+        pretty_assertions::assert_eq!(known.asked_with(&due), 0);
+        let due = admitted(&mut known, vec![declared("urn:r:1", "Room")]).due;
+        pretty_assertions::assert_eq!(due, ids(&["urn:r:1"]));
+        pretty_assertions::assert_eq!(known.targets(&due)[0].types, types(&["Floor", "Room"]));
+        pretty_assertions::assert_eq!(known.asked_with(&due), 1);
     }
 }

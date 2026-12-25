@@ -19,14 +19,15 @@
 
 use crate::{
     error::EntityError,
-    port::target_coverage::RegisteredTarget,
+    port::{linked_target::LinkedTarget, target_coverage::RegisteredTarget, target_reader::TargetReader},
     query::{
         EntityQueryService,
         covered_targets::StoredQuery,
+        partly_listed_hops::{PartlyListedHop, PartlyListedHops},
         pending_step::{PendingStep, named_targets, steps_out},
         reached_entities::ReachedEntities,
         source_held_hops::{JudgedHop, JudgedHops, admitted_by},
-        split_listing::{LeftOut, ListedChain, ListedHop},
+        split_listing::{LeadingTo, LeftOut, ListedChain, ListedHop},
     },
 };
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -42,7 +43,7 @@ use andromeda_ngsi_ld_query::filter::{
 use andromeda_ngsi_ld_query_evaluation::{q::filter_run::term_holds, queried_entity::linked_entities::TargetDeclaration};
 use chrono::{DateTime, Utc};
 use indexmap::IndexSet;
-use std::{collections::HashSet, slice::from_ref};
+use std::{collections::HashSet, mem, slice::from_ref};
 
 /// The hops of a query followed so far.
 #[derive(Default)]
@@ -91,6 +92,21 @@ impl FollowedHops {
             .split_last()
             .and_then(|(last, before)| Some((last, self.ending(before)?)))
             .map_or_default(|(last, hop)| hop.steps_on(last, reached))
+    }
+
+    /// The hops of `query` that left types out of their listing which lead to auxiliary
+    /// sources, `None` where none did.
+    fn partly_listed(self, query: StoredQuery<'_>, reached: &ReachedEntities) -> Option<PartlyListedHops> {
+        let leads_on = |hop: &&FollowedHop| hop.left_out.as_ref().is_some_and(|left_out| left_out.leading_to == LeadingTo::AuxiliarySources);
+        let passed_over: Vec<Vec<Option<SourceHeldTargets>>> = self
+            .0
+            .iter()
+            .filter(leads_on)
+            .map(|hop| self.assembled_along(&hop.chain.iter().collect::<Vec<_>>(), reached))
+            .collect();
+        let hops = self.0.into_iter().filter(|hop| leads_on(&hop)).zip(passed_over);
+        let hops = hops.map(|(hop, passed_over)| PartlyListedHop { chain: hop.chain, passed_over });
+        PartlyListedHops::of(query.compiled, hops.collect())
     }
 
     /// Forget the hops past one that lands on an entity of `assembled`: they were
@@ -170,22 +186,26 @@ impl FollowedHop {
         }
     }
 
-    /// What to list the hop with for those of `assembled` it may name beside
-    /// those it is known to, `None` when it names none: they were left out by the
-    /// types they are stored with, or are stored nowhere here, so that a
-    /// Relationship alone says their type.
-    fn unlisted_among(&self, assembled: &HashSet<Identifier>, reached: &ReachedEntities) -> Option<LeftOut> {
-        let LeftOut { types, but_for } = self.left_out.as_ref()?;
-        let of_types_left_out = |id: &&Identifier| {
-            let stored = reached.stored_types(id).unwrap_or_default();
-            !self.named.contains(*id) && stored.iter().all(|held| types.contains(held))
+    /// Those of `assembled` the hop may name beside those it is known to, or by a further
+    /// type: they were left out by the types they are stored with, or are stored nowhere
+    /// here, so that a Relationship alone says their type.
+    fn unlisted_among(&self, assembled: &HashSet<Identifier>, reached: &ReachedEntities) -> Vec<Identifier> {
+        let Some(left_out) = &self.left_out else {
+            return Vec::new();
         };
-        let left_out = but_for.unidentified(assembled.iter().filter(of_types_left_out));
-        let ids: Vec<Identifier> = left_out.into_iter().cloned().collect(); // clone: the listing is awaited past the borrow
-        (!ids.is_empty()).then(|| LeftOut {
-            types: types.clone(), // clone: the listing adds to the types it leaves out
-            but_for: RegisteredIdentifiers { ids, patterns: Vec::new() },
-        })
+        let may_be_left_out = |id: &&Identifier| match left_out.leading_to {
+            LeadingTo::Nobody => !self.named.contains(*id),
+            LeadingTo::AuxiliarySources => true,
+        };
+        let unlisted = left_out.but_for.unidentified(assembled.iter().filter(may_be_left_out));
+        let (stored, unheld): (Vec<&Identifier>, Vec<&Identifier>) = unlisted.into_iter().partition(|id| reached.stored_types(id).is_some());
+        // One stored here is listed by a type an auxiliary source is registered for too.
+        let of_types_left_out = |id: &&Identifier| {
+            let types = reached.stored_types(id).unwrap_or_default();
+            !self.named.contains(*id) && types.iter().all(|held| left_out.unsupplemented.contains(held))
+        };
+        let stored = left_out.but_for_stored.unidentified(stored.into_iter().filter(of_types_left_out));
+        unheld.into_iter().chain(stored).cloned().collect() // clone: the listing is awaited past the borrow
     }
 }
 
@@ -216,9 +236,11 @@ impl EntityQueryService {
                 }));
             }
         }
+        reached.keep_partly_listed(followed.partly_listed(query, &reached));
         Ok(JudgedHops {
             hops,
-            failures: reached.into_failures(),
+            failures: reached.take_failures(),
+            reached: Some(reached),
         })
     }
 
@@ -256,11 +278,11 @@ impl EntityQueryService {
             // The entities assembled before are judged here, so the hop has to be
             // known to name them.
             let left_out = LeftOut {
-                types: Vec::new(),
                 but_for: RegisteredIdentifiers {
                     ids: reached.answered_ids().cloned().collect(), // clone: the listing goes on past the borrow of what is reached
                     patterns: Vec::new(),
                 },
+                ..LeftOut::default()
             };
             let mut listed = self.listed_hop(query, chain, left_out, followed, reached).await?;
             targets.append(&mut listed.registered);
@@ -282,42 +304,53 @@ impl EntityQueryService {
         }
         let steps: Vec<PendingStep> = steps.into_iter().flatten().collect();
         if !steps.is_empty() {
-            let named = named_targets(steps.iter(), |id| reached.stored_types(id));
+            let named = named_targets(steps.iter().map(PendingStep::target), |id| reached.stored_types(id));
             targets.extend(self.registered_targets(named).await?);
         }
-        let assembled = self.ask_sources(targets, reached).await?;
         followed.0.extend(hops);
-        if !assembled.is_empty() {
-            self.name_left_out(query, &assembled, followed, reached).await?;
+        loop {
+            let assembled = self.ask_sources(mem::take(&mut targets), reached, TargetReader::Filter).await?;
+            targets = self.name_left_out(query, &assembled, followed, reached).await?;
             followed.forget_beyond(&assembled);
+            if targets.is_empty() {
+                return Ok(());
+            }
         }
-        Ok(())
     }
 
     /// Complete the hops `followed` that were listed in part with the entities of
-    /// `assembled` they name: one was left out by a type no source is registered
-    /// for, and another Relationship has declared it of a further one.
+    /// `assembled` they name: one was left out by a type no source can be asked for it
+    /// by, and another Relationship has declared it of a further one. The other can be of
+    /// the same hop, which then names it without the type left out. Answers those a
+    /// source is registered for by what such a hop declares them of: an auxiliary one
+    /// adds to an entity once it exists (clause 4.3.6.2).
     async fn name_left_out(
         &self,
         query: StoredQuery<'_>,
         assembled: &HashSet<Identifier>,
         followed: &mut FollowedHops,
         reached: &ReachedEntities,
-    ) -> Result<(), EntityError> {
-        let mut found: Vec<Vec<Identifier>> = Vec::with_capacity(followed.0.len());
+    ) -> Result<Vec<RegisteredTarget>, EntityError> {
+        let mut found: Vec<Vec<LinkedTarget>> = Vec::with_capacity(followed.0.len());
         for hop in &followed.0 {
-            found.push(match hop.unlisted_among(assembled, reached) {
-                Some(left_out) => {
-                    let chain: Vec<&AttributeIri> = hop.chain.iter().collect();
-                    self.listed_hop(query, &chain, left_out, followed, reached).await?.named
-                }
-                None => Vec::new(),
+            let unlisted = hop.unlisted_among(assembled, reached);
+            found.push(if unlisted.is_empty() {
+                Vec::new()
+            } else {
+                let chain: Vec<&AttributeIri> = hop.chain.iter().collect();
+                let passed_over = followed.assembled_along(&chain, reached);
+                let passed_over: Vec<Option<&SourceHeldTargets>> = passed_over.iter().map(Option::as_ref).collect();
+                let listed = ListedChain {
+                    chain: &chain,
+                    passed_over: &passed_over,
+                };
+                self.identified_targets(query, listed, &unlisted).await?
             });
         }
-        for (hop, named) in followed.0.iter_mut().zip(found) {
-            hop.named.extend(named);
+        for (hop, targets) in followed.0.iter_mut().zip(&found) {
+            hop.named.extend(targets.iter().map(|target| target.id.clone())); // clone: the target is handed to the sources
         }
-        Ok(())
+        self.registered_targets(found.concat()).await
     }
 
     /// The targets the store lists of the hop at the end of `chain`, but for

@@ -9,10 +9,11 @@ use andromeda_entity::{
         linked_target::LinkedTarget,
         split_target::{SplitTarget, TargetAnswers},
         target_coverage::TargetCoverage,
+        target_reader::TargetReader,
     },
     query::remote_linked::RemoteLinkedEntitySource,
 };
-use andromeda_federation::forwarded_query::client_query::ClientQuery;
+use andromeda_federation::{forwarded_query::client_query::ClientQuery, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
@@ -60,6 +61,10 @@ impl RemoteLinkedEntitySource for LinkedForwarding {
         self.federation.holds_registrations()
     }
 
+    fn split_entities(&self, explicit: Option<bool>) -> SplitEntities {
+        self.federation.split_entities(explicit)
+    }
+
     fn target_limit(&self) -> NonZeroU32 {
         self.federation.result_limits().distinct_entities
     }
@@ -72,8 +77,8 @@ impl RemoteLinkedEntitySource for LinkedForwarding {
         self.targets_of_a_filter(targets).await
     }
 
-    async fn fetch_parts(&self, targets: &[SplitTarget]) -> Result<TargetAnswers, EntityError> {
-        self.parts_of_targets(targets).await
+    async fn fetch_parts(&self, targets: &[&SplitTarget], reader: TargetReader) -> Result<TargetAnswers, EntityError> {
+        self.parts_of_targets(targets, reader).await
     }
 }
 

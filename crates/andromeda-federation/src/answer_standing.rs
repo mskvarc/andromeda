@@ -1,6 +1,10 @@
 //! How a source stands after a forwarded read.
 
-use crate::{acted_on_answer::ActedOnAnswer, asked_source::Judgement, outcome::ForwardGetOutcome};
+use crate::{
+    acted_on_answer::ActedOnAnswer,
+    asked_source::Judgement,
+    outcome::{ForwardGetOutcome, TransportFailure},
+};
 use reqwest::StatusCode;
 
 /// Whether a source answered a forwarded read, refused it, or gave no answer
@@ -17,6 +21,9 @@ pub(crate) enum AnswerStanding {
     /// No answer arrived: the source could not be reached, is held back, or
     /// already took part in the request.
     NoAnswer,
+    /// Another request of the reading got no response for the registration, and stands
+    /// for this one.
+    PassedOver,
 }
 
 impl AnswerStanding {
@@ -38,6 +45,7 @@ impl AnswerStanding {
                 }
             }
             ForwardGetOutcome::Success(_) | ForwardGetOutcome::NotFound(_) => AnswerStanding::Answered,
+            ForwardGetOutcome::Transport(TransportFailure::PassedOver) => AnswerStanding::PassedOver,
             ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected => AnswerStanding::NoAnswer,
         }
     }
@@ -52,13 +60,13 @@ impl AnswerStanding {
         match self {
             AnswerStanding::Answered => Judgement::Accepted,
             AnswerStanding::Refused(400) => Judgement::Refused,
-            AnswerStanding::Refused(_) | AnswerStanding::ErrorStatus(_) | AnswerStanding::NoAnswer => Judgement::Withheld,
+            AnswerStanding::Refused(_) | AnswerStanding::ErrorStatus(_) | AnswerStanding::NoAnswer | AnswerStanding::PassedOver => Judgement::Withheld,
         }
     }
 
     /// Whether the source failed, neither answering nor refusing.
     pub(crate) const fn is_failure(self) -> bool {
-        matches!(self, AnswerStanding::ErrorStatus(_) | AnswerStanding::NoAnswer)
+        matches!(self, AnswerStanding::ErrorStatus(_) | AnswerStanding::NoAnswer | AnswerStanding::PassedOver)
     }
 
     /// Whether the source declined the representation it was asked for with the
@@ -66,7 +74,7 @@ impl AnswerStanding {
     pub(crate) fn declined_representation(self) -> Option<u16> {
         match self {
             AnswerStanding::Refused(status) | AnswerStanding::ErrorStatus(status) => (status == StatusCode::NOT_IMPLEMENTED.as_u16()).then_some(status),
-            AnswerStanding::Answered | AnswerStanding::NoAnswer => None,
+            AnswerStanding::Answered | AnswerStanding::NoAnswer | AnswerStanding::PassedOver => None,
         }
     }
 }
@@ -105,6 +113,7 @@ mod tests {
             (ForwardGetOutcome::ErrorStatus(501), AnswerStanding::ErrorStatus(501)),
             (timed_out, AnswerStanding::NoAnswer),
             (ForwardGetOutcome::LoopDetected, AnswerStanding::NoAnswer),
+            (ForwardGetOutcome::Transport(TransportFailure::PassedOver), AnswerStanding::PassedOver),
         ] {
             assert_eq!(AnswerStanding::after(&outcome, ActedOnAnswer::NoErrorAnswer), standing);
         }
@@ -133,6 +142,6 @@ mod tests {
             }
         }
         assert!(!AnswerStanding::Answered.is_refusal() && !AnswerStanding::Answered.is_failure());
-        assert!(AnswerStanding::NoAnswer.is_failure());
+        assert!(AnswerStanding::NoAnswer.is_failure() && AnswerStanding::PassedOver.is_failure());
     }
 }

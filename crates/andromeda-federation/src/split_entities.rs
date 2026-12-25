@@ -2,6 +2,7 @@
 
 use crate::FederationService;
 use andromeda_configuration::schema::federation::query::SplitEntitiesDefault;
+use andromeda_linked_retrieval::holding::LinkedHolding;
 use andromeda_ngsi_ld_query::scope::scope_query::ScopeQuery;
 
 /// What one request or subscription resolved `splitEntities` to (clauses
@@ -36,6 +37,16 @@ impl SplitEntities {
         match self {
             SplitEntities::Split => None,
             SplitEntities::Complete => scope_q,
+        }
+    }
+}
+
+impl From<SplitEntities> for LinkedHolding {
+    /// How a join reads its Linked Entities under `split`.
+    fn from(split: SplitEntities) -> LinkedHolding {
+        match split {
+            SplitEntities::Split => LinkedHolding::Split,
+            SplitEntities::Complete => LinkedHolding::Whole,
         }
     }
 }

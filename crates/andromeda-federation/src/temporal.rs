@@ -13,8 +13,9 @@ use crate::{
     forwarding_url::build_temporal_retrieve_url,
     late_scopes::LateEntities,
     linked_pages::LinkedPages,
+    matched_sources::MatchedSources,
     operation::ForwardingOperation,
-    outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
+    outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
     read_fan_out::{ForwardedGetConditions, ForwardedRead, expand_registration_targets},
     received_temporal_answer::{InstanceFiltering, ReceivedTemporalAnswer},
@@ -169,6 +170,7 @@ impl FederationService {
             acted_on: refused.acted_on(),
             pages: AnswerPages::Entities,
             answers: None,
+            silent: None,
         };
         let asked = paging.temporal_answer().shape(client);
         let mut linked = LinkedPages::default();
@@ -335,5 +337,6 @@ pub(crate) const fn retrieve_conditions(request: ForwardRetrieveRequest<'_>, ref
         acted_on: refused.acted_on(),
         pages: AnswerPages::Instances,
         answers: None,
+        silent: None,
     }
 }

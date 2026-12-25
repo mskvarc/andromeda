@@ -28,7 +28,8 @@ use crate::temporal::{
 use andromeda_federation::{
     asked_source::Judgement,
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
-    outcome::{ForwardedTemporalEntities, MatchedSources},
+    matched_sources::MatchedSources,
+    outcome::ForwardedTemporalEntities,
     query_forwarding_error::QueryForwardingError,
     refused_aggregate::RefusedAggregate,
     request::ForwardRetrieveRequest,

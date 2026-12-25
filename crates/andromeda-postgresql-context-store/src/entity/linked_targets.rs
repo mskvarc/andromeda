@@ -68,23 +68,24 @@ impl EntityRepository {
         let Some(chain) = chain else {
             return Ok(ListedTargets::default());
         };
-        let uncovered = self.entity_type_names.lookup(listing.uncovered).await?;
-        let uncovered: Vec<i32> = listing
-            .uncovered
-            .iter()
-            .filter_map(|name| uncovered.get(name))
-            .map(EntityTypeNameKey::get)
-            .collect();
+        let recorded = self.entity_type_names.lookup(listing.uncovered).await?;
+        let keys = |names: &[EntityTypeName]| -> Vec<i32> { names.iter().filter_map(|name| recorded.get(name)).map(EntityTypeNameKey::get).collect() };
         let page = TargetPage {
             holders: listing.holders,
-            uncovered: &uncovered,
+            uncovered: &keys(listing.uncovered),
+            unsupplemented: &keys(listing.unsupplemented),
             from: listing.from.map(Uri::as_str),
             at_most: LISTED_ROWS + 1,
         };
         let Some(statement) = build_linked_targets(target, compiled, &chain, page, &names)? else {
             return Ok(ListedTargets::default());
         };
-        let rows = self.fetch_on(PoolLane::Reads, &statement).await?;
+        let rows = self
+            .reads
+            .acquire_planned(PoolLane::Reads, statement.planning)
+            .await?
+            .fetch(&statement.select)
+            .await?;
         let full = u32::try_from(rows.len()).map_or(true, |read| read > LISTED_ROWS);
         let left: Option<&str> = match rows.last().filter(|_| full) {
             Some(last) => Some(last.try_get(TARGET_ID_COLUMN)?),
@@ -132,7 +133,7 @@ impl EntityRepository {
 fn stored_types(row: &PgRow, holders: ListedHolders<'_>) -> Result<Option<Vec<i32>>, ContextStoreError> {
     match holders {
         ListedHolders::SourcesAlone => Ok(None),
-        ListedHolders::EveryHolder { .. } => Ok(row.try_get(EntitySearch::EntityTypeNameKeys.to_string().as_str())?),
+        ListedHolders::EveryHolder { .. } | ListedHolders::Identified { .. } => Ok(row.try_get(EntitySearch::EntityTypeNameKeys.to_string().as_str())?),
     }
 }
 

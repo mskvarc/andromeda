@@ -15,9 +15,10 @@ use crate::{
 };
 use andromeda_jsonld::{context_spec::ContextSpec, engine::context_compactor::ContextCompactor};
 use andromeda_ngsi_ld_compaction::entity_compactor::{EntityCompactor, EntityRead};
+use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::{entity::Entity, entity_system_times::EntitySystemTimes};
+use andromeda_ngsi_ld_model::{entity::Entity, entity_system_times::EntitySystemTimes, notification::SysAttrsSnapshot};
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use chrono::Utc;
@@ -44,12 +45,17 @@ pub fn held_version(retrieved: RetrievedEntity) -> ReceivedState {
         // clone: the store shares a decoded state with its cache, the merge
         // folds other versions into its own copy
         state: Arc::unwrap_or_clone(state),
-        system_times: EntitySystemTimes {
-            created_at: Some(sys_attrs.created_at),
-            modified_at: Some(sys_attrs.modified_at),
-            deleted_at: None,
-        },
+        system_times: stored_system_times(&sys_attrs),
         linked: Vec::new(),
+    }
+}
+
+/// The entity-level system times the store holds of an entity, as those of a version.
+pub(crate) const fn stored_system_times(sys_attrs: &SysAttrsSnapshot) -> EntitySystemTimes {
+    EntitySystemTimes {
+        created_at: Some(sys_attrs.created_at),
+        modified_at: Some(sys_attrs.modified_at),
+        deleted_at: None,
     }
 }
 
@@ -107,11 +113,21 @@ impl<'c> VersionCompaction<'c> {
     /// Returns the failure compaction reports for a version that does not
     /// compact under the request context.
     pub async fn compact(&self, version: &ReceivedState) -> Result<Entity, EntityError> {
-        let mut entity = self.entity_compactor.entity(&version.state, &self.entity_read).await?;
+        self.compact_state(&version.state, version.system_times).await
+    }
+
+    /// The compact entity `state` is, whose entity-level system times are
+    /// `system_times`.
+    ///
+    /// # Errors
+    ///
+    /// As [`VersionCompaction::compact`].
+    pub(crate) async fn compact_state(&self, state: &EntityState, system_times: EntitySystemTimes) -> Result<Entity, EntityError> {
+        let mut entity = self.entity_compactor.entity(state, &self.entity_read).await?;
         // Clause 4.8: the entity-level system times are the version's own,
         // read beside the state rather than held in it.
         if self.entity_read.sys_attrs == SysAttrsInclusion::Include {
-            version.system_times.restore(&mut entity);
+            system_times.restore(&mut entity);
         }
         if !self.dataset_ids.is_empty() {
             filter_entity_by_dataset_id(&mut entity, self.dataset_ids);

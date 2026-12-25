@@ -1,20 +1,20 @@
 //! The Linked Entities a subscription's `join` reaches from the entities one
-//! notification carries (clause 4.5.23, clause 5.8.6), read from this broker's
-//! store by the engine a query's `join` reads them through.
+//! notification carries (clause 4.5.23, clause 5.8.6), read by the engine a query's
+//! `join` reads them through.
 //!
 //! Every notification that carries entities the broker holds or relays asks
 //! here, so a subscription's `join` writes the same Linked Entities whichever
 //! way the notified entities arrived.
 
-use crate::query::{EntityQueryService, core_linked_source::CoreLinkedSource};
+use crate::query::{EntityQueryService, linked_graph::LinkedReading};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine, term_expansion::ContextualExpander};
 use andromeda_linked_retrieval::{
     graph::{LinkedGraph, RootEdges},
+    holding::LinkedHolding,
     join::TraversalBounds,
     narrowing::list::ListInForce,
     representation::LinkedRepresentation,
-    traversal::traverse,
     typed::TypedEntities,
 };
 use andromeda_ngsi_ld_model::entity::Entity;
@@ -28,6 +28,9 @@ use tracing::{debug, warn};
 pub struct NotificationJoin<'a> {
     /// The branch the entities are read from.
     pub target: &'a ContextTarget,
+    /// Whether each holder has the linked entities whole, as the subscription's
+    /// `splitEntities` says.
+    pub holding: LinkedHolding,
     /// How many levels are followed.
     pub join_level: NonZeroU32,
     /// Whether the linked entities carry their system attributes.
@@ -36,13 +39,30 @@ pub struct NotificationJoin<'a> {
     pub context: &'a ContextSpec,
 }
 
+impl<'a> NotificationJoin<'a> {
+    /// How the linked entities are read. No holder nested any under the entities of a
+    /// notification.
+    #[must_use]
+    pub const fn reading(self) -> LinkedReading<'a> {
+        LinkedReading {
+            target: self.target,
+            holding: self.holding,
+            sys_attrs: self.sys_attrs,
+            context: self.context,
+            carried: &[],
+        }
+    }
+}
+
 /// The linked entities every entity of `roots` reaches, none of them an entity
 /// the notification already carries, or `None` when their links cannot be
 /// resolved, which leaves the notification with the entities alone.
 pub async fn notification_linked_graph(entity_query: &EntityQueryService, roots: &[Entity], join: NotificationJoin<'_>) -> Option<LinkedGraph<Entity>> {
-    let source = CoreLinkedSource::new(entity_query, join.target, join.sys_attrs, join.context);
     let bounds = TraversalBounds::of(Some(join.join_level), None);
-    match traverse(&source, RootEdges::of::<TypedEntities>(roots), &bounds).await {
+    match entity_query
+        .linked_graph(RootEdges::of::<TypedEntities>(roots), &bounds, join.reading(), None)
+        .await
+    {
         Ok(graph) => {
             report_unresolved(&graph.failures);
             Some(graph)

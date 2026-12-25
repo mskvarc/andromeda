@@ -22,6 +22,21 @@ pub enum ListedHolders<'l> {
         /// tenant stores as many as it likes of a type a source is registered
         /// for one entity of, and only that one can be asked for.
         registered: &'l RegisteredIdentifiers,
+        /// Those listed all the same where the store holds them, beside
+        /// `registered`. An auxiliary source is asked for an entity that exists and
+        /// never for a missing one (clause 4.3.6.2), so what it is registered for is
+        /// listed of the entities stored here alone.
+        supplemented: &'l RegisteredIdentifiers,
+    },
+    /// Those `ids` identifies and no other, whoever holds them, each by every type it is
+    /// stored with or declared of: what the Relationships say of entities known
+    /// already.
+    Identified {
+        /// For each Relationship crossed before the last, the entities it names that the
+        /// next one is not read on.
+        passed_over: &'l [Option<&'l SourceHeldTargets>],
+        /// The entities.
+        ids: &'l [Identifier],
     },
 }
 
@@ -45,6 +60,12 @@ impl RegisteredIdentifiers {
                 self.patterns.push(pattern);
             }
         }
+    }
+
+    /// Whether they identify no entity.
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.ids.is_empty() && self.patterns.is_empty()
     }
 
     /// Those of `ids` that none of them identifies.

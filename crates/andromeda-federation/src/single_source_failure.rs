@@ -94,7 +94,11 @@ fn transport_failure(registration: Identifier, failure: &TransportFailure) -> Fe
             registration,
             timeout: *timeout,
         },
-        TransportFailure::Unprepared(_) | TransportFailure::Undelivered(_) | TransportFailure::Refused(_) | TransportFailure::Unreadable(_) => {
+        TransportFailure::Unprepared(_)
+        | TransportFailure::Undelivered(_)
+        | TransportFailure::Refused(_)
+        | TransportFailure::Unreadable(_)
+        | TransportFailure::PassedOver => {
             FederationError::BadGateway {
                 registration,
                 cause: Box::new(GatewayFailure::Transport(failure.clone())), // clone: the error owns the failure the result keeps reporting

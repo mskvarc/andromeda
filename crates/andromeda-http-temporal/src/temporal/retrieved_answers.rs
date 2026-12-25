@@ -17,7 +17,8 @@ use crate::temporal::{
 use andromeda_federation::{
     aggregation_gathering::AggregationGathering,
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
-    outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
+    matched_sources::MatchedSources,
+    outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     query_forwarding_error::QueryForwardingError,
     refused_aggregate::{RefusedAggregate, declined_altogether},
     request::ForwardRetrieveRequest,
@@ -250,7 +251,8 @@ mod tests {
     };
     use andromeda_federation::{
         linked_pages::LinkedPages,
-        outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
+        matched_sources::MatchedSources,
+        outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
         partial_page::PartialPage,
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -317,6 +319,7 @@ mod tests {
                 single_source_status: Some(501),
                 refusing: named(refusing),
                 failing: named(failing),
+                passed_over: Vec::new(),
                 asked: Vec::new(),
                 linked: LinkedPages::default(),
                 unfiltered: Vec::new(),

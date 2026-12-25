@@ -15,8 +15,11 @@
 
 mod entity;
 mod filter_targets;
+mod linked_requests;
 mod resolution_failure;
 mod split_targets;
+#[cfg(test)]
+mod split_targets_tests;
 mod temporal;
 mod traversal_parameters;
 
@@ -141,7 +144,8 @@ mod tests {
     use crate::linked_forwarding::resolution;
     use andromeda_federation::{
         error::FederationError,
-        outcome::{ForwardReadOutcome, ForwardedTemporalEntities, MatchedSources},
+        matched_sources::MatchedSources,
+        outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     };
     use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;

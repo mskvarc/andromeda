@@ -18,8 +18,10 @@ use crate::{
         linked_target::LinkedTarget,
         split_target::{SplitTarget, TargetAnswers},
         target_coverage::TargetCoverage,
+        target_reader::TargetReader,
     },
 };
+use andromeda_federation::split_entities::SplitEntities;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{held::HeldIdentifiers, source::RemoteResolution};
 use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
@@ -85,11 +87,15 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
     /// hold may be held by one. Asking costs no read of the store.
     fn reaches_sources(&self) -> bool;
 
+    /// What the `splitEntities` of a request or a Subscription, `explicit`, resolves
+    /// to: the default of the deployment where it says nothing (clause 4.3.6.7).
+    fn split_entities(&self, explicit: Option<bool>) -> SplitEntities;
+
     /// The most targets one filter may have fetched (clause 4.12).
     fn target_limit(&self) -> NonZeroU32;
 
-    /// What the registrations a query of `types` could be forwarded to register.
-    /// Asking costs one read of the registrations and no request.
+    /// What the registrations whose sources a linked Entity of one of `types` is read
+    /// from register. Asking costs one read of the registrations and no request.
     ///
     /// # Errors
     ///
@@ -107,8 +113,9 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
     ///
     /// The targets are asked for by identifier and type, a page of them in one
     /// request to a source, so the requests grow with the pages and not with the
-    /// targets. An auxiliary source never supplies a missing entity, so none is
-    /// asked (clause 4.3.6.2).
+    /// targets. A source that takes no query is asked for one entity at a time. An
+    /// auxiliary source never supplies a missing entity, so none is asked (clause
+    /// 4.3.6.2).
     ///
     /// # Errors
     ///
@@ -126,21 +133,28 @@ pub trait RemoteLinkedEntitySource: fmt::Debug + Send + Sync + 'static {
         Self: 'async_trait;
 
     /// Fetch the parts the context sources hold of the split entities `targets`
-    /// name, asked for in pages as those of
+    /// name for `reader`, asked for as those of
     /// [`RemoteLinkedEntitySource::fetch_targets`] are.
     ///
-    /// A target is asked of the sources a type it gained leads to and that answered
-    /// no part of it yet, and ends up with the parts it would have if it were asked
-    /// for alone, whatever a page names beside it. The auxiliary sources are asked
-    /// once the others have answered, and only for the targets that exist: those
-    /// stored here and those another source holds (clause 4.3.6.2).
+    /// A target is asked of the sources its types lead to that were not asked for it by
+    /// one of them, and that answered no part of it. What a source answers of a target
+    /// by the types of one beside it is reported with the rest. The auxiliary sources
+    /// are asked once the others have answered, and only for the targets that exist:
+    /// those stored here and those another source holds (clause 4.3.6.2).
     ///
     /// # Errors
     ///
-    /// As [`RemoteLinkedEntitySource::fetch_targets`].
-    fn fetch_parts<'life0, 'life1, 'async_trait>(&'life0 self, targets: &'life1 [SplitTarget]) -> BoxFuture<'async_trait, Result<TargetAnswers, EntityError>>
+    /// As [`RemoteLinkedEntitySource::fetch_targets`] for [`TargetReader::Filter`].
+    /// Whatever keeps a page of a join from being read is reported among the
+    /// failures.
+    fn fetch_parts<'life0, 'life1, 'life2, 'async_trait>(
+        &'life0 self,
+        targets: &'life1 [&'life2 SplitTarget],
+        reader: TargetReader,
+    ) -> BoxFuture<'async_trait, Result<TargetAnswers, EntityError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,
+        'life2: 'async_trait,
         Self: 'async_trait;
 }

@@ -14,9 +14,11 @@ use crate::{
     cache::Cacheability,
     error::FederationError,
     linked_pages::LinkedPages,
-    outcome::{ForwardGetOutcome, ForwardReadOutcome, MatchedSources},
+    matched_sources::MatchedSources,
+    outcome::{ForwardGetOutcome, ForwardReadOutcome},
     request::{EntityMapInUse, TriggeringRequest},
     shared_answers::AnswerReader,
+    silent_registrations::SilentRegistrations,
     source_read::SourceRead,
 };
 use andromeda_fan_out::bounded::fan_out_unordered;
@@ -83,6 +85,9 @@ pub(crate) struct ForwardedGetConditions<'a> {
     /// request doesn't differ; `None` for one that is asked on its own, and for
     /// the fan-out as a whole.
     pub(crate) answers: Option<&'a AnswerReader>,
+    /// The registrations that gave the reading the fan-out belongs to no response,
+    /// which are sent no other; `None` for a read of its own.
+    pub(crate) silent: Option<&'a SilentRegistrations>,
 }
 
 impl<'a> ForwardedGetConditions<'a> {
@@ -101,6 +106,7 @@ impl<'a> ForwardedGetConditions<'a> {
             .linked_map(self.entity_map.location_for(&registration.id))
             .acted_on(self.acted_on)
             .answers(self.answers)
+            .silent(self.silent)
             .build()
     }
 }
@@ -218,6 +224,10 @@ pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>, m
     };
     let refusing = registrations_standing(&answers, AnswerStanding::is_refusal);
     let failing = registrations_standing(&answers, AnswerStanding::is_failure);
+    let entries = answers.iter().filter(|answer| answer.entry.is_some()).enumerate();
+    let passed_over = entries
+        .filter_map(|(place, answer)| (answer.standing == AnswerStanding::PassedOver).then_some(place))
+        .collect();
     ForwardReadOutcome {
         results: answers.into_iter().filter_map(|answer| answer.entry).collect(),
         sources: MatchedSources {
@@ -225,6 +235,7 @@ pub(crate) fn read_outcome<T: LinkedAnswer>(mut answers: Vec<SourceAnswer<T>>, m
             single_source_status,
             refusing,
             failing,
+            passed_over,
             asked: Vec::new(),
             linked: LinkedPages::default(),
             unfiltered: Vec::new(),
@@ -365,6 +376,24 @@ mod tests {
         let outcome = read_outcome(vec![refused("blocks"), read_of("served", None), refused("blocks"), failed, refused("sole")], 4);
         pretty_assertions::assert_eq!(outcome.sources.refusing, vec![registration("blocks"), registration("sole")]);
         pretty_assertions::assert_eq!(outcome.sources.failing, vec![registration("failed")]);
+    }
+
+    /// The entry of a read another one stands for is told from the others by its place
+    /// among the results, where a read that found nothing has none.
+    #[test]
+    fn a_read_passed_over_is_known_by_its_place_among_the_results() {
+        let entered = |standing| SourceAnswer {
+            entry: Some(Linked(None)),
+            ..answer(ForwardingMode::Inclusive, standing)
+        };
+        let answers = vec![
+            entered(AnswerStanding::NoAnswer),
+            answer(ForwardingMode::Inclusive, AnswerStanding::Answered),
+            entered(AnswerStanding::PassedOver),
+            entered(AnswerStanding::Answered),
+        ];
+        let outcome = read_outcome(answers, 4);
+        pretty_assertions::assert_eq!((outcome.results.len(), outcome.sources.passed_over), (3, vec![1]));
     }
 
     /// Table 6.4.3.2-3: the 501 of the one exclusive source holding the data is
