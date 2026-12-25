@@ -76,12 +76,15 @@ async fn n_ntf_pay_9866_an_entity_a_list_leaves_empty_is_not_notified() -> Resul
 
     let identified = sink.wait_for_at_least("id", 2).await?;
     expect_that!(identified, len(eq(2)));
-    let first = identified.first().or_fail()?;
-    expect_that!(&first.body, json_count("$.data[0].*", 1));
-    expect_that!(
-        first.projected_entities(Lossless::Normalized)?.data().first().or_fail()?.id,
-        some(eq(&level_room))
-    );
+    // Notifications of two Entities arrive in either order.
+    let mut of_level_room = Vec::new();
+    for received in &identified {
+        if received.projected_entities(Lossless::Normalized)?.data().first().or_fail()?.id.as_ref() == Some(&level_room) {
+            of_level_room.push(&received.body);
+        }
+    }
+    expect_that!(of_level_room, len(eq(1)));
+    expect_that!(*of_level_room.first().or_fail()?, json_count("$.data[0].*", 1));
     for (name, member, value) in [
         ("pick", "humidity", 60),
         ("omit", "humidity", 60),
