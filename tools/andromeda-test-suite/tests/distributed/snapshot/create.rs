@@ -1,5 +1,6 @@
 //! The tests of `snapshot/create`.
 
+mod a_snp_cre_9924;
 mod n_snp_cre_6400;
 mod n_snp_cre_6401;
 mod n_snp_cre_7561;

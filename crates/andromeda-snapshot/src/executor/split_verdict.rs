@@ -151,7 +151,8 @@ pub(super) enum PartsJudgement {
 impl SnapshotExecutor {
     /// Judge the split filters of the query over `histories`, everything the
     /// sources hold of its window, and what this broker holds of the same
-    /// entities; the failed sources a probe met are recorded in `shortfall`.
+    /// entities; the failed sources a probe or a hop of `q` met are recorded in
+    /// `shortfall`.
     ///
     /// The probes and the judgement are boxed: inline, the capture's future
     /// would carry them across every await.
@@ -203,6 +204,7 @@ impl SnapshotExecutor {
         .await;
         match settled {
             Ok(settlement) => {
+                shortfall.record_unresolved(&settlement.incomplete);
                 for unread in &settlement.incomplete {
                     warn!(snapshot_id = %capture.snapshot_id, query_index = capture.index, entity_id = %unread.id, kind = %unread.kind, detail = %unread.detail, "Snapshot temporal query decided its split filters without a Relationship target that could not be read");
                 }
