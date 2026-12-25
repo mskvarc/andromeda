@@ -230,8 +230,8 @@ async fn a_refusing_source_that_answers_its_latest_instances_loses_its_refusal()
 
 /// Clause 6.3.10: latest instances that stop short leave out the entities
 /// without one before the cut, so the silence of their source on an entity says
-/// nothing, whether they replace its refusal, follow a 404, or stand beside
-/// aggregates that may leave the entity out as well.
+/// nothing, whether they replace its refusal, are all it was asked for, or stand
+/// beside aggregates that may leave the entity out as well.
 #[tokio::test]
 async fn a_source_whose_latest_instances_stop_short_contributes_in_part() {
     let refusal = answered("refusing", Vec::new(), vec![warning("returned HTTP 400")]);
@@ -301,8 +301,8 @@ async fn the_warning_of_a_source_that_fails_to_answer_its_latest_instances_is_ad
     pretty_assertions::assert_eq!(held(&history), vec![(registration("b").to_string(), vehicles(&[1]), 2)]);
 }
 
-/// Clause 6.3.17: a 404 leaves no entry, and the entities the source then
-/// answers are still its part.
+/// A source that was not asked for its aggregates has no entry, and the entities
+/// of its latest instances are still its part.
 #[tokio::test]
 async fn the_entities_of_a_source_that_left_no_entry_join_the_history() {
     let mut history = history(vec![answered("c", vec![aggregates(1)], Vec::new())], &[]);

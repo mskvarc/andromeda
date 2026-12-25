@@ -32,7 +32,7 @@
 //! The POST binding of clause 6.23 carries its query in the body, so a source
 //! can hand back no pointer a client could dereference to the next page; that
 //! walk asks for successive pages by `offset` (clause 6.3.10) and ends on the
-//! first empty one.
+//! first empty one, or on a 404 that says nothing is left (clause 6.3.17).
 //!
 //! A Query Entities answer and a Query Temporal Evolution of Entities answer
 //! are both an Entity Array a source pages the same way (clauses 5.7.2.4 and
@@ -43,10 +43,12 @@ use crate::{
     FederationService,
     alike_reads::AskedRead,
     answer_pages::AnswerPages,
+    answer_position::{AnswerPosition, NextPage},
     answer_standing::AnswerStanding,
     error::FederationError,
     forwarding_url::with_offset,
     incomplete_answer::{IncompleteReason, incomplete_answer},
+    not_found_answer::{MissingResource, NotFoundAnswer},
     outcome::ForwardGetOutcome,
     read_fan_out::{ForwardedGetConditions, ForwardedRead, SourceAnswer},
     result_budget::{ResultBudget, ResultBudgetExceeded},
@@ -57,7 +59,7 @@ use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{query::body::Query, registration::ContextSourceRegistration};
 use futures::{StreamExt, future::try_join_all};
-use std::{collections::HashSet, mem, num::NonZeroU32};
+use std::{mem, num::NonZeroU32};
 use url::Url;
 
 /// One source's answer as a walk gathers it, page by page.
@@ -69,8 +71,9 @@ pub(crate) trait WalkedAnswer: Sized {
     /// One element of the Entity Array the source answers with.
     type Element;
 
-    /// Read one fetched page: `None` for a 404, which contributes nothing
-    /// (clause 6.3.17), beside how many elements the page carried.
+    /// Read one fetched page, beside how many elements it carried. A 404 that says
+    /// nothing of what was asked for is found is read as an answer without an element,
+    /// and any other as `None`. A later page answered 404 is not read.
     fn read(registration: &ContextSourceRegistration, outcome: ForwardGetOutcome) -> ReadPage<Self>;
 
     /// The elements gathered into this answer.
@@ -89,7 +92,7 @@ pub(crate) trait WalkedAnswer: Sized {
 
 /// One page of a source's answer, read.
 pub(crate) struct ReadPage<A> {
-    /// What the page was read into; `None` for a 404.
+    /// What the page was read into; `None` for a 404 that contributes nothing.
     pub(crate) answer: Option<A>,
     /// How many elements the page carried, as the source counts them: the
     /// members of an Entity Array, one for a single entity, none for anything
@@ -113,19 +116,6 @@ impl<A> ReadPage<A> {
 /// largest page the core API guarantees a source accepts.
 pub(crate) const SOURCE_PAGE_SIZE: NonZeroU32 = NonZeroU32::MIN.saturating_add(999);
 
-/// The request that fetches the next page of a source's answer.
-enum NextPage {
-    /// A GET to the page the source's `next` pointer names.
-    Pointer(Url),
-    /// The POST batch query again, starting where the answer so far ends.
-    Offset {
-        /// The URL of the first page, whose `offset` is replaced.
-        url: Url,
-        /// The `Query` body every page repeats.
-        body: Box<Query>,
-    },
-}
-
 /// What one fetched page leaves the walk with.
 enum PageEnd {
     /// The walk goes on with this request.
@@ -140,68 +130,6 @@ enum Fetch {
     Get(Result<Url, FederationError>),
     /// A POST batch query page.
     Post(Result<Url, FederationError>, Box<Query>),
-}
-
-/// One page a walk requested: the page a `next` pointer named, or the page of
-/// a batch query starting at an offset.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-enum RequestedPage {
-    /// The page a source's `next` pointer names.
-    Pointer(Url),
-    /// The page of a batch query starting after this many elements.
-    Offset(u64),
-}
-
-/// How far into a source's answer the walk has read, counted in the elements
-/// the source sent (including any the broker then discards, such as an
-/// expired entity (clause 5.7.2.4)), because that is what the source's own
-/// `offset` counts.
-#[derive(Default)]
-struct AnswerPosition {
-    /// Elements the source has sent so far.
-    elements: u64,
-    /// The pages already requested, so a source pointing back at one of them
-    /// cannot keep the walk going forever.
-    requested: HashSet<RequestedPage>,
-    /// The identifiers gathered so far, so an offset walk over a source that
-    /// ignores `offset` (answering the same entities again) ends instead of
-    /// gathering them forever.
-    gathered: HashSet<Identifier>,
-    /// How many pages in a row, the last one among them, held no element.
-    empty_pages: u32,
-}
-
-impl AnswerPosition {
-    /// Advance past a page of `elements` elements.
-    fn advance(&mut self, elements: usize) {
-        self.empty_pages = if elements == 0 { self.empty_pages.saturating_add(1) } else { 0 };
-        self.elements = self.elements.saturating_add(u64::try_from(elements).unwrap_or(u64::MAX));
-    }
-
-    /// Keep the elements of one page the walk has not gathered before: a
-    /// source whose order shifted between two pages can answer one entity on
-    /// both, and it is one entity of the source's answer. An element naming no
-    /// entity cannot be matched against another and is kept, and so is every element
-    /// of an answer whose `pages` each hold more of one entity.
-    fn fresh<A: WalkedAnswer>(&mut self, elements: Vec<A::Element>, pages: AnswerPages) -> Vec<A::Element> {
-        if pages == AnswerPages::Instances {
-            return elements;
-        }
-        elements
-            .into_iter()
-            .filter(|element| A::identifier(element).is_none_or(|id| self.gathered.insert(id)))
-            .collect()
-    }
-
-    /// Record `request`, answering `false` when it names a page already
-    /// requested.
-    fn first_request_of(&mut self, request: &NextPage) -> bool {
-        let page = match request {
-            NextPage::Pointer(url) => RequestedPage::Pointer(url.clone()), // clone: the set remembers the page the request still sends
-            NextPage::Offset { .. } => RequestedPage::Offset(self.elements),
-        };
-        self.requested.insert(page)
-    }
 }
 
 impl FederationService {
@@ -317,9 +245,9 @@ impl FederationService {
             };
             let ReadPage { answer: page, sent } = match outcome {
                 success @ ForwardGetOutcome::Success(_) => A::read(registration, success),
-                ForwardGetOutcome::NotFound(warnings) => {
+                ForwardGetOutcome::NotFound(NotFoundAnswer { warnings, missing }) => {
                     gathered.warnings().extend(warnings);
-                    gathered.warnings().push(incomplete_answer(&registration.id, IncompleteReason::NextPageGone));
+                    gathered.warnings().extend(unread_page(registration, &following, missing));
                     break;
                 }
                 failure @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
@@ -374,6 +302,17 @@ impl FederationService {
             Fetch::Post(url, body) => self.forward_post_query(read, url, &body).await,
         }
     }
+}
+
+/// The warning of a later page the source answered with a 404 of `missing`, the walk
+/// going on as `following` says; none past the end of an offset walk, whose page this
+/// broker counted on to and the source never named.
+fn unread_page(registration: &ContextSourceRegistration, following: &PageEnd, missing: MissingResource) -> Option<NgsiLdWarning> {
+    let is_past_the_end = matches!(
+        (following, missing),
+        (PageEnd::Continue(NextPage::Offset { .. }), MissingResource::RequestedData)
+    );
+    (!is_past_the_end).then(|| incomplete_answer(&registration.id, IncompleteReason::NextPageGone))
 }
 
 /// Where a GET page's `next` pointer leaves the walk of an answer in `pages`.
@@ -840,6 +779,30 @@ mod tests {
         let [warning] = warnings(&outcome).try_into().expect("one warning");
         pretty_assertions::assert_eq!(warning.code(), WarnCode::MiscellaneousPersistentWarning);
         assert!(warning.text().as_str().contains("no longer found the next page"), "{warning}");
+    }
+
+    /// Clause 6.3.17: a source asked for the page past its last entity by an `offset`
+    /// this broker counted may answer that nothing is found, which ends its answer in
+    /// full. A 404 of anything else says that the page could not be read.
+    #[tokio::test]
+    async fn a_404_past_the_end_of_an_offset_walk_ends_the_answer_in_full() {
+        let problem =
+            |name: &str| failure(StatusCode::NOT_FOUND).set_body_json(json!({"type": format!("https://uri.etsi.org/ngsi-ld/errors/{name}"), "title": "none"}));
+        for (past_the_end, warned) in [
+            (failure(StatusCode::NOT_FOUND), 0),
+            (problem("ResourceNotFound"), 0),
+            (problem("NonexistentTenant"), 1),
+        ] {
+            let source = source().await;
+            answer_in_turn(&source, "POST", BATCH_PATH, [page(0, 2, None), past_the_end]).await;
+            let service = service(registration(&source, &["queryBatch"]));
+
+            let outcome = walk(&service, QueryDelivery::Batch, 100).await.expect("the walk completes");
+
+            pretty_assertions::assert_eq!(gathered(&outcome), numbered(0..2));
+            pretty_assertions::assert_eq!(received(&source).await.len(), 2);
+            pretty_assertions::assert_eq!(warnings(&outcome).len(), warned);
+        }
     }
 
     /// A request this broker cannot build never reaches the source: its

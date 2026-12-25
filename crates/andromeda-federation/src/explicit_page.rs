@@ -6,6 +6,7 @@ use crate::{
     forwarding_url::{offset_of, with_offset},
     incomplete_answer::{IncompleteReason, incomplete_answer},
     linked_pages::LinkedPages,
+    not_found_answer::NotFoundAnswer,
     outcome::ForwardGetOutcome,
     read_fan_out::SourceAnswer,
     received_temporal_answer::ReceivedTemporalAnswer,
@@ -36,7 +37,7 @@ impl ExplicitPage {
         let continuation = match &mut outcome {
             // clone: the page keeps where it continues past the response it is read from
             ForwardGetOutcome::Success(response) => response.continuation.clone(),
-            ForwardGetOutcome::NotFound(warnings) => {
+            ForwardGetOutcome::NotFound(NotFoundAnswer { warnings, missing: _ }) => {
                 if linked.promise(&registration.id) {
                     warnings.push(incomplete_answer(&registration.id, IncompleteReason::NextPageGone));
                 }

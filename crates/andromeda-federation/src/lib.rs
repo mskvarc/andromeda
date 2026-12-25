@@ -12,6 +12,8 @@ pub mod answer_body;
 mod answer_extent;
 /// What the pages of a context source's answer are of.
 mod answer_pages;
+/// How far a walk has read into a source's paged answer (clauses 5.5.9.1 and 6.3.10).
+mod answer_position;
 /// Reading a context source's answer of entities into the model.
 mod answer_reading;
 /// How a context source stands after a forwarded read.
@@ -141,6 +143,8 @@ pub mod matched_sources;
 mod mock_source;
 /// What a 207 answer to a forwarded single-entity write carries (clause 6.3.6).
 mod multi_status_body;
+/// What the 404 of a forwarded read says of the data its source holds (clause 6.3.17).
+mod not_found_answer;
 /// NGSI-LD operation capability matching.
 pub mod operation;
 /// Whether a read's answer may be ordered (clauses 4.23.1, 5.7.2.4, 5.7.4.4).

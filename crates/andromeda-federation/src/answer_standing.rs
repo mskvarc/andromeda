@@ -84,6 +84,7 @@ mod tests {
     use crate::{
         acted_on_answer::ActedOnAnswer,
         answer_standing::AnswerStanding,
+        not_found_answer::{MissingResource, NotFoundAnswer},
         outcome::{ForwardGetOutcome, ForwardedResponse, TransportFailure},
         source_continuation::SourceContinuation,
     };
@@ -109,7 +110,13 @@ mod tests {
         });
         for (outcome, standing) in [
             (success, AnswerStanding::Answered),
-            (ForwardGetOutcome::NotFound(Vec::new()), AnswerStanding::Answered),
+            (
+                ForwardGetOutcome::NotFound(NotFoundAnswer {
+                    warnings: Vec::new(),
+                    missing: MissingResource::RequestedData,
+                }),
+                AnswerStanding::Answered,
+            ),
             (ForwardGetOutcome::ErrorStatus(501), AnswerStanding::ErrorStatus(501)),
             (timed_out, AnswerStanding::NoAnswer),
             (ForwardGetOutcome::LoopDetected, AnswerStanding::NoAnswer),

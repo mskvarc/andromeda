@@ -5,6 +5,7 @@ use crate::{
     answer_extent::answer_extent,
     error::FederationError,
     matched_sources::MatchedSources,
+    not_found_answer::NotFoundAnswer,
     partial_page::{PartialPage, nearest_range_end, says_where_it_stops},
     remote_effect::RemoteEffect,
     source_continuation::SourceContinuation,
@@ -131,10 +132,8 @@ pub(crate) struct ForwardedResponse {
 pub(crate) enum ForwardGetOutcome {
     /// Successful JSON response.
     Success(ForwardedResponse),
-    /// HTTP 404 response, with the clause 6.3.17 warnings the source reported
-    /// about its own sources: a broker that found nothing because its only
-    /// registration looped back still names the loop.
-    NotFound(Vec<NgsiLdWarning>),
+    /// HTTP 404 response.
+    NotFound(NotFoundAnswer),
     /// Non-success HTTP status other than 404.
     ErrorStatus(u16),
     /// No HTTP response arrived.

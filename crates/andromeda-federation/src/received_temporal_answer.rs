@@ -3,6 +3,7 @@
 use crate::{
     FederationService,
     dropped_entities::DroppedEntities,
+    not_found_answer::{MissingResource, NotFoundAnswer},
     outcome::{ForwardGetOutcome, ForwardedResponse},
     partial_page::PartialPage,
     read_fan_out::LinkedAnswer,
@@ -68,6 +69,25 @@ impl<E> LinkedAnswer for ReceivedTemporalAnswer<E> {
     }
 }
 
+impl<E> ReceivedTemporalAnswer<E> {
+    /// The answer of the source of `registration` that it holds no entity, with the
+    /// `warnings` it reported about the sources behind it.
+    fn nothing_found(registration: &ContextSourceRegistration, warnings: Vec<NgsiLdWarning>) -> ReceivedTemporalAnswer<E> {
+        ReceivedTemporalAnswer {
+            registration_id: Some(registration.id.clone()), // clone: the answer outlives the registration it is of
+            mode: registration.access.mode.unwrap_or_default(),
+            naming: Box::new(ContextSpec::none()),
+            entities: Vec::new(),
+            warnings,
+            dropped: DroppedEntities::default(),
+            linked_map: None,
+            partial_pages: Vec::new(),
+            late: Vec::new(),
+            filtering: InstanceFiltering::AtTheSource,
+        }
+    }
+}
+
 impl ReceivedTemporalAnswer<ReadTemporalEntity> {
     /// How many attribute instances the answer carries.
     pub(crate) fn instance_count(&self) -> usize {
@@ -104,7 +124,20 @@ impl WalkedAnswer for ReceivedTemporalAnswer<ContextualEntity> {
     type Element = ContextualEntity;
 
     fn read(registration: &ContextSourceRegistration, outcome: ForwardGetOutcome) -> ReadPage<ReceivedTemporalAnswer<ContextualEntity>> {
-        FederationService::received_temporal_answer(registration, outcome)
+        match outcome {
+            ForwardGetOutcome::NotFound(NotFoundAnswer {
+                warnings,
+                missing: MissingResource::RequestedData,
+            }) => ReadPage::empty(Some(ReceivedTemporalAnswer::nothing_found(registration, warnings))),
+            other @ (ForwardGetOutcome::Success(_)
+            | ForwardGetOutcome::NotFound(NotFoundAnswer {
+                missing: MissingResource::Other,
+                ..
+            })
+            | ForwardGetOutcome::ErrorStatus(_)
+            | ForwardGetOutcome::Transport(_)
+            | ForwardGetOutcome::LoopDetected) => FederationService::received_temporal_answer(registration, other),
+        }
     }
 
     fn elements(&mut self) -> &mut Vec<ContextualEntity> {
@@ -192,11 +225,9 @@ impl FederationService {
             },
             // A 404 is not abnormal (clause 6.3.17), but the warnings the
             // source reported about the sources behind it still travel.
-            ForwardGetOutcome::NotFound(cs_warnings) => ReadPage::empty(
-                (!cs_warnings.is_empty())
-                    .then(|| answered(Box::new(ContextSpec::none()), Vec::new(), cs_warnings, DroppedEntities::default(), None, None))
-                    .flatten(),
-            ),
+            ForwardGetOutcome::NotFound(NotFoundAnswer { warnings, missing: _ }) => {
+                ReadPage::empty((!warnings.is_empty()).then(|| ReceivedTemporalAnswer::nothing_found(registration, warnings)))
+            }
             other @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
                 ReadPage::empty(other.warning(&registration.id).and_then(|warning| {
                     warn!("Temporal forwarding to context source {} failed: {}", registration.id, warning);

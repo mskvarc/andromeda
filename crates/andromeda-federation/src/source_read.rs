@@ -9,6 +9,7 @@ use crate::{
     error::FederationError,
     forwarded_payload::OutgoingBody,
     forwarding_context::{BodyPresence, ForwardingDecision},
+    not_found_answer::{MissingResource, NotFoundAnswer},
     outcome::{ForwardGetOutcome, ForwardedResponse, TransportFailure},
     partial_page::PartialPage,
     read_fan_out::ForwardedRead,
@@ -252,7 +253,10 @@ impl FederationService {
 fn interpret_read_response(registration: &ContextSourceRegistration, answered: &Url, sent: SentResponse) -> ForwardGetOutcome {
     let registration_id = &registration.id;
     if sent.status == reqwest::StatusCode::NOT_FOUND {
-        return ForwardGetOutcome::NotFound(sent.ngsild_warnings);
+        return ForwardGetOutcome::NotFound(NotFoundAnswer {
+            missing: MissingResource::of(&sent.body),
+            warnings: sent.ngsild_warnings,
+        });
     }
     if !sent.status.is_success() {
         return ForwardGetOutcome::ErrorStatus(sent.status.as_u16());

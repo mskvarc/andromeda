@@ -188,8 +188,8 @@ impl FederationService {
         Ok(())
     }
 
-    /// Every page of entities the source answers `request` with, `None` for a 404,
-    /// or the warnings of its failure.
+    /// Every page of entities the source answers `request` with, or the warnings of
+    /// its failure. `None` where the walk read no answer.
     ///
     /// The entities are ones the first walk counted, so the request is bounded on its
     /// own rather than charged to the entity budget a second time.

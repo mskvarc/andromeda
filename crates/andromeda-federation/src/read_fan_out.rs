@@ -124,7 +124,8 @@ pub(crate) struct SourceAnswer<T> {
     pub(crate) mode: ForwardingMode,
     /// How the source stands after the read.
     pub(crate) standing: AnswerStanding,
-    /// The entry the answer was read into; `None` for a 404, which
+    /// The entry the answer was read into; `None` for a 404 to a retrieval or to an
+    /// explicit page, or one that says nothing of what the source holds, which
     /// contributes nothing (clause 6.3.17).
     pub(crate) entry: Option<T>,
 }

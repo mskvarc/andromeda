@@ -114,6 +114,7 @@ mod tests {
         error::FederationError,
         federation_invariant::FederationInvariant,
         gateway_failure::GatewayFailure,
+        not_found_answer::{MissingResource, NotFoundAnswer},
         outcome::{ForwardGetOutcome, ForwardedWriteOutcome, ForwardedWriteResult, TransportFailure},
         single_source_failure::{single_source_failure, single_source_read_failure},
     };
@@ -283,7 +284,16 @@ mod tests {
         );
         let looped = single_source_read_failure(&registration, &ForwardGetOutcome::LoopDetected);
         assert!(matches!(looped, Some(FederationError::LoopDetected { .. })), "{looped:?}");
-        assert!(single_source_read_failure(&registration, &ForwardGetOutcome::NotFound(Vec::new())).is_none());
+        assert!(
+            single_source_read_failure(
+                &registration,
+                &ForwardGetOutcome::NotFound(NotFoundAnswer {
+                    warnings: Vec::new(),
+                    missing: MissingResource::RequestedData,
+                })
+            )
+            .is_none()
+        );
         assert!(single_source_read_failure(&registration, &ForwardGetOutcome::ErrorStatus(501)).is_none());
     }
 }

@@ -302,7 +302,7 @@ fn put_in_place(
                 source.entities.extend(answer.entities);
                 source.warnings.extend(answer.warnings);
             }
-            // Clause 6.3.17: a source that answered 404 left no entry.
+            // A source that was not asked for its aggregates has no entry.
             None => sources.push(answer),
         }
     }

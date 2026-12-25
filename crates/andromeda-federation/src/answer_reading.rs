@@ -6,6 +6,7 @@ use crate::{
     FederationService,
     dropped_entities::DroppedEntities,
     entity_reading::EntityReading,
+    not_found_answer::{MissingResource, NotFoundAnswer},
     outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedEntities, ForwardedResponse, TransportFailure},
     read_fan_out::LinkedAnswer,
     source_answer_failure::SourceAnswerFailure,
@@ -44,6 +45,23 @@ pub(crate) struct ReceivedAnswer {
     pub(crate) linked_map: Option<Identifier>,
 }
 
+impl ReceivedAnswer {
+    /// The answer of the source of `registration` that it holds no entity, with the
+    /// `warnings` it reported about the sources behind it.
+    fn nothing_found(registration: &ContextSourceRegistration, warnings: Vec<NgsiLdWarning>) -> ReceivedAnswer {
+        ReceivedAnswer {
+            registration_id: Some(registration.id.clone()), // clone: the answer outlives the registration it is of
+            mode: registration.access.mode.unwrap_or_default(),
+            information: registration.coverage.information.as_slice().into(),
+            naming: Box::new(ContextSpec::none()),
+            entities: Vec::new(),
+            warnings,
+            dropped: DroppedEntities::default(),
+            linked_map: None,
+        }
+    }
+}
+
 impl LinkedAnswer for ReceivedAnswer {
     fn unlink(&mut self) {
         self.linked_map = None;
@@ -75,7 +93,20 @@ impl WalkedAnswer for ReceivedAnswer {
     type Element = ContextualEntity;
 
     fn read(registration: &ContextSourceRegistration, outcome: ForwardGetOutcome) -> ReadPage<ReceivedAnswer> {
-        received_answer(registration, outcome, AnswerDocument::Entities)
+        match outcome {
+            ForwardGetOutcome::NotFound(NotFoundAnswer {
+                warnings,
+                missing: MissingResource::RequestedData,
+            }) => ReadPage::empty(Some(ReceivedAnswer::nothing_found(registration, warnings))),
+            other @ (ForwardGetOutcome::Success(_)
+            | ForwardGetOutcome::NotFound(NotFoundAnswer {
+                missing: MissingResource::Other,
+                ..
+            })
+            | ForwardGetOutcome::ErrorStatus(_)
+            | ForwardGetOutcome::Transport(_)
+            | ForwardGetOutcome::LoopDetected) => received_answer(registration, other, AnswerDocument::Entities),
+        }
     }
 
     fn elements(&mut self) -> &mut Vec<ContextualEntity> {
@@ -150,11 +181,9 @@ pub(crate) fn received_answer(registration: &ContextSourceRegistration, outcome:
         },
         // A 404 is not abnormal (clause 6.3.17), but the warnings the source
         // reported about the sources behind it still travel.
-        ForwardGetOutcome::NotFound(cs_warnings) => ReadPage::empty(
-            (!cs_warnings.is_empty())
-                .then(|| answer(Box::new(ContextSpec::none()), Vec::new(), cs_warnings, DroppedEntities::default(), None))
-                .flatten(),
-        ),
+        ForwardGetOutcome::NotFound(NotFoundAnswer { warnings, missing: _ }) => {
+            ReadPage::empty((!warnings.is_empty()).then(|| ReceivedAnswer::nothing_found(registration, warnings)))
+        }
         other @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
             // The request that got no response is logged, and not each one it stands for.
             let passed_over = matches!(other, ForwardGetOutcome::Transport(TransportFailure::PassedOver));

@@ -117,18 +117,23 @@ async fn a_query_reads_its_registrations_once_and_contacts_each_source_in_its_ph
 
 /// Clause 4.3.6.7: what a source leaves out of an answer in full it does not
 /// hold, and a failure or a warning says nothing of it. A 404 is a source's
-/// word that it holds nothing (clause 6.3.17), which contributes nothing.
+/// word that it holds nothing (clause 6.3.17), which is an answer in full, unless it
+/// names something else that was not found.
 #[tokio::test]
 async fn a_source_that_fails_or_warns_contributes_in_part() {
     let id = "urn:ngsi-ld:ContextSourceRegistration:1";
     let warned = answer(1).insert_header("NGSILD-Warning", "199 source \"a source behind it did not answer\"");
     let status = |status: u16| ResponseTemplate::new(status);
+    let problem = |name: &str| status(404).set_body_json(json!({"type": format!("https://uri.etsi.org/ngsi-ld/errors/{name}"), "title": "none"}));
     for (answered, contributed) in [
         (answer(1), Some((1, AnswerExtent::InFull))),
         (warned, Some((1, AnswerExtent::InPart))),
         (status(500), Some((0, AnswerExtent::InPart))),
         (status(400), Some((0, AnswerExtent::InPart))),
-        (status(404), None),
+        (status(404), Some((0, AnswerExtent::InFull))),
+        (problem("ResourceNotFound"), Some((0, AnswerExtent::InFull))),
+        (problem("NonexistentTenant"), None),
+        (status(404).set_body_string("<html><body>404 Not Found</body></html>"), None),
     ] {
         let source = MockServer::start().await;
         answer_in_turn(&source, "GET", QUERY_PATH, [answered]).await;

@@ -78,7 +78,7 @@ pub(crate) fn settled<'t>(mut asked: Vec<&AskedBlock<'t>>, targets: &[&'t SplitT
             }),
         }
     }
-    // A source that answers that it found nothing leaves no entry.
+    // A source that answers a retrieval with 404 leaves no entry.
     gathered.push(Gathered {
         blocks: asked,
         entities: Vec::new(),
