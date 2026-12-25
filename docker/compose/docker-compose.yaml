@@ -24,7 +24,7 @@ services:
       - postgresql-data:/var/lib/postgresql
 
   andromeda:
-    image: ghcr.io/mskvarc/andromeda:1.1.1
+    image: ghcr.io/mskvarc/andromeda:1.1.2
     restart: unless-stopped
     # The broker stops within server.graceful_drain_timeout plus notifications.evaluation.drain_timeout,
     # 60 seconds by default; Docker waits only 10 seconds before it kills a container.
