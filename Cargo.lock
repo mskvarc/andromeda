@@ -1748,7 +1748,6 @@ dependencies = [
  "andromeda-ngsi-ld-query-evaluation",
  "andromeda-ngsi-ld-render",
  "andromeda-ngsi-ld-representation",
- "andromeda-ngsi-ld-vocabulary",
  "andromeda-persistence-failure",
  "andromeda-registration",
  "andromeda-retry",
