@@ -3,9 +3,9 @@
 //!
 //! The traversal is the Linked Entity engine's. What is decided here is which of its
 //! two readings runs: over whole Entities, or over split ones that are assembled
-//! first (clause 4.3.6.7). Where no context source is asked, because the read is one
-//! of a Snapshot or the tenant holds no registration, the parts held here are the
-//! whole.
+//! first (clause 4.3.6.7). Where no context source is asked, because the read is
+//! limited to this broker or the tenant holds no registration, the parts held here are
+//! the whole.
 
 use crate::{
     error::EntityError,
@@ -15,7 +15,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{
     graph::{LinkedGraph, RootEdges},
-    holding::LinkedHolding,
+    holding::{LinkedHolding, LinkedScope},
     join::TraversalBounds,
     split_traversal::traverse_split,
     traversal::traverse,
@@ -29,7 +29,7 @@ use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 pub struct LinkedReading<'r> {
     /// The branch they are read from.
     pub target: &'r ContextTarget,
-    /// Whether each holder has them whole.
+    /// Who holds them, as the operation says.
     pub holding: LinkedHolding,
     /// Whether they carry their clause 4.8 system times.
     pub sys_attrs: SysAttrsInclusion,
@@ -40,14 +40,30 @@ pub struct LinkedReading<'r> {
     pub carried: &'r [ReceivedState],
 }
 
+impl LinkedReading<'_> {
+    /// Who holds them in the branch they are read from. A Snapshot is limited to the
+    /// local scope whatever the operation says (clause 5.5.15).
+    pub(crate) const fn holding_in_branch(&self) -> LinkedHolding {
+        if self.target.permits_federation() {
+            self.holding
+        } else {
+            LinkedHolding::Local
+        }
+    }
+}
+
 impl EntityQueryService {
-    /// How the Linked Entities of a join are held for a request or a Subscription
-    /// whose `splitEntities` is `explicit`, `None` where it says nothing.
+    /// Who holds the Linked Entities of a join for a request or a Subscription that
+    /// considers the holders `scope` says.
     #[must_use]
-    pub fn linked_holding(&self, explicit: Option<bool>) -> LinkedHolding {
-        self.remote_linked
-            .as_ref()
-            .map_or(LinkedHolding::Whole, |remote| remote.split_entities(explicit).into())
+    pub fn linked_holding(&self, scope: LinkedScope) -> LinkedHolding {
+        match scope {
+            LinkedScope::Local => LinkedHolding::Local,
+            LinkedScope::Distributed { split_entities } => self
+                .remote_linked
+                .as_ref()
+                .map_or(LinkedHolding::Whole, |remote| remote.split_entities(split_entities).into()),
+        }
     }
 
     /// Follow the edges of `roots` to every Linked Entity within `bounds`, read as
@@ -67,10 +83,11 @@ impl EntityQueryService {
         reading: LinkedReading<'_>,
         reached: Option<ReachedEntities>,
     ) -> Result<LinkedGraph<Entity>, EntityError> {
-        if reading.holding == LinkedHolding::Split && self.consults_sources(reading.target) {
-            traverse_split(&mut AssemblingLinkedSource::new(self, reading, reached), roots, bounds).await
-        } else {
-            traverse(&CoreLinkedSource::new(self, reading), roots, bounds).await
+        match reading.holding_in_branch() {
+            LinkedHolding::Split if self.consults_sources(reading.target) => {
+                traverse_split(&mut AssemblingLinkedSource::new(self, reading, reached), roots, bounds).await
+            }
+            LinkedHolding::Split | LinkedHolding::Whole | LinkedHolding::Local => traverse(&CoreLinkedSource::new(self, reading), roots, bounds).await,
         }
     }
 }

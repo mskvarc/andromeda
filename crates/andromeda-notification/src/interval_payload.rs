@@ -26,7 +26,7 @@ use andromeda_entity::{
     },
 };
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
-use andromeda_linked_retrieval::{join::RetrievingJoin, narrowing::list::ListInForce};
+use andromeda_linked_retrieval::{holding::LinkedScope, join::RetrievingJoin, narrowing::list::ListInForce};
 use andromeda_ngsi_ld_compaction::entity_compactor::{EntityCompactor, EntityRead};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -95,9 +95,10 @@ impl PeriodicPayload<'_> {
         }
         let linked = match RetrievingJoin::from_mode(sub.notification.join) {
             Some(_) => {
+                let scope = LinkedScope::of_flags(sub.delivery.local_only, sub.delivery.split_entities);
                 let join = NotificationJoin {
                     target: self.target,
-                    holding: self.entity_query.linked_holding(sub.delivery.split_entities_in_force()),
+                    holding: self.entity_query.linked_holding(scope),
                     join_level: sub.notification.effective_join_level(),
                     sys_attrs,
                     context: &context,

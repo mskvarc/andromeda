@@ -19,7 +19,7 @@ pub(super) async fn notified_linked_graph(
     params: &NotificationBuildParams<'_>,
     context: &ContextSpec,
 ) -> Option<LinkedEntities> {
-    let holding = params.entity_query.linked_holding(params.sub.split_entities);
+    let holding = params.entity_query.linked_holding(params.sub.linked_scope());
     let key = LinkedKey::new(root.clone(), params.sub.notification_join_level, params.sub.notification_sys_attrs, holding);
     match cached_linked_graph(params.target, params.entity_query, main_entity, key, context, params.cache).await {
         Ok(resolved) => Some(resolved),

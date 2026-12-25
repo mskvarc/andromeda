@@ -36,6 +36,7 @@ use andromeda_federation::request::{EntityMapInUse, TriggeringRequest};
 use andromeda_http_extraction::{context_target, path_segment::EntityId, response_context_request::ResponseContextRequest};
 use andromeda_http_headers::{language::LanguageFilter, ngsild_entity_map::NgsiLdEntityMap, ngsild_warning::NgsiLdWarning};
 use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
+use andromeda_linked_retrieval::holding::LinkedScope;
 use andromeda_ngsi_ld_query::projection::instance_system_times::InstanceSystemTimes;
 use andromeda_ngsi_ld_render::{page_ceiling::PageByteCeiling, response::ResponseRenderer};
 use andromeda_ngsi_ld_request::geometry_media_type::require_geojson_for_geometry_property;
@@ -211,8 +212,8 @@ pub(crate) async fn get(
         sys_attrs,
         list: request_projection.list(),
         // A retrieval has no `splitEntities` of its own, so the default of the
-        // deployment applies, except where only the local scope is read.
-        holding: service.linked_holding(is_local.then_some(false)),
+        // deployment applies.
+        holding: service.linked_holding(LinkedScope::of_flags(Some(is_local), None)),
         carried: &carried,
     };
     let mut resolved = ResolvedJoin::prepare(service, &target, from_ref(&entity), &context, &request, None)

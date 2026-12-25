@@ -31,12 +31,14 @@ use andromeda_ngsi_ld_query::{
     source_merge::SourceMerge,
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
-use andromeda_ngsi_ld_request::{deferred_split_filters::DeferredSplitFilters, query::entity::admitted::AdmittedEntityQuery};
+use andromeda_ngsi_ld_request::{deferred_split_filters::DeferredSplitFilters, query::entity::admitted::AdmittedEntityQuery, query_narrowing::ExecutionScope};
 use axum::http::Uri as HttpUri;
 
 /// Whether an entity query runs under `splitEntities`, and the filters it
 /// holds back to the merged entities.
 pub(crate) struct SplitReading {
+    /// Whether the query is limited to this broker (clause 5.5.13).
+    scope: ExecutionScope,
     /// What the local candidates of the query are held to: deferred under
     /// `splitEntities`, which the Entity Map the query mints lists them by.
     candidates: CandidateFilters,
@@ -78,6 +80,7 @@ impl SplitReading {
         let merge = forwarded.map_or(SourceMerge::Unmerged, ForwardedQueryResults::source_merge);
         let gathered = split == CandidateFilters::Deferred && merge == SourceMerge::Merged;
         SplitReading {
+            scope: query.execution_scope(),
             candidates: split,
             deferred: gathered.then(|| query.defer_split_filters()),
             merge,
@@ -94,11 +97,14 @@ impl SplitReading {
         self.candidates == CandidateFilters::Deferred
     }
 
-    /// Whether each holder has the Linked Entities of the query's join whole.
+    /// Who holds the Linked Entities of the query's join.
     pub(crate) const fn linked_holding(&self) -> LinkedHolding {
-        match self.candidates {
-            CandidateFilters::Deferred => LinkedHolding::Split,
-            CandidateFilters::Applied => LinkedHolding::Whole,
+        match self.scope {
+            ExecutionScope::Local => LinkedHolding::Local,
+            ExecutionScope::Distributed => match self.candidates {
+                CandidateFilters::Deferred => LinkedHolding::Split,
+                CandidateFilters::Applied => LinkedHolding::Whole,
+            },
         }
     }
 
@@ -205,6 +211,7 @@ mod tests {
         result_budget::{ResultBudget, ResultLimits},
     };
     use andromeda_jsonld::context_spec::ContextSpec;
+    use andromeda_linked_retrieval::holding::LinkedHolding;
     use andromeda_ngsi_ld_entity::entity_state::EntityState;
     use andromeda_ngsi_ld_expansion::received_state::ReceivedState;
     use andromeda_ngsi_ld_model::{entity_system_times::EntitySystemTimes, query::body::Query, registration::forwarding_mode::ForwardingMode};
@@ -217,20 +224,25 @@ mod tests {
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
     use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation, parameters::EntityQueryParameters};
     use iri_rs::IriBuf;
-    use sonic_rs::json;
+    use sonic_rs::{Value, json};
     use std::{num::NonZeroU32, ptr, sync::Arc};
 
     /// A query filtering by `q`, admitted for Query Entities.
     fn filtered() -> AdmittedEntityQuery {
-        let body: Query = sonic_rs::from_value(&json!({"type": "Query", "q": "speed>50"})).expect("a valid clause 5.2.23 body");
+        admitted(&json!({"type": "Query", "q": "speed>50"}), None)
+    }
+
+    /// The query of the clause 5.2.23 `body` sent with `local`, admitted for Query
+    /// Entities.
+    fn admitted(body: &Value, local: Option<bool>) -> AdmittedEntityQuery {
+        let body: Query = sonic_rs::from_value(body).expect("a valid clause 5.2.23 body");
         let admission = FilterAdmission {
             complexity: FilterComplexityLimits::PARSED,
             language_targeting: LanguageTargeting::Specification,
         };
-        EntityQueryParameters::try_from(body)
-            .expect("an entity-applicable query")
-            .admit(EntityQueryOperation::Query, admission)
-            .expect("a query validation admits")
+        let mut parameters = EntityQueryParameters::try_from(body).expect("an entity-applicable query");
+        parameters.local = local;
+        parameters.admit(EntityQueryOperation::Query, admission).expect("a query validation admits")
     }
 
     /// What the sources answered with: `entities` from one inclusive source.
@@ -306,6 +318,22 @@ mod tests {
             rechecked.reached.is_some_and(|reached| ptr::eq(reached, &raw const hops)),
             "the hops of q reach what the page's reached"
         );
+    }
+
+    /// Clause 5.5.13 with Table 5.2.33-1: `local`, and the `*` type that implies it,
+    /// leave this broker as the one holder of what the query joins.
+    #[test]
+    fn the_join_of_a_query_limited_to_this_broker_has_no_other_holder() {
+        for (entity_type, local, split, holding) in [
+            ("Vehicle", Some(true), CandidateFilters::Applied, LinkedHolding::Local),
+            ("*", None, CandidateFilters::Applied, LinkedHolding::Local),
+            ("Vehicle", None, CandidateFilters::Applied, LinkedHolding::Whole),
+            ("Vehicle", Some(false), CandidateFilters::Deferred, LinkedHolding::Split),
+        ] {
+            let mut query = admitted(&json!({"type": "Query", "entities": [{"type": entity_type}]}), local);
+            let reading = SplitReading::of(&mut query, split, None);
+            pretty_assertions::assert_eq!(reading.linked_holding(), holding, "type {entity_type}, local {local:?}");
+        }
     }
 
     /// Without split entities every holder decides the filters, the local

@@ -10,6 +10,7 @@ use crate::{
     service::TemporalService,
     stub_broker::{StubBroker, admitted, live_target, service, service_over, uri},
 };
+use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
 use andromeda_json_literal::{JsonLiteral, piece::JsonPiece};
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
 use andromeda_linked_retrieval::{
@@ -216,9 +217,14 @@ fn bare(id: &str) -> TemporalBody {
 
 /// The join `params` asks for from `roots`.
 async fn joined(service: &TemporalService, roots: &[TemporalBody], params: &TemporalQueryParameters) -> TemporalLinkedJoin {
+    joined_in(&live_target(), service, roots, params).await
+}
+
+/// The join `params` asks for from `roots` in the branch `target`.
+async fn joined_in(target: &ContextTarget, service: &TemporalService, roots: &[TemporalBody], params: &TemporalQueryParameters) -> TemporalLinkedJoin {
     service
         .join_linked_temporal(
-            &live_target(),
+            target,
             roots,
             &admitted(params.clone()),
             extended_reading(&context()),
@@ -402,6 +408,33 @@ async fn a_subgraph_holder_is_asked_for_the_remaining_depth_and_the_visited_ids(
             visited: vec![uri("urn:ngsi-ld:T:A")],
         }]
     );
+}
+
+/// Clauses 5.5.13 and 5.5.15: a request with `local`, or a read of a Snapshot, uses no
+/// registration. The entity this broker recorded is joined, and the one it did not stays
+/// the URI its Relationship names, which nobody was asked for and is no failure.
+#[tokio::test]
+async fn a_join_limited_to_this_broker_asks_nobody() {
+    let key = SnapshotKey::try_from(3).expect("a positive key");
+    let snapshot = ContextTarget::Snapshot(SnapshotTarget::published(key, uri("urn:ngsi-ld:Snapshot:1")));
+    let (here, there) = ("urn:ngsi-ld:T:B", "urn:ngsi-ld:T:C");
+    let roots = [annotated_root("urn:ngsi-ld:T:A", &[here, there])];
+    for (target, local, reached) in [
+        (live_target(), None, vec![here, there]),
+        (live_target(), Some(false), vec![here, there]),
+        (live_target(), Some(true), vec![here]),
+        (snapshot, None, vec![here]),
+    ] {
+        let source = RecordingSource::returning(RemoteReach::Subgraph, [(uri(there), vec![remote_history(&bare(there)).await])]);
+        let service = service_with_remote(StubBroker::new([(uri(here), Vec::new())]), &source);
+        let params = TemporalQueryParameters { local, ..flat_join(1) };
+
+        let joined = joined_in(&target, &service, &roots, &params).await;
+
+        pretty_assertions::assert_eq!(appended_ids(&joined), reached, "{target:?} {local:?}");
+        pretty_assertions::assert_eq!(joined.failures(), &[] as &[LinkedResolutionFailure], "{target:?} {local:?}");
+        pretty_assertions::assert_eq!(source.calls().len(), reached.len() - 1, "{target:?} {local:?}");
+    }
 }
 
 /// A holder that did not advertise the temporal join is asked for the entity

@@ -23,7 +23,7 @@ use andromeda_linked_retrieval::{
     admission::LinkedOperation,
     filter_hops::FilterHops,
     graph::{LinkedGraph, RootEdges},
-    holding::LinkedHolding,
+    holding::{LinkedHolding, LinkedScope},
     join::TraversalBounds,
     typed::TypedEntities,
 };
@@ -304,11 +304,38 @@ async fn an_entity_stored_here_is_asked_of_nobody_unless_entities_are_split() {
             part("urn:r:1", "Room", &[("temperature", property(20))]),
         ];
         let tenant = Tenant::of(Store { entities, ..Store::default() }, sources);
-        let holding = tenant.service.linked_holding(explicit);
+        let holding = tenant.service.linked_holding(LinkedScope::of_flags(None, explicit));
         let graph = joined(&tenant, &Join { holding, ..split() }, None).await;
         let names: &[&str] = if whole { &["temperature"] } else { &["humidity", "temperature"] };
         pretty_assertions::assert_eq!(shown(&graph), [entity("urn:r:1", names)], "{split_default:?} {explicit:?}");
         pretty_assertions::assert_eq!(tenant.sent().len(), usize::from(!whole), "{split_default:?} {explicit:?}");
+    }
+}
+
+/// Clause 5.5.13: an operation limited to this broker uses no registration, whatever its
+/// `splitEntities` or the default of the deployment says. Room 1 is shown in the part
+/// stored here, and Room 2, which a source alone holds, isn't shown and isn't missed.
+#[tokio::test]
+async fn a_join_limited_to_this_broker_asks_nobody() {
+    for split_default in [SplitEntitiesDefault::Complete, SplitEntitiesDefault::Split] {
+        for explicit in [None, Some(true), Some(false)] {
+            let humid = |id: &str| part(id, "Room", &[("humidity", property(60))]);
+            let sources = Sources {
+                split_default,
+                ..Sources::from(vec![Source::of_rooms(vec![humid("urn:r:1"), humid("urn:r:2")])])
+            };
+            let entities = vec![
+                part("urn:s:1", "Sensor", &[("room", link("urn:r:1", "Room"))]),
+                part("urn:s:2", "Sensor", &[("room", link("urn:r:2", "Room"))]),
+                part("urn:r:1", "Room", &[("temperature", property(20))]),
+            ];
+            let tenant = Tenant::of(Store { entities, ..Store::default() }, sources);
+            let holding = tenant.service.linked_holding(LinkedScope::of_flags(Some(true), explicit));
+            let graph = joined(&tenant, &Join { holding, ..split() }, None).await;
+            pretty_assertions::assert_eq!(shown(&graph), [entity("urn:r:1", &["temperature"])], "{split_default:?} {explicit:?}");
+            pretty_assertions::assert_eq!(graph.failures, [], "{split_default:?} {explicit:?}");
+            pretty_assertions::assert_eq!((tenant.sent(), tenant.coverage_reads()), (vec![], 0), "{split_default:?} {explicit:?}");
+        }
     }
 }
 

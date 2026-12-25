@@ -127,7 +127,8 @@ impl RenderingKey {
 /// starts from rather than on the entity alone: two subscriptions selecting
 /// the same instances share one traversal, and two selecting differently
 /// never read each other's. Nor do one whose Entities are split and one whose are
-/// whole, whose Linked Entities other holders have a part of.
+/// whole, whose Linked Entities other holders have a part of, nor a `localOnly` one
+/// and one that asks context sources.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct LinkedKey {
     /// The rendering of the notified entity whose links are followed.
@@ -136,7 +137,7 @@ pub(crate) struct LinkedKey {
     join_level: NonZeroU32,
     /// Whether the linked entities carry their system attributes.
     instants: InstantsKey,
-    /// Whether each holder has the linked entities whole.
+    /// Who holds the linked entities.
     holding: LinkedHolding,
 }
 
@@ -404,9 +405,11 @@ mod tests {
             owner,
             LinkedKey::new(listed("https://example.com/owner"), one, SysAttrsInclusion::Include, whole)
         );
-        assert_ne!(
-            owner,
-            LinkedKey::new(listed("https://example.com/owner"), one, SysAttrsInclusion::Strip, LinkedHolding::Split)
-        );
+        for holding in [LinkedHolding::Split, LinkedHolding::Local] {
+            assert_ne!(
+                owner,
+                LinkedKey::new(listed("https://example.com/owner"), one, SysAttrsInclusion::Strip, holding)
+            );
+        }
     }
 }

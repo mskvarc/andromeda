@@ -258,21 +258,6 @@ pub struct SubscriptionDelivery {
     pub ngsild_conformance: Option<SpecVersion>,
 }
 
-impl SubscriptionDelivery {
-    /// The `splitEntities` its notifications are written by, `None` to defer to the
-    /// deployment default.
-    ///
-    /// Table 5.2.12-1: the member "does not apply in case localOnly is true", since no
-    /// context source is asked for a part of an entity then.
-    #[must_use]
-    pub const fn split_entities_in_force(&self) -> Option<bool> {
-        match self.local_only {
-            Some(true) => Some(false),
-            Some(false) | None => self.split_entities,
-        }
-    }
-}
-
 /// Whether a subscription is running, and since when
 /// (ETSI GS CIM 009 clause 5.2.12, `isActive` / `status` / `expiresAt`).
 #[derive(Debug, Clone, Serialize, Deserialize, TypedBuilder)]

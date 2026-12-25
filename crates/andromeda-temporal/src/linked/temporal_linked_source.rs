@@ -11,18 +11,18 @@
 //!
 //! This broker's history answers for the entities it recorded, and the
 //! remainder of the distributed system through [`RemoteTemporalLinkedSource`]
-//! for an `objectType`-annotated identifier it did not (clause 4.5.23.1). The
-//! temporal join is an extension, so a holder is asked for more than the
-//! entity itself only when it advertised that extension.
+//! for an `objectType`-annotated identifier it did not (clause 4.5.23.1), unless
+//! the read is limited to this broker (clause 5.5.13). The temporal join is an
+//! extension, so a holder is asked for more than the entity itself only when it
+//! advertised that extension.
 
 use crate::{
     error::TemporalError,
     port::read_scope::TemporalReadScope,
     read::compacted_history::compact_history,
-    remote_linked::TemporalLinkedWindow,
+    remote_linked::{RemoteTemporalLinkedSource, TemporalLinkedWindow},
     service::TemporalService,
 };
-use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_linked_retrieval::{
     candidate::LinkedCandidate,
@@ -42,15 +42,15 @@ use std::{
     num::{NonZeroU32, NonZeroUsize},
 };
 
-/// The Linked Entities of one temporal read: the branch they are read from,
-/// as the reader found it when the read began, the window they are rendered
-/// over, and the context they are compacted under.
+/// The Linked Entities of one temporal read: who is asked for them, the branch
+/// they are read from, as the reader found it when the read began, the window
+/// they are rendered over, and the context they are compacted under.
 #[derive(Clone, Copy)]
 pub(crate) struct TemporalLinkedSource<'s> {
-    /// The service holding the history and the remote half.
+    /// The service holding the history.
     service: &'s TemporalService,
-    /// The branch the history is read from.
-    target: &'s ContextTarget,
+    /// The remainder of the distributed system, `None` where it isn't asked.
+    remote: Option<&'s dyn RemoteTemporalLinkedSource>,
     /// The branch as the reader found it when the request began, which every
     /// level of the traversal is answered over.
     scope: TemporalReadScope<'s>,
@@ -63,11 +63,12 @@ pub(crate) struct TemporalLinkedSource<'s> {
 }
 
 impl<'s> TemporalLinkedSource<'s> {
-    /// The source reading `target`, found as `scope`, through `service` over
-    /// `window`, compiled as `compiled`, compacting under `context`.
+    /// The source reading the branch found as `scope` through `service`, and
+    /// `remote` for what it does not hold, over `window`, compiled as `compiled`,
+    /// compacting under `context`.
     pub(crate) const fn new(
         service: &'s TemporalService,
-        target: &'s ContextTarget,
+        remote: Option<&'s dyn RemoteTemporalLinkedSource>,
         scope: TemporalReadScope<'s>,
         compiled: &'s CompiledTemporalQuery,
         window: &'s TemporalLinkedWindow,
@@ -75,7 +76,7 @@ impl<'s> TemporalLinkedSource<'s> {
     ) -> TemporalLinkedSource<'s> {
         TemporalLinkedSource {
             service,
-            target,
+            remote,
             scope,
             compiled,
             window,
@@ -134,7 +135,7 @@ impl<'s> TemporalLinkedSource<'s> {
     /// request (clause 4.5.23): the candidate stays unresolved, and the read
     /// says what is missing.
     async fn fetch(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: HeldIdentifiers<'_>) -> RemoteRead<TemporalBody> {
-        let Some(remote) = self.service.remote_temporal_linked.as_ref() else {
+        let Some(remote) = self.remote else {
             return RemoteRead::nothing();
         };
         match remote.fetch_linked_temporal(&candidate.id, depth, held, self.window, self.context).await {
@@ -177,7 +178,7 @@ impl<'s> TemporalLinkedSource<'s> {
 
     /// How far the holders of `candidate` resolve on their own.
     async fn reach(&self, candidate: &LinkedCandidate) -> RemoteReach {
-        match self.service.remote_temporal_linked.as_ref() {
+        match self.remote {
             Some(remote) => remote.remote_reach(&candidate.id, self.context).await,
             None => RemoteReach::SingleEntity,
         }
@@ -197,11 +198,7 @@ impl LinkedSource for TemporalLinkedSource<'_> {
     }
 
     fn remote_fetch_limit(&self) -> Option<NonZeroUsize> {
-        self.service
-            .remote_temporal_linked
-            .as_ref()
-            .filter(|_| self.target.permits_federation())
-            .map(|remote| remote.concurrency())
+        self.remote.map(RemoteTemporalLinkedSource::concurrency)
     }
 
     fn remote_reach(&self, candidate: &LinkedCandidate) -> impl Future<Output = RemoteReach> + Send {

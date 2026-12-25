@@ -3,7 +3,7 @@
 //! service wired to in-memory doubles.
 
 use crate::reassembly_harness::{ReassemblyScene, SceneSpec, copy_subscription, default_iri};
-use andromeda_entity::query::one_part_source::OnePartSource;
+use andromeda_entity::query::{one_part_source::OnePartSource, remote_linked::RemoteLinkedEntitySource};
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, JsonValueTrait, Value, json};
 use std::sync::Arc;
@@ -32,7 +32,8 @@ fn city_with(name: &str, value: &str) -> EntityState {
     EntityState::from_slice(&sonic_rs::to_vec(&document).expect("the entity writes")).expect("a stored entity decodes")
 }
 
-/// The notification a source posts, carrying one Vehicle located in the City.
+/// The notification a source posts, carrying one Vehicle located in the City, which it
+/// declares to be one.
 fn notification() -> Value {
     json!({
         "id": "urn:ngsi-ld:Notification:inbound",
@@ -42,7 +43,7 @@ fn notification() -> Value {
         "data": [{
             "id": VEHICLE,
             "type": "Vehicle",
-            "locatedIn": {"type": "Relationship", "object": CITY}
+            "locatedIn": {"type": "Relationship", "object": CITY, "objectType": "City"}
         }]
     })
 }
@@ -138,25 +139,32 @@ async fn an_unheld_linked_entity_leaves_the_relayed_entity_alone() {
     }
 }
 
+/// A context source registered for the Cities, holding the part of the City with its
+/// `mayor`.
+fn part_of_the_city() -> Arc<OnePartSource> {
+    let information = json!({"entities": [{"type": default_iri("City")}]});
+    Arc::new(OnePartSource::new(
+        "urn:ngsi-ld:ContextSourceRegistration:cities".parse().expect("an identifier"),
+        sonic_rs::from_value(&information).expect("a registration block"),
+        city_with("mayor", "Anne"),
+    ))
+}
+
 /// Clause 4.3.6.7 with clause 5.8.6: where the Entities of the local subscription are
 /// split, a relayed copy carries the Linked Entity from the part held here and the one
-/// at a context source. Table 5.2.12-1 leaves that out for a `localOnly` one.
+/// at a context source. Table 5.2.12-1 leaves that out for a `localOnly` one, which asks
+/// no source.
 #[tokio::test]
 async fn a_relayed_entity_is_joined_to_all_parts_of_a_split_linked_entity() {
-    for (split, local_only, mayor) in [(true, false, json!("Anne")), (false, false, json!(null)), (true, true, json!(null))] {
-        let information = json!({"entities": [{"type": default_iri("City")}]});
-        let source = OnePartSource::new(
-            "urn:ngsi-ld:ContextSourceRegistration:cities".parse().expect("an identifier"),
-            sonic_rs::from_value(&information).expect("a registration block"),
-            city_with("mayor", "Anne"),
-        );
+    for (split, local_only, mayor, asked) in [(true, false, json!("Anne"), 1), (false, false, json!(null), 0), (true, true, json!(null), 0)] {
+        let source = part_of_the_city();
         let mut members = subscription_members(&json!({"join": "inline"}));
         members["splitEntities"] = json!(split);
         members["localOnly"] = json!(local_only);
         let entities = relayed_in(SceneSpec {
             subscription_members: members,
             held: vec![held_city()],
-            linked_source: Some(Arc::new(source)),
+            linked_source: Some(Arc::clone(&source) as Arc<dyn RemoteLinkedEntitySource>),
             ..SceneSpec::default()
         })
         .await;
@@ -164,5 +172,27 @@ async fn a_relayed_entity_is_joined_to_all_parts_of_a_split_linked_entity() {
         let city = &entities[0]["locatedIn"]["entity"];
         pretty_assertions::assert_eq!(city["name"]["value"], json!("Paris"), "{}", entities[0]);
         pretty_assertions::assert_eq!(city["mayor"]["value"], mayor, "{}", entities[0]);
+        pretty_assertions::assert_eq!(source.asked(), asked, "splitEntities {split}, localOnly {local_only}");
+    }
+}
+
+/// Clause 5.5.13: a `localOnly` subscription uses no registration. It holds no copy at a
+/// source either, and one relayed for it before its copies are withdrawn still asks no
+/// source for a City that is not held here.
+#[tokio::test]
+async fn a_relayed_entity_of_a_local_only_subscription_asks_no_source() {
+    for (local_only, asked) in [(true, 0), (false, 1)] {
+        let source = part_of_the_city();
+        let mut members = subscription_members(&json!({"join": "inline"}));
+        members["localOnly"] = json!(local_only);
+        let entities = relayed_in(SceneSpec {
+            subscription_members: members,
+            linked_source: Some(Arc::clone(&source) as Arc<dyn RemoteLinkedEntitySource>),
+            ..SceneSpec::default()
+        })
+        .await;
+
+        pretty_assertions::assert_eq!(ids(&entities), vec![VEHICLE], "localOnly {local_only}");
+        pretty_assertions::assert_eq!(source.asked(), asked, "localOnly {local_only}");
     }
 }

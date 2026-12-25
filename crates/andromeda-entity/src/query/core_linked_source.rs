@@ -6,18 +6,19 @@
 //! holds, each state compacted under the request context, and the remainder of
 //! the distributed system answers through [`RemoteLinkedEntitySource`] for an
 //! `objectType`-annotated identifier the store does not hold (clause
-//! 4.5.23.1). A Core `join` is a spec parameter every conformant holder honours
-//! (Tables 6.4.3.2-1 and 6.5.3.1-1), so a holder is always asked for the whole
-//! remaining depth.
+//! 4.5.23.1), unless the read is limited to this broker (clause 5.5.13). A Core
+//! `join` is a spec parameter every conformant holder honours (Tables 6.4.3.2-1
+//! and 6.5.3.1-1), so a holder is always asked for the whole remaining depth.
 
 use crate::{
     error::EntityError,
     port::retrieved_entity::RetrievedEntity,
-    query::{EntityQueryService, linked_graph::LinkedReading},
+    query::{EntityQueryService, linked_graph::LinkedReading, remote_linked::RemoteLinkedEntitySource},
 };
 use andromeda_linked_retrieval::{
     candidate::LinkedCandidate,
     held::HeldIdentifiers,
+    holding::LinkedHolding,
     representation::LinkedRepresentation,
     source::{LevelRead, LinkedSource, RemoteReach, RemoteRead, RemoteResolution},
     typed::TypedEntities,
@@ -36,8 +37,10 @@ use std::{
 /// The whole Linked Entities of one Core read or notification.
 #[derive(Clone, Copy)]
 pub(crate) struct CoreLinkedSource<'s> {
-    /// The service holding the store and the remote half.
+    /// The service holding the store.
     service: &'s EntityQueryService,
+    /// The remainder of the distributed system, `None` where it isn't asked.
+    remote: Option<&'s dyn RemoteLinkedEntitySource>,
     /// How they are read and written. What the holders of the roots nested stands
     /// for an entity the store does not hold.
     reading: LinkedReading<'s>,
@@ -45,8 +48,12 @@ pub(crate) struct CoreLinkedSource<'s> {
 
 impl<'s> CoreLinkedSource<'s> {
     /// The source reading as `reading` says through `service`.
-    pub(crate) const fn new(service: &'s EntityQueryService, reading: LinkedReading<'s>) -> CoreLinkedSource<'s> {
-        CoreLinkedSource { service, reading }
+    pub(crate) fn new(service: &'s EntityQueryService, reading: LinkedReading<'s>) -> CoreLinkedSource<'s> {
+        let remote = match reading.holding_in_branch() {
+            LinkedHolding::Local => None,
+            LinkedHolding::Whole | LinkedHolding::Split => service.remote_linked.as_deref(),
+        };
+        CoreLinkedSource { service, remote, reading }
     }
 
     /// Read the candidates the local store holds, in candidate order.
@@ -109,7 +116,7 @@ impl<'s> CoreLinkedSource<'s> {
     /// request (clause 4.5.23): the candidate stays unresolved, and the read
     /// says what is missing.
     async fn fetch(&self, candidate: &LinkedCandidate, depth: NonZeroU32, held: HeldIdentifiers<'_>) -> RemoteRead<Entity> {
-        let Some(remote) = self.service.remote_linked.as_ref() else {
+        let Some(remote) = self.remote else {
             return RemoteRead::nothing();
         };
         match remote.fetch_linked(&candidate.id, depth, held, self.reading.context).await {
@@ -181,11 +188,7 @@ impl LinkedSource for CoreLinkedSource<'_> {
     }
 
     fn remote_fetch_limit(&self) -> Option<NonZeroUsize> {
-        self.service
-            .remote_linked
-            .as_ref()
-            .filter(|_| self.reading.target.permits_federation())
-            .map(|remote| remote.concurrency())
+        self.remote.map(RemoteLinkedEntitySource::concurrency)
     }
 
     fn remote_reach(&self, _candidate: &LinkedCandidate) -> impl Future<Output = RemoteReach> + Send {
@@ -210,7 +213,7 @@ mod tests {
         spatial_acceleration::SpatialAcceleration,
     };
     use andromeda_configuration::schema::request_limits::RequestLimitsConfig;
-    use andromeda_context_space::context_target::ContextTarget;
+    use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
     use andromeda_federation::split_entities::SplitEntities;
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
@@ -246,18 +249,29 @@ mod tests {
     /// Traverse `depth` levels from `roots` through the Core source, under
     /// [`context`], excluding `contained_by`.
     async fn resolve(service: &EntityQueryService, roots: &[Entity], depth: u32, contained_by: &[Identifier]) -> LinkedGraph<Entity> {
+        let bounds = TraversalBounds::of(NonZeroU32::new(depth), Some(contained_by));
+        resolve_in(&ContextTarget::Live, LinkedHolding::Whole, service, roots, &bounds).await
+    }
+
+    /// Traverse from `roots` within `bounds` through the Core source, under [`context`],
+    /// in the branch `target` and from the holders `holding` says.
+    async fn resolve_in(
+        target: &ContextTarget,
+        holding: LinkedHolding,
+        service: &EntityQueryService,
+        roots: &[Entity],
+        bounds: &TraversalBounds,
+    ) -> LinkedGraph<Entity> {
         let context = context();
-        let target = ContextTarget::Live;
         let reading = LinkedReading {
-            target: &target,
-            holding: LinkedHolding::Whole,
+            target,
+            holding,
             sys_attrs: SysAttrsInclusion::Strip,
             context: &context,
             carried: &[],
         };
         let source = CoreLinkedSource::new(service, reading);
-        let bounds = TraversalBounds::of(NonZeroU32::new(depth), Some(contained_by));
-        traverse(&source, RootEdges::of::<TypedEntities>(roots), &bounds).await.expect("resolves")
+        traverse(&source, RootEdges::of::<TypedEntities>(roots), bounds).await.expect("resolves")
     }
 
     fn uri(value: &str) -> Identifier {
@@ -700,6 +714,33 @@ mod tests {
         assert!(resolved.nodes.is_empty());
         assert!(resolved.failures.is_empty(), "resolution reported failures: {:?}", resolved.failures);
         assert!(source.calls().is_empty());
+    }
+
+    /// Clauses 5.5.13 and 5.5.15: a read limited to this broker, as every one of a
+    /// Snapshot is, uses no registration. The Entity stored here is joined, and the
+    /// one that is not stays the URI its Relationship names. Nobody was asked for it,
+    /// so that is no failure.
+    #[tokio::test]
+    async fn a_read_limited_to_this_broker_joins_what_is_stored_and_asks_nobody() {
+        let (here, there) = ("urn:ngsi-ld:T:B", "urn:ngsi-ld:T:C");
+        let roots = vec![root_with_object_type("urn:ngsi-ld:T:A", &[here, there])];
+        let bounds = TraversalBounds::of(NonZeroU32::new(1), None);
+        let key = SnapshotKey::try_from(3).expect("a positive key");
+        let snapshot = ContextTarget::Snapshot(SnapshotTarget::published(key, uri("urn:ngsi-ld:Snapshot:1")));
+        for (target, holding, reached) in [
+            (&ContextTarget::Live, LinkedHolding::Whole, &[here, there][..]),
+            (&ContextTarget::Live, LinkedHolding::Local, &[here]),
+            (&snapshot, LinkedHolding::Whole, &[here]),
+        ] {
+            let source = RecordingSource::returning([(uri(there), vec![root(there, &[])])]);
+            let store = StubStore::new([(uri(here), stored(here, &[]))]);
+
+            let resolved = resolve_in(target, holding, &service_with_remote(store, &source), &roots, &bounds).await;
+
+            pretty_assertions::assert_eq!(ids(&resolved), reached, "{target:?} {holding:?}");
+            pretty_assertions::assert_eq!(resolved.failures, [], "{target:?} {holding:?}");
+            pretty_assertions::assert_eq!(source.calls().len(), reached.len() - 1, "{target:?} {holding:?}");
+        }
     }
 
     /// A remainder of the system that cannot be consulted degrades the join

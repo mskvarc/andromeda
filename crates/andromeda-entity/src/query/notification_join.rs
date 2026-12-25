@@ -28,8 +28,8 @@ use tracing::{debug, warn};
 pub struct NotificationJoin<'a> {
     /// The branch the entities are read from.
     pub target: &'a ContextTarget,
-    /// Whether each holder has the linked entities whole, as the subscription's
-    /// `splitEntities` says.
+    /// Who holds the linked entities, as the subscription's `localOnly` and
+    /// `splitEntities` say.
     pub holding: LinkedHolding,
     /// How many levels are followed.
     pub join_level: NonZeroU32,

@@ -621,6 +621,11 @@ async fn held_by_source(id: &str, members: Value) -> (Identifier, Vec<TemporalHi
 /// The settlement of `q` over the Vehicle part `window`, this broker holding
 /// `broker` and the remainder of the system `others`.
 async fn settled_beside(broker: StubBroker, others: &Arc<OtherHolders>, q: &str, window: &TemporalDocument) -> SplitSettlement {
+    settled_under(broker, others, &split_query(q), window).await
+}
+
+/// As [`settled_beside`], under the query `params`.
+async fn settled_under(broker: StubBroker, others: &Arc<OtherHolders>, params: &AdmittedTemporalRequest, window: &TemporalDocument) -> SplitSettlement {
     let service = service_over(Arc::new(broker), Some(Arc::clone(others) as Arc<dyn RemoteTemporalLinkedSource>));
     let parts = AnsweredParts {
         in_window: vec![window],
@@ -629,7 +634,7 @@ async fn settled_beside(broker: StubBroker, others: &Arc<OtherHolders>, q: &str,
     service
         .settle_split_filters(
             &live_target(),
-            &split_query(q),
+            params,
             QueryReading {
                 context: &ContextSpec::none(),
                 language_targeting: LanguageTargeting::Specification,
@@ -670,6 +675,24 @@ async fn a_target_split_between_this_broker_and_a_source_is_judged_on_both_halve
     );
     let silent = OtherHolders::new([]);
     pretty_assertions::assert_eq!(settled_beside(local(), &silent, FREE_PARKING, &window).await.retained.len(), 0);
+}
+
+/// Clause 5.5.13: a query with `local` uses no registration, so a hop of it reads the
+/// target of this broker alone.
+#[tokio::test]
+async fn a_hop_of_a_query_limited_to_this_broker_asks_nobody() {
+    let window = parked_vehicle().await;
+    for (local, asked) in [(None, 1), (Some(true), 0)] {
+        let here = StubBroker::new([]).paging(uri(PARKING), vec![free(3.0, "2020-08-01T12:20:00Z")]);
+        let source = OtherHolders::new([]);
+        let params = admitted(TemporalQueryParameters {
+            local,
+            ..split_params(FREE_PARKING)
+        });
+        let settlement = settled_under(here, &source, &params, &window).await;
+        pretty_assertions::assert_eq!(settlement.retained.into_iter().collect::<Vec<_>>(), vec![uri(VEHICLE)], "{local:?}");
+        pretty_assertions::assert_eq!(source.asked().len(), asked, "{local:?}");
+    }
 }
 
 /// A target no registration of this broker records is held by two sources,

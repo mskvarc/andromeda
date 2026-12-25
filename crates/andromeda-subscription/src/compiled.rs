@@ -17,7 +17,7 @@ use crate::{
 };
 use andromeda_context_commit::subscription_key::SubscriptionKey;
 use andromeda_http_headers::language::LanguageFilter;
-use andromeda_linked_retrieval::narrowing::list::ListInForce;
+use andromeda_linked_retrieval::{holding::LinkedScope, narrowing::list::ListInForce};
 use andromeda_ngsi_ld_lexicon::{attribute_iri::AttributeIri, identifier::Identifier, positive_milliseconds::PositiveMilliseconds, spec_version::SpecVersion};
 use andromeda_ngsi_ld_model::{
     entity_selector::EntitySelector,
@@ -193,9 +193,9 @@ pub struct CompiledSubscription {
     pub notification_join_level: NonZeroU32,
     /// When true, this subscription only matches locally-stored entities (clause 5.5.13).
     pub local_only: bool,
-    /// Whether the linked entities of a notification are assumed split across context
-    /// sources (Table 5.2.12-1 `splitEntities`): `Some(false)` for a subscription
-    /// restricted to this broker, `None` to defer to the deployment default.
+    /// Whether single entities are assumed split across context sources (Table 5.2.12-1
+    /// `splitEntities`), `None` to defer to the deployment default. It does not apply to
+    /// a subscription restricted to this broker.
     pub split_entities: Option<bool>,
     /// The NGSI-LD version the Entities of a notification are amended to
     /// conform to before they are sent (Table 5.2.12-1 `ngsildConformance`,
@@ -214,6 +214,13 @@ impl CompiledSubscription {
     #[must_use]
     pub fn list_in_force(&self) -> ListInForce<'_> {
         ListInForce::of(Some(&self.notification_projection), &self.notification_attributes)
+    }
+
+    /// Which holders the linked entities of its notifications are read from (clause
+    /// 5.5.13).
+    #[must_use]
+    pub const fn linked_scope(&self) -> LinkedScope {
+        LinkedScope::of_flags(Some(self.local_only), self.split_entities)
     }
 
     /// The `q`, `geoQ` and `scopeQ` an entity is filtered by (clause 5.8.6);

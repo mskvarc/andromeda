@@ -50,8 +50,8 @@ pub(crate) struct JoinRequest<'a> {
     /// The clause 4.21 list the request narrows its roots by, which reaches
     /// every Linked Entity (clause 5.7.1.5).
     pub(crate) list: ListInForce<'a>,
-    /// Whether each holder has the linked entities whole, as the `splitEntities` in
-    /// force says.
+    /// Who holds the linked entities, as the `local` and the `splitEntities` in force
+    /// say.
     pub(crate) holding: LinkedHolding,
     /// The Linked Entities the holders of the roots nested under them, read
     /// into the model: they stand for an entity the store does not hold, or, where
@@ -64,7 +64,7 @@ impl<'a> JoinRequest<'a> {
     ///
     /// Both query bindings describe their traversal with the very same
     /// parameter set, so neither spells the request out itself. `holding` says
-    /// whether linked entities are split, and `carried` is what the roots' holders
+    /// who holds linked entities, and `carried` is what the roots' holders
     /// nested under them.
     pub(crate) fn of_query(
         query: &'a EntityQueryParameters,

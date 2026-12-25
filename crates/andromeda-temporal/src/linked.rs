@@ -18,7 +18,7 @@ use crate::{
     linked::temporal_linked_source::TemporalLinkedSource,
     port::read_scope::ScopeReach,
     query_reading::QueryReading,
-    remote_linked::TemporalLinkedWindow,
+    remote_linked::{RemoteTemporalLinkedSource, TemporalLinkedWindow},
     service::TemporalService,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -39,7 +39,7 @@ use andromeda_ngsi_ld_query::projection::{
 };
 use andromeda_ngsi_ld_render::temporal::temporal_evolutions::TemporalEvolutions;
 use andromeda_ngsi_ld_representation::linked_resolution_failure::LinkedResolutionFailure;
-use andromeda_ngsi_ld_request::query::temporal::admitted::AdmittedTemporalRequest;
+use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest};
 use iri_rs::IriBuf;
 
 /// A traversed temporal join, ready to be planned and written.
@@ -79,6 +79,15 @@ impl TemporalLinkedJoin {
 }
 
 impl TemporalService {
+    /// Whom a read of `target` by `params` asks for a linked entity beside this broker:
+    /// nobody for a Snapshot or a request with `local`, which use no registration
+    /// (clauses 5.5.13 and 5.5.15), and nobody without federation.
+    pub(crate) fn consulted_linked_source(&self, target: &ContextTarget, params: &TemporalQueryParameters) -> Option<&dyn RemoteTemporalLinkedSource> {
+        self.remote_temporal_linked
+            .as_deref()
+            .filter(|_| target.permits_federation() && !params.is_local())
+    }
+
     /// Traverse from the compact `roots` to their Linked Entities over the
     /// window `params` selects, when `params` asks for a join that retrieves.
     ///
@@ -118,7 +127,7 @@ impl TemporalService {
             )
             .await?;
         let scope = self.reader.read_scope(target, ScopeReach::Every).await?;
-        let source = TemporalLinkedSource::new(self, target, scope, &compiled, &window, context);
+        let source = TemporalLinkedSource::new(self, self.consulted_linked_source(target, params), scope, &compiled, &window, context);
         let bounds = TraversalBounds::of(params.join_level, params.contained_by.as_deref());
         let graph = traverse(&source, RootEdges::of::<TemporalEvolutions>(roots), &bounds).await?;
 

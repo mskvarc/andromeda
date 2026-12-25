@@ -14,7 +14,8 @@
 //! A target is read from every holder, as the parts of a split entity are:
 //! this broker when it records the entity, and every context source whose
 //! registration covers it, which is asked for the attributes the hops read of
-//! it and the window alone. The parts are merged by Attribute and `datasetId`
+//! it and the window alone. A request limited to this broker uses no
+//! registration (clause 5.5.13). The parts are merged by Attribute and `datasetId`
 //! into one entity. A holder that fails leaves its part out and is reported, so
 //! the query is answered with a warning. A hop judges a target on its
 //! instances inside the window alone (clause 5.7.4.4 steps S2 and S3), so a
@@ -25,7 +26,7 @@ use crate::{
     error::TemporalError,
     port::read_scope::{ScopeReach, TemporalReadScope},
     query_reading::QueryReading,
-    remote_linked::TemporalLinkedWindow,
+    remote_linked::{RemoteTemporalLinkedSource, TemporalLinkedWindow},
     service::TemporalService,
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -85,8 +86,8 @@ impl<'a> LinkedEntities<'a> for &'a HopTargets<'a> {
 
 /// How the targets of one level are read.
 pub(crate) struct TargetRead<'r> {
-    /// The branch the targets are read from.
-    pub(crate) target: &'r ContextTarget,
+    /// The remainder of the distributed system, `None` where it isn't asked.
+    pub(crate) remote: Option<&'r dyn RemoteTemporalLinkedSource>,
     /// The read scope this broker's history is read in.
     pub(crate) scope: &'r TemporalReadScope<'r>,
     /// The window as this broker's own history answers it.
@@ -160,7 +161,7 @@ impl TemporalService {
                 )
                 .await?;
             let read = TargetRead {
-                target,
+                remote: self.consulted_linked_source(target, params),
                 scope: &scope,
                 compiled: &compiled,
                 window: &window,
@@ -178,8 +179,8 @@ impl TemporalService {
         Ok(reading)
     }
 
-    /// Read `ids` over the window from every holder: this broker when it
-    /// records them, and the remainder of the system whether or not it does,
+    /// Read `ids` over the window from every holder `read` asks: this broker when
+    /// it records them, and the remainder of the system whether or not it does,
     /// since clause 5.7.4.4 makes the Temporal Evolution of an Entity the union
     /// of what every part holds. `visited` names every target the walk has read
     /// or is reading.
@@ -191,7 +192,6 @@ impl TemporalService {
         let catalogued = self.reader.entity_types(read.scope, ids).await?;
         let compactor = self.engine().compactor(read.context);
         let compactor = EntityCompactor::new(&compactor);
-        let remote = self.remote_temporal_linked.as_ref().filter(|_| read.target.permits_federation());
         let mut level = HopReading::default();
         for id in ids {
             let mut parts: Vec<TemporalHistory> = Vec::new();
@@ -202,7 +202,7 @@ impl TemporalService {
                     Err(error) => tracing::debug!("Failed to read the temporal evolution of hop target {}: {}", id, error),
                 }
             }
-            if let Some(remote) = remote {
+            if let Some(remote) = read.remote {
                 match remote
                     .fetch_linked_temporal(id, NonZeroU32::MIN, HeldIdentifiers::new(visited, id), read.window, read.context)
                     .await

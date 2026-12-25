@@ -1,6 +1,6 @@
-//! Clauses 4.3.6.7 and 5.8.6: the linked Entity of a `join` is assembled where the
-//! subscription's Entities are split, in a notification of a change and in a periodic
-//! one alike.
+//! Clauses 4.3.6.7, 5.5.13 and 5.8.6: the linked Entity of a `join` is assembled where
+//! the subscription's Entities are split, and read here alone where it is `localOnly`, in
+//! a notification of a change and in a periodic one alike.
 
 use crate::{
     interval_payload::PeriodicPayload,
@@ -125,13 +125,13 @@ async fn on_a_change(count: usize, subscription: Subscription, entity_query: &En
     join_all(notified).await
 }
 
-/// The `humidity` a periodic notification of the Sensor joins to it.
-async fn on_an_interval(subscription: &Subscription) -> Option<i64> {
+/// The `humidity` a periodic notification of the Sensor joins to it from `entity_query`.
+async fn on_an_interval(subscription: &Subscription, entity_query: &EntityQueryService) -> Option<i64> {
     let payload = PeriodicPayload {
         target: &ContextTarget::Live,
         engine: &offline_engine(),
         entity_system_times: &NoEntities,
-        entity_query: &beside(part_of_the_room()),
+        entity_query,
         at: Utc::now(),
     };
     let data = payload.entities(subscription, vec![sensor()], shape()).await;
@@ -152,7 +152,29 @@ async fn a_notification_joins_assembled_entities_where_its_subscription_says_the
     ] {
         let on_a_change = on_a_change(1, subscription(members), &beside(part_of_the_room())).await;
         pretty_assertions::assert_eq!(on_a_change, [humidity], "on a change: {members:?}");
-        pretty_assertions::assert_eq!(on_an_interval(&subscription(members)).await, humidity, "on an interval: {members:?}");
+        let on_an_interval = on_an_interval(&subscription(members), &beside(part_of_the_room())).await;
+        pretty_assertions::assert_eq!(on_an_interval, humidity, "on an interval: {members:?}");
+    }
+}
+
+/// Clause 5.5.13: a `localOnly` subscription uses no registration, whatever its
+/// `splitEntities` says, so its join asks no source for a Room that isn't stored here.
+/// Any other asks once.
+#[tokio::test]
+async fn a_local_only_subscription_asks_no_source_for_a_linked_entity() {
+    for split in [None, Some(false), Some(true)] {
+        for (local_only, asked) in [(true, 0), (false, 1)] {
+            let members: Vec<(&str, bool)> = split
+                .map(|split| ("splitEntities", split))
+                .into_iter()
+                .chain([("localOnly", local_only)])
+                .collect();
+            let source = part_of_the_room();
+            on_a_change(1, subscription(&members), &beside(Arc::clone(&source))).await;
+            pretty_assertions::assert_eq!(source.asked(), asked, "on a change: {members:?}");
+            on_an_interval(&subscription(&members), &beside(Arc::clone(&source))).await;
+            pretty_assertions::assert_eq!(source.asked(), 2 * asked, "on an interval: {members:?}");
+        }
     }
 }
 
