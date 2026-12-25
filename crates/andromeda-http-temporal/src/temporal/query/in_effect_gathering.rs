@@ -22,7 +22,13 @@ use crate::temporal::{
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_federation::{in_effect_probe::InEffectReading, outcome::ForwardedTemporalEntities, split_entities::SplitEntities};
+use andromeda_entity_map::contribution::{AnswerExtent, SourceContribution};
+use andromeda_federation::{
+    entity_result::temporal_contributions_of,
+    in_effect_probe::InEffectReading,
+    outcome::ForwardedTemporalEntities,
+    split_entities::SplitEntities,
+};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory};
@@ -43,6 +49,20 @@ impl InEffectGathering {
     /// Every part a source answered a probe with.
     pub(crate) fn answered_documents(&self) -> impl Iterator<Item = &TemporalDocument> {
         instance_documents(&self.sources)
+    }
+
+    /// The registrations whose source answered a probe in part, for the `EntityMap` of
+    /// the read: an entity the filters reject for a Scope such a source left out was not
+    /// checked (clause 4.3.6.7). What the probes did answer belongs to no page, so the
+    /// map is told of none of it.
+    pub(crate) fn unread_contributions(&self) -> impl Iterator<Item = SourceContribution> {
+        temporal_contributions_of(&self.sources)
+            .filter(|contribution| contribution.extent == AnswerExtent::InPart)
+            .map(|contribution| SourceContribution {
+                entity_ids: Vec::new(),
+                linked_map: None,
+                ..contribution
+            })
     }
 }
 
@@ -135,4 +155,54 @@ pub(crate) async fn gather_in_effect(
         .await
         .with_instance(query.instance)?;
     Ok(Some(InEffectGathering { sources: probed, local }))
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{temporal::query::in_effect_gathering::InEffectGathering, test_history::held_history};
+    use andromeda_entity_map::contribution::{AnswerExtent, SourceContribution};
+    use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
+    use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
+    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
+    use andromeda_temporal::local_in_effect::LocalInEffect;
+    use sonic_rs::json;
+
+    /// Clause 4.3.6.7: a source that failed a probe, or stopped short in it, left out
+    /// Scopes the filters may have needed, so it contributes in part. The entities a
+    /// probe answered may have no instance in the window, so the map lists none for it.
+    #[tokio::test]
+    async fn a_source_that_left_something_out_of_a_probe_contributes_in_part() {
+        let registration = |name: &str| -> Identifier { format!("urn:r:{name}").parse().expect("an identifier") };
+        let mut sources = Vec::new();
+        for (name, warnings, partial_pages) in [
+            ("whole", Vec::new(), Vec::new()),
+            (
+                "failed",
+                vec![NgsiLdWarning::new(WarnCode::MiscellaneousPersistentWarning, "returned HTTP 500".to_owned())],
+                Vec::new(),
+            ),
+            ("short", Vec::new(), vec![PartialPage::Unranged]),
+        ] {
+            sources.push(ForwardedTemporalEntities {
+                registration_id: Some(registration(name)),
+                mode: ForwardingMode::Inclusive,
+                entities: vec![held_history(json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle"})).await],
+                warnings,
+                linked_map: None,
+                partial_pages,
+            });
+        }
+        let gathering = InEffectGathering {
+            sources,
+            local: LocalInEffect::default(),
+        };
+        let expected = ["failed", "short"].map(|name| SourceContribution {
+            registration: registration(name),
+            entity_ids: Vec::new(),
+            extent: AnswerExtent::InPart,
+            linked_map: None,
+        });
+        pretty_assertions::assert_eq!(gathering.unread_contributions().collect::<Vec<_>>(), expected);
+    }
 }

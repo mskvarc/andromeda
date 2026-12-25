@@ -111,9 +111,10 @@ pub(crate) fn open_window(params: &mut TemporalQueryParameters) -> Result<(), Te
 ///
 /// The recording itself is the same for every read that runs under a map and
 /// belongs to the map policy; this is the temporal query's half of it: the
-/// histories this broker still answers with, together with the Linked Entities
-/// the join reached, which clause 5.5.14 counts as part of the same unitary
-/// request, and the classification of the two vocabularies of failure.
+/// histories this broker still answers with, or the ones the merge kept where
+/// `matches` holds them, together with the Linked Entities the join reached, which
+/// clause 5.5.14 counts as part of the same unitary request, and the classification
+/// of the two vocabularies of failure.
 ///
 /// # Errors
 ///
@@ -123,19 +124,21 @@ pub(crate) async fn record_query_map(
     entity_maps: &EntityMapService,
     read: &TemporalHistoryRead<'_>,
     map_use: EntityMapUse,
-    contributions: Vec<SourceContribution>,
+    (contributions, mut matches): (Vec<SourceContribution>, PageMatches),
     linked_ids: Vec<Identifier>,
     instance: &Uri,
 ) -> Result<Option<Identifier>, ProblemResponse> {
+    match &mut matches {
+        PageMatches::Merged(survivors) => survivors.extend(linked_ids.iter().cloned()), // clone: the match set owns its identifiers
+        PageMatches::Undecided | PageMatches::PerSource => {}
+    }
     let local = LocalHistoryEntities::Queried {
         read,
         linked: &linked_ids,
         instance,
     };
     entity_maps
-        // Temporal split pruning is not narrowed by the deferred filters here,
-        // so each source's answer is recorded on its own terms (clause 5.7.4.4).
-        .record_read(map_use, contributions, &local, PageMatches::PerSource)
+        .record_read(map_use, contributions, &local, matches)
         .await
         .map_err(|failure| match failure {
             RecordingFailure::LocalEntities(problem) => problem,

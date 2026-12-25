@@ -2,6 +2,7 @@ use crate::{
     temporal::{
         TemporalQueryParameters,
         query::{
+            filter_decision::FilterDecision,
             forwarding::ForwardedHistory,
             hub_aggregation::{HubAggregates, name_by_every_part, parts_past_the_cut, with_local_parts},
             key_instances::GatheredKeys,
@@ -152,6 +153,7 @@ async fn an_unaggregated_entity_that_could_not_be_aggregated_here_leaves_the_mer
         ],
         warnings: Vec::new(),
         contributions: Vec::new(),
+        decision: FilterDecision::ByEachHolder,
     };
     let nothing_aggregated = HubAggregates {
         unaggregated: [1, 2, 4].map(|number| id(&format!("urn:ngsi-ld:Vehicle:{number}"))).into_iter().collect(),
@@ -172,6 +174,7 @@ async fn an_entity_aggregated_here_replaces_its_merged_holders() {
         entities: vec![vehicle(1, &[1]).await, vehicle(2, &[2]).await, vehicle(3, &[3]).await],
         warnings: Vec::new(),
         contributions: Vec::new(),
+        decision: FilterDecision::ByEachHolder,
     };
     let aggregated = HubAggregates {
         ids: [id("urn:ngsi-ld:Vehicle:2")].into_iter().collect(),

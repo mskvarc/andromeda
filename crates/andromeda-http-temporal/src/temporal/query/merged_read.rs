@@ -23,6 +23,7 @@ use crate::temporal::{
     query::{
         answered_page::PageOutline,
         element_boundary,
+        filter_decision::LocalExtent,
         forwarding::{ForwardedHistory, TemporalForwarding},
         hub_aggregation::aggregate_at_hub,
         in_effect_gathering::{GatheringRequest, InEffectGathering},
@@ -132,6 +133,8 @@ impl MergedRead<'_> {
         let local = (local_parts, (&local_result.projection, joining), self.local.merged);
         let (mut merged, source_periods, missing) = Box::pin(reduced_merge(self.service, self.sources, self.gathering, merge, local, answers)).await?;
         let completeness = bound_merged_history(&mut merged, completeness, self.contributed, local_result.page, params).with_instance(instance)?;
+        let extent = LocalExtent::of(local_result.range.as_ref(), local_result.reach, cut);
+        let matches = merged.decision.page_matches(&merged.entities, &unread, extent);
         let CutPage {
             mut entities,
             total,
@@ -174,6 +177,7 @@ impl MergedRead<'_> {
             // not point past.
             boundary: element_boundary(&entities),
             contributions: merged.contributions,
+            matches,
         };
         Ok((entities, local_result.projection, outline))
     }

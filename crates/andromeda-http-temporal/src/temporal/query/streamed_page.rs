@@ -27,7 +27,7 @@ use crate::{
     },
     temporal_answer::start_temporal_page,
 };
-use andromeda_entity_map::reuse::EntityMapUse;
+use andromeda_entity_map::{recording::PageMatches, reuse::EntityMapUse};
 use andromeda_federation::outcome::ForwardedTemporalEntities;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_http_response::unreadable_entity_warning::{UnreadableEntity, with_unreadable_entity_warnings};
@@ -106,6 +106,7 @@ pub(super) async fn answer_streamed_page(
         reach,
         boundary,
         contributions,
+        matches: PageMatches::PerSource,
     };
     answering.respond(rendered, outline, Vec::new(), map_use).await
 }

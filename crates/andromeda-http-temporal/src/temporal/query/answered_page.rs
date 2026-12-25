@@ -19,7 +19,7 @@ use crate::{
         },
     },
 };
-use andromeda_entity_map::{contribution::SourceContribution, reuse::EntityMapUse};
+use andromeda_entity_map::{contribution::SourceContribution, recording::PageMatches, reuse::EntityMapUse};
 use andromeda_http_context_registry::response_rendering::ResponseContextSource;
 use andromeda_http_extraction::{api_root::ApiRoot, prefer::PreferHeader};
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
@@ -69,6 +69,8 @@ pub(super) struct PageOutline {
     pub(super) boundary: Option<(Identifier, Identifier)>,
     /// What each context source contributed to the page.
     pub(super) contributions: Vec<SourceContribution>,
+    /// What the page says of the entities a reused map lists (clause 5.5.9.3).
+    pub(super) matches: PageMatches,
 }
 
 impl<'a> QueryAnswering<'a> {
@@ -105,9 +107,10 @@ impl<'a> QueryAnswering<'a> {
             reach,
             boundary,
             contributions,
+            matches,
         } = outline;
         let status = response_status(range.as_ref(), &map_use);
-        let entity_map_uri = record_query_map(&self.state.entity_maps, self.read, map_use, contributions, linked_ids, self.uri).await?;
+        let entity_map_uri = record_query_map(&self.state.entity_maps, self.read, map_use, (contributions, matches), linked_ids, self.uri).await?;
         // Reach is read from the matching entities alone: a flat clause 4.5.23
         // join appends linked entities that accompany the result set rather
         // than belonging to it.

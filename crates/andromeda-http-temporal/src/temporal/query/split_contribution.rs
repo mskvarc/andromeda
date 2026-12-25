@@ -25,6 +25,7 @@ use crate::temporal::{
     TemporalQueryParameters,
     collect_temporal_warnings,
     query::{
+        filter_decision::FilterDecision,
         forwarding::{ForwardedHistory, HistoryReach},
         hub_aggregation::render_merged_instances,
         in_effect_gathering::{InEffectGathering, instance_documents},
@@ -340,6 +341,7 @@ pub(crate) async fn merge_with_contributions(
         merge.params,
         instance,
     )?;
+    merged.decision = FilterDecision::of(settlement.as_ref(), rendered.as_ref().map(|(entities, _)| entities.as_slice()));
     if let Some(settlement) = settlement {
         retain_settled(&mut merged.entities, merge.contributed, &settlement);
         if let Some(narrowing) = &settlement.narrowing {
@@ -354,6 +356,7 @@ pub(crate) async fn merge_with_contributions(
     }
     if let Some(gathering) = &in_effect {
         merged.warnings.extend(collect_temporal_warnings(&gathering.sources));
+        merged.contributions.extend(gathering.unread_contributions());
     }
     Ok(merged)
 }

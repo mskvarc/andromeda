@@ -7,7 +7,10 @@ use crate::temporal::{
     ResultInstanceExt,
     TemporalQueryParameters,
     collect_temporal_warnings,
-    query::forwarding::{ForwardedHistory, too_many_results},
+    query::{
+        filter_decision::FilterDecision,
+        forwarding::{ForwardedHistory, too_many_results},
+    },
 };
 use andromeda_entity_map::contribution::SourceContribution;
 use andromeda_federation::{
@@ -40,6 +43,8 @@ pub(crate) struct MergedTemporalHistory {
     /// Which registration returned which entity, and under which map, captured
     /// before the merge erased the boundary (clauses 5.2.39 and 5.5.14).
     pub(crate) contributions: Vec<SourceContribution>,
+    /// Who decided which of the entities the filters keep.
+    pub(crate) decision: FilterDecision,
 }
 
 /// Fold what the context sources returned into the local rows.
@@ -73,6 +78,7 @@ pub(crate) fn merge_forwarded_history(
             entities: local_entities,
             warnings: Vec::new(),
             contributions: Vec::new(),
+            decision: FilterDecision::ByEachHolder,
         });
     };
     let contributed = history.holds_remote_entities();
@@ -123,5 +129,6 @@ pub(crate) fn merge_forwarded_history(
         entities,
         warnings,
         contributions,
+        decision: FilterDecision::ByEachHolder,
     })
 }

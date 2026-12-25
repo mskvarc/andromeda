@@ -59,6 +59,8 @@ mod answered_page;
 mod assembled_page;
 /// Computing again the whole-range aggregates that reach past the end of a page.
 mod cut_aggregates;
+/// Who decided which entities the filters keep.
+mod filter_decision;
 /// What the context sources first answer, and what it leaves open.
 mod first_answers;
 /// A followed pointer of a POST query, resolved to the held query.

@@ -31,7 +31,7 @@ use crate::temporal::{
     },
     scope_histories::gather_scope_histories,
 };
-use andromeda_entity_map::contribution::SourceContribution;
+use andromeda_entity_map::contribution::{AnswerExtent, SourceContribution};
 use andromeda_federation::{
     dataset_keeping::DatasetKeeping,
     entity_result::temporal_contributions_of,
@@ -92,8 +92,9 @@ impl GatheredKeys {
             source.entities.retain(|entity| entity.id().is_some_and(|id| asked_for.contains(id)));
         }
         self.warnings.extend(collect_temporal_warnings(&sources));
-        self.contributions
-            .extend(temporal_contributions_of(&sources).filter(|contribution| !contribution.entity_ids.is_empty()));
+        // One without an entity says that its source answered in part.
+        let tells_something = |contribution: &SourceContribution| !contribution.entity_ids.is_empty() || contribution.extent == AnswerExtent::InPart;
+        self.contributions.extend(temporal_contributions_of(&sources).filter(tells_something));
         let documents = sources
             .into_iter()
             .flat_map(|source| source.entities)
