@@ -167,7 +167,7 @@ pub(crate) enum TypeEntries<'de> {
     /// A single string.
     Single(Cow<'de, str>),
     /// An array of strings.
-    Array(SmallVec<[Cow<'de, str>; 1]>),
+    Array(SmallVec<Cow<'de, str>, 1>),
 }
 
 impl<'de> Deserialize<'de> for TypeEntries<'de> {

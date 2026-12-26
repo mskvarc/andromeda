@@ -11,7 +11,7 @@
 
 use crate::partitioned_rtree::Indexed;
 use rstar::{AABB, RTreeObject};
-use smallvec::{SmallVec, smallvec};
+use smallvec::SmallVec;
 use std::{borrow::Borrow, collections::BTreeMap, fmt::Debug, ops::RangeBounds};
 
 /// What a partition keeps beside its R-tree to read its entries in
@@ -55,7 +55,7 @@ impl<E: RTreeObject + Indexed> IdOrder<E> for UnkeptIdOrder {
 #[derive(Debug)]
 pub struct KeptIdOrder<Id> {
     /// The boxes of each object the partition holds, by its identifier.
-    boxes: BTreeMap<Id, SmallVec<[AABB<[f64; 2]>; 1]>>,
+    boxes: BTreeMap<Id, SmallVec<AABB<[f64; 2]>, 1>>,
 }
 
 // Manual because deriving `Default` would demand `Id: Default`, which no
@@ -122,7 +122,7 @@ where
             Some(boxes) => boxes.push(envelope),
             None => {
                 // clone: the entry moves into the tree, so the order holds its own handle of the identifier
-                self.boxes.insert(entry.id().clone(), smallvec![envelope]);
+                self.boxes.insert(entry.id().clone(), SmallVec::from([envelope]));
             }
         }
     }
