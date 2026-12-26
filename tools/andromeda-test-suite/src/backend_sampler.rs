@@ -2,6 +2,10 @@
 //! keeps: the peak, the trough and the median of the samples.
 
 use crate::server_backends::{BackendScope, ServerBackends, ServerBackendsError};
+use googletest::{
+    matcher::{Matcher, MatcherBase},
+    matchers::{field, le},
+};
 use std::time::Duration;
 use tokio::{
     select,
@@ -40,6 +44,14 @@ impl BackendSeries {
             samples: sorted.len(),
         })
     }
+}
+
+/// A series of at most `standing` backends, and of at most `passing` more while those are open.
+///
+/// A backend held over the run raises the median, one that is closed again soon the peak alone.
+#[must_use]
+pub fn stands_within(standing: u64, passing: u64) -> impl Matcher<BackendSeries> {
+    field!(BackendSeries.median, le(standing)).and(field!(BackendSeries.peak, le(standing + passing)))
 }
 
 /// Why a sampling run gave no series.
@@ -110,7 +122,7 @@ impl BackendSampler {
 
 #[cfg(test)]
 mod tests {
-    use crate::backend_sampler::BackendSeries;
+    use crate::backend_sampler::{BackendSeries, stands_within};
     use googletest::prelude::*;
 
     #[gtest]
@@ -124,6 +136,16 @@ mod tests {
                 samples: 5
             }))
         );
+    }
+
+    /// Both series reach 73, so the peak alone can't tell a pool that holds one backend too many.
+    #[gtest]
+    fn a_backend_held_over_the_run_is_told_from_one_that_passes() -> Result<()> {
+        let series = |samples: &[u64]| BackendSeries::of(samples).or_fail();
+        expect_that!(series(&[71, 72, 72, 72, 72])?, stands_within(72, 1));
+        expect_that!(series(&[72, 72, 73, 72, 72])?, stands_within(72, 1));
+        expect_that!(series(&[72, 73, 73, 73, 72])?, not(stands_within(72, 1)));
+        verify_that!(series(&[72, 72, 74, 72, 72])?, not(stands_within(72, 1)))
     }
 
     #[gtest]
