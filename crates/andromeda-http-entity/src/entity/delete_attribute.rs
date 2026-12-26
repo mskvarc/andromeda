@@ -1,33 +1,34 @@
 //! HTTP handling for the delete attribute entity operation.
 
-use crate::{
-    entity::{
-        ContextUrl,
-        DatasetSelection,
-        DatasetSelector,
-        EntityAttributeDeletionParams,
-        EntityResultExt,
-        EntityTenantState,
-        ForwardProvisionRequest,
-        ForwardingOperation,
-        IncomingVia,
-        IntoResponse,
-        LocalOutcome,
-        OriginalUri,
-        ProblemResponse,
-        ProvisionResource,
-        Response,
-        StatusCode,
-        TypedPath,
-        ValidatedQuery,
-        collect_proxied_attrs,
-        local_entity_outcome,
-        update_result::{LocalAttributeWrite, attribute_write_response},
-    },
-    forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
+use crate::entity::{
+    ContextUrl,
+    DatasetSelection,
+    DatasetSelector,
+    EntityAttributeDeletionParams,
+    EntityResultExt,
+    EntityTenantState,
+    ForwardProvisionRequest,
+    ForwardingOperation,
+    IncomingVia,
+    IntoResponse,
+    LocalOutcome,
+    OriginalUri,
+    ProblemResponse,
+    ProvisionResource,
+    Response,
+    StatusCode,
+    TypedPath,
+    ValidatedQuery,
+    collect_proxied_attrs,
+    local_entity_outcome,
+    update_result::{LocalAttributeWrite, attribute_write_response},
 };
 use andromeda_entity::write_target::WriteTarget;
-use andromeda_federation::{request::TriggeringRequest, written_part::WrittenPart};
+use andromeda_federation::{
+    forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
+    request::TriggeringRequest,
+    written_part::WrittenPart,
+};
 use andromeda_http_extraction::{
     context_target,
     path_segment::{AttrId, EntityId},

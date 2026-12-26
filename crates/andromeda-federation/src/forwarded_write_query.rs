@@ -1,17 +1,19 @@
-//! The query string an entity write is forwarded to a context source with.
+//! The query string a write is forwarded to a context source with.
 //!
 //! Clause 4.3.6.1 lets the Entity type selector "be added as a filter on
 //! forwarded requests even where its presence initially seems redundant", and
 //! Tables 6.5.3.2-1 to 6.7.3.3-1 make every NGSI-LD system support the
-//! parameter, so a write forwards the selector the client sent unchanged: its
-//! text as written, which the typed parameter has already validated.
+//! parameter on a write to a current Entity, so such a write forwards the
+//! selector the client sent unchanged: its text as written, which the typed
+//! parameter has already validated.
 
 use andromeda_ngsi_ld_request::decoded_pairs::decoded_pairs;
 use pct::form::Serializer;
 
 /// The `type` parameter of a forwarded write, as the client wrote it in
 /// `request_query`, when it sent one.
-pub(crate) fn forwarded_type_parameter(request_query: Option<&str>) -> Option<(&'static str, String)> {
+#[must_use]
+pub fn forwarded_type_parameter(request_query: Option<&str>) -> Option<(&'static str, String)> {
     decoded_pairs(request_query?)
         .find(|(name, _)| name == "type")
         .map(|(_, selector)| ("type", selector.into_owned()))
@@ -19,7 +21,8 @@ pub(crate) fn forwarded_type_parameter(request_query: Option<&str>) -> Option<(&
 
 /// The form-encoded query string of the `parameters` a write is forwarded
 /// with, or `None` when it is forwarded with none.
-pub(crate) fn forwarded_write_query<const N: usize>(parameters: [Option<(&'static str, String)>; N]) -> Option<String> {
+#[must_use]
+pub fn forwarded_write_query<const N: usize>(parameters: [Option<(&'static str, String)>; N]) -> Option<String> {
     let mut query = String::new();
     Serializer::new(&mut query).extend_pairs(parameters.into_iter().flatten());
     (!query.is_empty()).then_some(query)

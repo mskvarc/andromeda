@@ -24,11 +24,15 @@ use crate::{
         scoped_provision::ScopedProvision,
         update_result::{LocalAttributeWrite, NotUpdatedReason, attribute_write_response},
     },
-    forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
     written_payload_admission::admit_written_entity,
 };
 use andromeda_entity::{write_kind::AppendAttributes, write_target::WriteTarget};
-use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest, written_part::WrittenPart};
+use andromeda_federation::{
+    forwarded_content::ForwardedContent,
+    forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
+    request::TriggeringRequest,
+    written_part::WrittenPart,
+};
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
 use andromeda_jsonld::user_context_admission::admit_user_context;
 use andromeda_ngsi_ld_entity::admission::written_families::WrittenFamilies;

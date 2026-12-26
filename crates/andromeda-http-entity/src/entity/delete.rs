@@ -1,30 +1,32 @@
 //! HTTP handling for the delete entity operation.
 
-use crate::{
-    entity::{
-        ContextUrl,
-        EntityResultExt,
-        EntityTenantState,
-        EntityWriteParams,
-        ForwardProvisionRequest,
-        ForwardingOperation,
-        IncomingVia,
-        IntoResponse,
-        LocalOutcome,
-        OriginalUri,
-        ProblemResponse,
-        ProvisionResource,
-        Response,
-        StatusCode,
-        TypedPath,
-        ValidatedQuery,
-        local_entity_outcome,
-        provision_response,
-    },
-    forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
+use crate::entity::{
+    ContextUrl,
+    EntityResultExt,
+    EntityTenantState,
+    EntityWriteParams,
+    ForwardProvisionRequest,
+    ForwardingOperation,
+    IncomingVia,
+    IntoResponse,
+    LocalOutcome,
+    OriginalUri,
+    ProblemResponse,
+    ProvisionResource,
+    Response,
+    StatusCode,
+    TypedPath,
+    ValidatedQuery,
+    local_entity_outcome,
+    provision_response,
 };
 use andromeda_entity::write_target::WriteTarget;
-use andromeda_federation::{outcome::ForwardedWriteOutcome, request::TriggeringRequest, written_part::WrittenPart};
+use andromeda_federation::{
+    forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
+    outcome::ForwardedWriteOutcome,
+    request::TriggeringRequest,
+    written_part::WrittenPart,
+};
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
 use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
