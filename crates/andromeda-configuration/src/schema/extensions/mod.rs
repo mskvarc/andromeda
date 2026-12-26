@@ -188,10 +188,11 @@ pub struct ExtensionsConfig {
     ///
     /// Extends the standard Purge Entities `drop`/`keep` (clause 5.6.21) with
     /// the per-`datasetId` precision the single-entity Delete Attribute
-    /// operation (clause 5.6.5) already has. Off, a `datasetId` or `deleteAll`
-    /// on `DELETE /entities` is refused with `InvalidRequest`.
+    /// operation (clause 5.6.5) already has, over every `datasetId` it names.
+    /// Off, a `datasetId` or `deleteAll` on `DELETE /entities` is refused with
+    /// `InvalidRequest`.
     #[schemars(
-        description = "`datasetId` and `deleteAll` on Purge Entities. On, `DELETE /entities` gains the per-`datasetId` precision Delete Attribute already has. Off, a `datasetId` or `deleteAll` there is refused with `InvalidRequest`."
+        description = "`datasetId` and `deleteAll` on Purge Entities. On, `DELETE /entities` gains the per-`datasetId` precision Delete Attribute already has. A purge can name several `datasetId`s, and the instance of each is deleted. Off, a `datasetId` or `deleteAll` there is refused with `InvalidRequest`."
     )]
     #[schemars(extend("x-andromeda-stability" = "experimental"))]
     pub purge_dataset_scope: ExtensionSwitch,
