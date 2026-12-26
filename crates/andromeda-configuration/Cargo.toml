@@ -13,7 +13,7 @@ description = "The broker configuration: its schema, layered loading and validat
 workspace = true
 
 [dependencies]
-bytesize = { version = "2.7.0", features = ["serde"] }
+bytesize = { version = "2.9.0", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "from", "into"] }
 enumset = { version = "1.1.15", features = ["serde"] }
 etcetera = "0.11.0"
@@ -27,9 +27,9 @@ serde_ignored = "0.1.14"
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
 textwrap = { version = "0.16.4", default-features = false }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 toml = { version = "1.2.3", features = ["preserve_order"] }
-toml_edit = "0.25.21"
+toml_edit = "0.25.22"
 url = { version = "2.5.9", features = ["serde"] }
 url-macro = "0.2.6"
 

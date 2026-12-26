@@ -77,7 +77,7 @@ andromeda-telemetry.workspace = true
 andromeda-temporal.workspace = true
 andromeda-tenancy.workspace = true
 async-trait = "0.1.92"
-chrono = "0.4.45"
+chrono = "0.4.46"
 dashmap = { version = "6.2.1", features = ["inline"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "debug", "deref", "display", "from", "into", "is_variant"] }
 file-rotate = "0.9.0"
@@ -86,21 +86,21 @@ iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 reqwest = "0.13.5"
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "postgres", "runtime-tokio", "uuid"] }
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["full"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["full"] }
 tokio-util = "0.7.20"
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["add-extension", "set-header"] }
-tracing = "0.1.44"
-tracing-appender = "0.2.5"
-tracing-subscriber = { version = "0.3.23", features = ["json", "env-filter"] }
+tracing = "0.1.45"
+tracing-appender = "0.2.6"
+tracing-subscriber = { version = "0.3.24", features = ["json", "env-filter"] }
 url = { version = "2.5.9", features = ["serde"] }
 url-macro = "0.2.6"
 whoami = "2.1.3"
 
 [build-dependencies]
 rustc_version = "0.4.1"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
@@ -112,15 +112,15 @@ bytes = "1.12.2"
 h3 = "0.0.8"
 h3-quinn = "0.0.10"
 http = "1.6.0"
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 pretty_assertions = "1.4.1"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
-rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
 serial_test = "4.0.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["full", "test-util"] }
-uuid = "1.29.3"
+tokio = { version = "1.55.0", features = ["full", "test-util"] }
+uuid = "1.30.0"
 
 [package.metadata.cargo-machete]
 ignored = ["rustc_version"]

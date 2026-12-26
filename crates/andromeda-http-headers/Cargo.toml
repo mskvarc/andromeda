@@ -15,19 +15,19 @@ workspace = true
 [dependencies]
 andromeda-configuration.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
-chrono = "0.4.45"
+chrono = "0.4.46"
 derive_more = { version = "2.1.1", features = ["display", "into"] }
 endonym = "0.2.0"
 headers = "0.4.2"
 http = "1.6.0"
-httpdate = "1.0.3"
-indexmap = "2.14.2"
+httpdate = "1.0.4"
+indexmap = "2.15.0"
 iri-rs = "4.1.1"
 mediatype = "0.23.0"
 serde_with = "3.25.0"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-tracing = "0.1.44"
+thiserror = "2.0.24"
+tracing = "0.1.45"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

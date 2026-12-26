@@ -15,12 +15,12 @@ workspace = true
 [dependencies]
 andromeda-ngsi-ld-geometry.workspace = true
 bytes = "1.12.2"
-chrono = "0.4.45"
+chrono = "0.4.46"
 geozero = { version = "0.15.1", default-features = false, features = ["with-wkb"] }
 itoa = "1.0.19"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-uuid = "1.29.3"
+thiserror = "2.0.24"
+uuid = "1.30.0"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

@@ -18,7 +18,7 @@ andromeda-json-literal.workspace = true
 andromeda-ngsi-ld-query.workspace = true
 enumset = "1.1.15"
 sonic-rs = "0.5.12"
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

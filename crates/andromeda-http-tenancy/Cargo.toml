@@ -28,12 +28,12 @@ axum = "0.8.9"
 headers = "0.4.2"
 serde = { version = "1.0.230", features = ["derive"] }
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 async-trait = "0.1.92"
-chrono = { version = "0.4.45", features = ["clock"] }
+chrono = { version = "0.4.46", features = ["clock"] }
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }
 tower = { version = "0.5.3", features = ["util"] }

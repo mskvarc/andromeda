@@ -26,14 +26,14 @@ andromeda-postgresql-name-dictionary.workspace = true
 andromeda-postgresql-stored-values.workspace = true
 bigdecimal = "0.4.11"
 cefact-units = "1.0.0"
-chrono = "0.4.45"
+chrono = "0.4.46"
 endonym = "0.2.0"
 foldhash = "0.2.0"
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
 sqlx = { version = "0.9.1", default-features = false, features = ["bigdecimal", "chrono", "derive", "postgres", "runtime-tokio"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
@@ -41,4 +41,4 @@ andromeda-architecture-checks.workspace = true
 async-trait = "0.1.92"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }

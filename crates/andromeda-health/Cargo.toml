@@ -20,5 +20,5 @@ serde = { version = "1.0.230", features = ["derive"] }
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread"] }
 urn-rs = { version = "1.0.0", features = ["static"] }

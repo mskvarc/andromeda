@@ -24,7 +24,7 @@ andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 base64 = "0.23.1"
-chrono = "0.4.45"
+chrono = "0.4.46"
 derive_more = { version = "2.1.1", features = ["deref", "display"] }
 endonym = "0.2.0"
 form_urlencoded = "1.2.3"
@@ -33,8 +33,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.11.3"
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-typed-builder = "0.23.2"
+thiserror = "2.0.24"
+typed-builder = "0.24.1"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

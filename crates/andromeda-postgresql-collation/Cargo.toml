@@ -18,7 +18,7 @@ andromeda-postgresql-pool.workspace = true
 andromeda-postgresql-seaquery.workspace = true
 dashmap = { version = "6.2.1", features = ["inline"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

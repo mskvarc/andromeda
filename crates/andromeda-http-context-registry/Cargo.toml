@@ -37,7 +37,7 @@ hex = "0.4.3"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 percent-encoding = "2.3.2"
 sha2 = "0.11.3"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]
@@ -45,8 +45,8 @@ andromeda-architecture-checks.workspace = true
 andromeda-ngsi-ld-model.workspace = true
 andromeda-ngsi-ld-number.workspace = true
 andromeda-tenancy = { workspace = true, features = ["resident-tenancy"] }
-chrono = "0.4.45"
+chrono = "0.4.46"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }
 tower = { version = "0.5.3", features = ["util"] }

@@ -37,20 +37,20 @@ andromeda-registration.workspace = true
 andromeda-retry.workspace = true
 andromeda-subscription.workspace = true
 andromeda-tenancy.workspace = true
-chrono = "0.4.45"
+chrono = "0.4.46"
 dashmap = { version = "6.2.1", features = ["inline"] }
 derive_more = { version = "2.1.1", features = ["from", "into"] }
 enumset = "1.1.15"
 futures = "0.3.34"
 http = "1.6.0"
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 lockable = { version = "0.2.0", default-features = false }
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-tracing = "0.1.44"
-typed-builder = "0.23.2"
+thiserror = "2.0.24"
+tracing = "0.1.45"
+typed-builder = "0.24.1"
 url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]
@@ -61,5 +61,5 @@ andromeda-entity = { workspace = true, features = ["test-support"] }
 async-trait = "0.1.92"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
+tokio = { version = "1.55.0", features = ["macros", "rt", "sync", "time"] }
 wiremock = "0.6.5"

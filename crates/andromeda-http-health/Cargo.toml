@@ -19,11 +19,11 @@ andromeda-http-response.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 axum = "0.8.9"
 serde = { version = "1.0.230", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 async-trait = "0.1.92"
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }
 tower = { version = "0.5.3", features = ["util"] }

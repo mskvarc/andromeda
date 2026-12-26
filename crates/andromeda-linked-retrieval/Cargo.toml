@@ -21,13 +21,13 @@ andromeda-ngsi-ld-representation.workspace = true
 derive_more = { version = "2.1.1", features = ["display", "from", "is_variant"] }
 enumset = "1.1.15"
 futures = "0.3.34"
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 iri-rs = "4.1.1"
-thiserror = "2.0.21"
-typed-builder = "0.23.2"
+thiserror = "2.0.24"
+typed-builder = "0.24.1"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt", "test-util", "time"] }
+tokio = { version = "1.55.0", features = ["macros", "rt", "test-util", "time"] }

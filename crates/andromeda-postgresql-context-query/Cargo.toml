@@ -23,11 +23,11 @@ andromeda-postgresql-schema.workspace = true
 andromeda-postgresql-seaquery.workspace = true
 andromeda-postgresql-stored-form.workspace = true
 andromeda-postgresql-stored-values.workspace = true
-chrono = "0.4.45"
+chrono = "0.4.46"
 derive_more = { version = "2.1.1", features = ["try_from"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 sea-query = { version = "1.0.2", features = ["backend-postgres", "with-chrono"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
@@ -40,7 +40,7 @@ insta = "1.49.0"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [[bench]]
 name = "page_statements"

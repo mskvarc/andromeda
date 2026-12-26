@@ -23,16 +23,16 @@ andromeda-persistence-failure.workspace = true
 andromeda-task-runtime.workspace = true
 andromeda-telemetry.workspace = true
 async-trait = "0.1.92"
-chrono = { version = "0.4.45", features = ["clock"] }
+chrono = { version = "0.4.46", features = ["clock"] }
 dashmap = { version = "6.2.1", features = ["inline"] }
 futures = "0.3.34"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["macros", "rt", "sync", "time"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["macros", "rt", "sync", "time"] }
 tokio-util = "0.7.20"
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread", "test-util"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread", "test-util"] }

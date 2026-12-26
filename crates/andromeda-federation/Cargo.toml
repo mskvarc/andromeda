@@ -40,23 +40,23 @@ andromeda-registration.workspace = true
 andromeda-retry.workspace = true
 andromeda-telemetry.workspace = true
 andromeda-tenancy.workspace = true
-chrono = "0.4.45"
+chrono = "0.4.46"
 dashmap = { version = "6.2.1", features = ["inline"] }
 derive_more = { version = "2.1.1", features = ["is_variant"] }
 futures = "0.3.34"
 headers = "0.4.2"
 http = "1.6.0"
-indexmap = { version = "2.14.2", features = ["serde"] }
+indexmap = { version = "2.15.0", features = ["serde"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 mediatype = "0.23.0"
 reqwest = "0.13.5"
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt", "time"] }
-tracing = "0.1.44"
-typed-builder = "0.23.2"
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["rt", "time"] }
+tracing = "0.1.45"
+typed-builder = "0.24.1"
 url = { version = "2.5.9", features = ["serde"] }
 urn-rs = { version = "1.0.0", features = ["static"] }
 
@@ -66,5 +66,5 @@ andromeda-ngsi-ld-geometry.workspace = true
 pretty_assertions = "1.4.1"
 serde_urlencoded = "0.7.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }
 wiremock = "0.6.5"
