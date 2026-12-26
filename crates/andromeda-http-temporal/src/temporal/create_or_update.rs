@@ -31,6 +31,7 @@ use crate::{
     written_evolution_admission::admit_written_evolution,
 };
 use andromeda_context_commit::registration_fence::RegistrationFence;
+use andromeda_federation::written_part::WrittenPart;
 use andromeda_http_extraction::{
     context_target::ExistingTargetedTenantState,
     resource_location::{ResourceCollection, ResourceLocator},
@@ -153,12 +154,11 @@ pub(crate) async fn create_or_update(
         resource: ProvisionResource::TemporalEntities,
         entity_id: &entity_id,
         entity_type_selector: entity_type.as_ref(),
-        attribute_name: None,
+        part: WrittenPart::Whole,
         dataset: None,
         method: Method::POST,
         context: &context,
         operation: ForwardingOperation::UpsertTemporalEntity,
-        path_suffix: None,
         query_string: None,
         triggering: TriggeringRequest {
             via: incoming_via.as_ref(),

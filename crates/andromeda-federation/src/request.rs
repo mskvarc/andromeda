@@ -8,6 +8,7 @@ use crate::{
     source_paging::SourcePaging,
     source_reach::SourceReach,
     split_entities::SplitEntities,
+    written_part::WrittenPart,
 };
 use andromeda_entity_map::reuse::EntityMapUse;
 use andromeda_http_headers::via::Via;
@@ -108,8 +109,9 @@ pub struct ForwardProvisionRequest<'a> {
     /// carries a single type names it as a one-type selector; without one, the
     /// local entity's own types stand in.
     pub entity_type_selector: Option<&'a TypeSelection<Written>>,
-    /// Attribute name used to filter registration information entries.
-    pub attribute_name: Option<&'a AttributeName>,
+    /// The part of the entity the operation writes: the path below the entity, and the
+    /// attribute the registration information entries are filtered by.
+    pub part: WrittenPart<'a>,
     /// The one `datasetId` whose Attribute instance the operation targets,
     /// named by its `datasetId` parameter (clauses 5.6.5 and 5.6.13): a
     /// registration declaring `datasetId`s is matched only when it lists it
@@ -122,8 +124,6 @@ pub struct ForwardProvisionRequest<'a> {
     pub context: &'a ContextSpec,
     /// NGSI-LD operation being forwarded.
     pub operation: ForwardingOperation,
-    /// Path suffix below the entity resource.
-    pub path_suffix: Option<&'a str>,
     /// Query string appended to the forwarded URL.
     pub query_string: Option<&'a str>,
     /// The request that triggered this forwarding.

@@ -9,6 +9,7 @@ use crate::{
     fixed_registration_store::{offline_service, service_holding_entity_of},
     operation::{ForwardingOperation, ProvisionResource},
     request::{ForwardProvisionRequest, TriggeringRequest},
+    written_part::WrittenPart,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -48,12 +49,11 @@ async fn covers_the_write(service: &FederationService, selector: Option<&str>) -
         resource: ProvisionResource::Entities,
         entity_id: &entity_id,
         entity_type_selector: selector.as_ref(),
-        attribute_name: None,
+        part: WrittenPart::Whole,
         dataset: None,
         method: reqwest::Method::DELETE,
         context: &context,
         operation: ForwardingOperation::DeleteEntity,
-        path_suffix: None,
         query_string: None,
         triggering: TriggeringRequest { via: None, headers: None },
     };

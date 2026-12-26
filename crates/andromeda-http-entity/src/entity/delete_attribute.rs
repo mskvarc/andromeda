@@ -27,7 +27,7 @@ use crate::{
     forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
 };
 use andromeda_entity::write_target::WriteTarget;
-use andromeda_federation::request::TriggeringRequest;
+use andromeda_federation::{request::TriggeringRequest, written_part::WrittenPart};
 use andromeda_http_extraction::{
     context_target,
     path_segment::{AttrId, EntityId},
@@ -71,8 +71,6 @@ pub(crate) async fn delete_attr(
         }
     };
 
-    let path_suffix = format!("/attrs/{attr_id}");
-
     let selector = service
         .expand_write_selector(params.entity_type.as_ref(), &context)
         .await
@@ -93,12 +91,11 @@ pub(crate) async fn delete_attr(
                 resource: ProvisionResource::Entities,
                 entity_id: &id,
                 entity_type_selector: params.entity_type.as_ref(),
-                attribute_name: Some(&attr_id),
+                part: WrittenPart::Attribute(&attr_id),
                 dataset: dataset_id.filter(|_| !delete_all),
                 method: Method::DELETE,
                 context: &context,
                 operation: ForwardingOperation::DeleteEntityAttribute,
-                path_suffix: Some(&path_suffix),
                 query_string: qs.as_deref(),
                 triggering: TriggeringRequest {
                     via: incoming_via.as_ref(),

@@ -28,7 +28,7 @@ use crate::{
     written_payload_admission::admit_written_entity,
 };
 use andromeda_entity::{write_kind::AppendAttributes, write_target::WriteTarget};
-use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest};
+use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest, written_part::WrittenPart};
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
 use andromeda_jsonld::user_context_admission::admit_user_context;
 use andromeda_ngsi_ld_entity::admission::written_families::WrittenFamilies;
@@ -71,12 +71,11 @@ pub(crate) async fn append_attrs(
         resource: ProvisionResource::Entities,
         entity_id: &id,
         entity_type_selector: params.entity_type.as_ref(),
-        attribute_name: None,
+        part: WrittenPart::Attributes,
         dataset: None,
         method: Method::POST,
         context: &context,
         operation: ForwardingOperation::AppendEntityAttributes,
-        path_suffix: Some("/attrs"),
         query_string: qs.as_deref(),
         triggering: TriggeringRequest {
             via: incoming_via.as_ref(),

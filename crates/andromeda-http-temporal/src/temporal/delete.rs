@@ -25,6 +25,7 @@ use crate::temporal::{
     local_temporal_outcome,
     provision_response,
 };
+use andromeda_federation::written_part::WrittenPart;
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
 
@@ -94,12 +95,11 @@ pub(crate) async fn delete(
                 resource: ProvisionResource::TemporalEntities,
                 entity_id: &id,
                 entity_type_selector: None,
-                attribute_name: None,
+                part: WrittenPart::Whole,
                 dataset: None,
                 method: Method::DELETE,
                 context: &context,
                 operation: ForwardingOperation::DeleteTemporalEntity,
-                path_suffix: None,
                 query_string: None,
                 triggering: TriggeringRequest {
                     via: incoming_via.as_ref(),

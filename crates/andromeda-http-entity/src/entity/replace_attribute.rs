@@ -29,6 +29,7 @@ use andromeda_entity::{write_kind::ReplaceAttribute, write_target::WriteTarget};
 use andromeda_federation::{
     forwarded_content::{AttributeWrite, ForwardedContent},
     request::TriggeringRequest,
+    written_part::WrittenPart,
 };
 use andromeda_http_extraction::{
     context_target,
@@ -63,18 +64,16 @@ pub(crate) async fn replace_attr(
         .await
         .with_entity_instance(&uri)?;
     let entity = WriteTarget::new(&id, selector.as_ref());
-    let path_suffix = format!("/attrs/{attr_id}");
     let qs = forwarded_write_query([forwarded_type_parameter(uri.query())]);
     let request = ForwardProvisionRequest {
         resource: ProvisionResource::Entities,
         entity_id: &id,
         entity_type_selector: params.entity_type.as_ref(),
-        attribute_name: Some(&attr_id),
+        part: WrittenPart::Attribute(&attr_id),
         dataset: None,
         method: Method::PUT,
         context: &context,
         operation: ForwardingOperation::ReplaceEntityAttribute,
-        path_suffix: Some(&path_suffix),
         query_string: qs.as_deref(),
         triggering: TriggeringRequest {
             via: incoming_via.as_ref(),

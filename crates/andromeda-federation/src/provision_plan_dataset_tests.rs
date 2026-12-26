@@ -10,6 +10,7 @@ use crate::{
     fixed_registration_store::offline_service,
     operation::{ForwardingOperation, ProvisionResource},
     request::{ForwardProvisionRequest, TriggeringRequest},
+    written_part::WrittenPart,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -50,12 +51,11 @@ async fn receiving(service: &FederationService, dataset: Option<&DatasetSelector
         resource: ProvisionResource::Entities,
         entity_id: &entity_id,
         entity_type_selector: None,
-        attribute_name: Some(&speed),
+        part: WrittenPart::Attribute(&speed),
         dataset,
         method: reqwest::Method::DELETE,
         context: &context,
         operation: ForwardingOperation::DeleteEntityAttribute,
-        path_suffix: Some("/attrs/speed"),
         query_string: None,
         triggering: TriggeringRequest { via: None, headers: None },
     };

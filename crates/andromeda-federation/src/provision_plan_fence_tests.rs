@@ -9,6 +9,7 @@ use crate::{
     fixed_registration_store::offline_service,
     operation::{ForwardingOperation, ProvisionResource},
     request::{ForwardProvisionRequest, TriggeringRequest},
+    written_part::WrittenPart,
 };
 use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_context_space::{context_target::ContextTarget, snapshot_key::SnapshotKey, snapshot_target::SnapshotTarget};
@@ -43,12 +44,11 @@ async fn planned_fence(service: &FederationService, target: &ContextTarget) -> R
         resource: ProvisionResource::Entities,
         entity_id: &entity_id,
         entity_type_selector: None,
-        attribute_name: None,
+        part: WrittenPart::Attributes,
         dataset: None,
         method: reqwest::Method::POST,
         context: &context,
         operation: ForwardingOperation::AppendEntityAttributes,
-        path_suffix: Some("/attrs"),
         query_string: None,
         triggering: TriggeringRequest { via: None, headers: None },
     };
