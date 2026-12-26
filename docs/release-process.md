@@ -26,11 +26,11 @@ Once `ci` and a `weekly` run of the `suite` workflow have passed on the commit, 
 
 A GitHub release and its entry in `CHANGELOG.md` open with the annotated tag's message. A Changes section follows, which git-cliff builds with `cliff.toml` from the commits since the previous stable release. The GitHub release ends with the image's pull command and its manifest list digest, and a pre-release opens with a warning that its migrations are not sealed.
 
-The tag message holds what the commits can't say. Use these headings, and leave out any that would be empty.
+The tag message holds what the commits can't say. Use these headings in this order, and leave out any that would be empty.
 
 - `### Highlights` for the changes worth reading first, described in prose.
-- `### Upgrade notes` for what an operator has to do when moving to the release.
 - `### Security` for the write-up of each advisory the release fixes, with its identifiers.
+- `### Upgrade notes` for what an operator has to do when moving to the release.
 
 Write every link as an absolute URL, because Dependabot and Renovate copy the release notes into the update pull requests of the image's users. Put `@` words such as `@context` in backticks, since a bare one mentions the GitHub account of that name.
 

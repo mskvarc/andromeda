@@ -29,7 +29,7 @@ The changelog and the release notes are built from commit headers and footers, w
 - The `security` scope, as in `fix(security): ...`, files a commit under Security. Use it for the fix to a vulnerability.
 - A summary that starts with `deprecate` files the commit under Deprecations.
 - A breaking commit is listed under Breaking changes, with its summary followed by its `BREAKING CHANGE:` footer. Write the footer as sentences an operator can act on.
-- `Closes #N` and `Refs #N` become links to the issues. Each goes on its own line in the last paragraph of the message.
+- `Closes #N` and `Refs #N` become links to the issues, and `Fixes GHSA-xxxx-xxxx-xxxx` becomes a link to the security advisory. Each goes on its own line in the last paragraph of the message.
 - Put `@` words such as `@context` in backticks, because GitHub links a bare one to the account of that name.
 
 ## Pull request title
