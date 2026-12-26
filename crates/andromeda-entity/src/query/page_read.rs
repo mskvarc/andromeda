@@ -12,14 +12,15 @@
 //! instead: the store reads the heads and their Entities together, in one
 //! statement where it can, and says how many heads it read, the element past
 //! the window included. A page cut from a prefix of the spatial index's
-//! candidates is read heads first even then, since only its heads say
-//! whether it continues past the prefix.
+//! candidates that comes back short of the window is answered by its heads
+//! alone: they are completed past the prefix, and the Entities of the heads
+//! the page keeps are read after them.
 
 use crate::{
     error::EntityError,
     port::{
         page_heads::{PageHead, PageHeads},
-        query::PageRead,
+        query::{PageOutcome, PageRead},
         retrieved_entity::RetrievedEntity,
         stored_entry::StoredEntry,
     },
@@ -36,7 +37,6 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     dataset_selector::DatasetFilter,
     entity::compiled::CompiledEntityQuery,
-    geo::default_location_narrowing::{CandidateExtent, DefaultLocationNarrowing},
     page_window::PageWindow,
     projection::instance_system_times::InstanceSystemTimes,
 };
@@ -93,7 +93,8 @@ impl EntityQueryService {
         // The spatial index narrows only the default `location` instances,
         // so the store still evaluates the geo-query over what it narrowed.
         let narrowed = self.spatial_prefilter(target, compiled, window).await;
-        self.completed_page(target, compiled, &narrowed, window, count).await
+        let first = self.query_store.query_heads(target, &narrowed, window, count).await?;
+        self.completed_page(target, compiled, &narrowed, window, count, first).await
     }
 
     /// The stored states of the Entities `heads` names, which a page of
@@ -134,10 +135,11 @@ impl EntityQueryService {
     /// so whether the collection continues is settled before the first
     /// Entity.
     ///
-    /// A page the spatial index cut from a prefix of its candidates is read
-    /// heads first and completed past the prefix
-    /// ([`EntityQueryService::page_heads`]); any other is the store's to read
-    /// in one go.
+    /// The store reads the page in one go. One the spatial index cut from a
+    /// prefix of its candidates and that came back short of the window is
+    /// completed past the prefix from the heads the store answered, as
+    /// [`EntityQueryService::page_heads`] completes it, and the Entities of
+    /// the heads it keeps are read after them.
     ///
     /// # Errors
     ///
@@ -153,11 +155,12 @@ impl EntityQueryService {
     ) -> Result<PageRead, EntityError> {
         let read_window = window.with_lookahead();
         let narrowed = self.spatial_prefilter(target, compiled, &read_window).await;
-        let read = if cut_from_a_prefix(&narrowed) {
-            let heads = self.completed_page(target, compiled, &narrowed, &read_window, count).await?;
-            PageRead::of_heads(self.query_store.as_ref(), target, compiled, window, heads, instance_times).await?
-        } else {
-            self.query_store.query_page(target, &narrowed, window, count, instance_times).await?
+        let read = match self.query_store.query_page(target, &narrowed, window, count, instance_times).await? {
+            PageOutcome::Settled(read) => read,
+            PageOutcome::Short(first) => {
+                let heads = self.completed_page(target, compiled, &narrowed, &read_window, count, first).await?;
+                PageRead::of_heads(self.query_store.as_ref(), target, compiled, window, heads, instance_times).await?
+            }
         };
         let PageRead {
             heads_read,
@@ -231,15 +234,6 @@ impl EntityQueryService {
             .await?
             .try_collect()
             .await
-    }
-}
-
-/// Whether the spatial index narrowed `narrowed` to a prefix of its
-/// candidates, past whose last one the page may continue.
-fn cut_from_a_prefix(narrowed: &CompiledEntityQuery) -> bool {
-    match &narrowed.selection.default_location {
-        DefaultLocationNarrowing::Candidates(candidates) => candidates.extent() == CandidateExtent::Prefix,
-        DefaultLocationNarrowing::Unnarrowed => false,
     }
 }
 

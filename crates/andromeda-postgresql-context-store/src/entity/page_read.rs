@@ -13,6 +13,13 @@
 //! may depend on the step that answered the page. The rows of the heads such
 //! a page keeps are read after them.
 //!
+//! A page cut from a prefix of an in-memory index's candidates may continue
+//! past the prefix's last one. When it comes back short of its window and the
+//! head past it, it is answered by its heads alone, whichever way it is read:
+//! its one statement reads a head's rows only once it knows it read them all,
+//! so a short page costs what its heads cost and hands its connection back
+//! before the service that narrowed it reads on.
+//!
 //! A total the rows of a settled page carry is read off its first row. An
 //! empty page carries none and counts it once its statement has ended, so a
 //! page never holds two connections at once.
@@ -21,7 +28,7 @@ use crate::{
     current_attribute::read::{RowSelection, RowStatement},
     entity::{
         built_page::BuiltPage,
-        compiled_query::row_total,
+        compiled_query::{page_head, row_total},
         count_total::CountedQuery,
         fused_page::{FusedPage, ReadPositions},
         repo::EntityRepository,
@@ -32,10 +39,11 @@ use crate::{
     store_invariant::StoreInvariant,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_entity::port::{retrieved_entity::RetrievedEntity, stored_entry::StoredEntry};
+use andromeda_entity::port::{page_heads::PageHeads, retrieved_entity::RetrievedEntity, stored_entry::StoredEntry};
 use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     entity::compiled::CompiledEntityQuery,
+    geo::read_through::ReadThrough,
     page_window::PageWindow,
     projection::{instance_system_times::InstanceSystemTimes, returned_attributes::ReturnedAttributes},
 };
@@ -51,6 +59,16 @@ use futures::{
     stream::{self, BoxStream},
 };
 use sqlx::postgres::PgRow;
+
+/// What the read of a page came to.
+pub enum StoredPage {
+    /// The page, with the Entities of the heads it keeps.
+    Settled(ReadPage),
+    /// The heads of a page cut from a prefix of an in-memory index's
+    /// candidates that came back short of its window and the head past it
+    /// ([`ReadThrough::leaves_short`]). None of its rows was read.
+    Short(PageHeads),
+}
 
 /// A page read with the rows of the heads it keeps.
 pub struct ReadPage {
@@ -130,8 +148,8 @@ struct SettledRead {
     total: RowsTotal,
     /// How PostgreSQL may plan the count of an empty page's total.
     total_planning: StatementPlanning,
-    /// How many heads the page keeps.
-    limit: u32,
+    /// How far the statement reads through the page's matches.
+    read_through: ReadThrough,
 }
 
 impl EntityRepository {
@@ -144,7 +162,10 @@ impl EntityRepository {
     /// The heads are read through `window` and the head past it; that head's
     /// rows are never read. The Entities come in the order the page presents
     /// them, and the read holds its connection until its last row has been
-    /// read; a stream dropped before that closes the connection.
+    /// read; a stream dropped before that closes the connection. A page cut
+    /// from a prefix of an in-memory index's candidates that came back short
+    /// is answered by its heads, in the order it presents them, and holds no
+    /// connection.
     ///
     /// # Errors
     ///
@@ -158,7 +179,7 @@ impl EntityRepository {
         window: &PageWindow,
         count: CountPolicy,
         instance_times: InstanceSystemTimes,
-    ) -> Result<ReadPage, ContextStoreError> {
+    ) -> Result<StoredPage, ContextStoreError> {
         let read_window = window.with_lookahead();
         let BuiltPage { names, built } = self.built_page(target, compiled, &read_window, count).await?;
         match PageStatements::of(built.answer, built.total) {
@@ -170,20 +191,21 @@ impl EntityRepository {
                     read_order: built.read_order,
                     total: total.carried(),
                     limit: window.limit,
+                    read_through: built.read_through,
                 };
                 let read = SettledRead {
                     statement: page.statement(target, &RowSelection::of(&returned, &names.attributes), instance_times),
                     planning: built.planning,
                     total,
                     total_planning: built.total_planning,
-                    limit: window.limit,
+                    read_through: built.read_through,
                 };
                 let counted = CountedQuery {
                     target,
                     compiled,
                     names: &names,
                 };
-                self.settled_page(read, &counted).await
+                self.settled_page(read, window, &counted).await
             }
             PageStatements::HeadsThenRows(total) => {
                 let page = BuiltPage {
@@ -192,34 +214,39 @@ impl EntityRepository {
                 };
                 let heads = self.heads_of(target, compiled, &read_window, count, page).await?;
                 let heads_read = heads_read(heads.heads.len())?;
+                if heads.read_through.leaves_short(heads_read, &read_window) {
+                    return Ok(StoredPage::Short(heads));
+                }
                 let (kept, _) = window.settle(heads.heads);
                 let entries = self.stream_entities_of_heads(target, compiled, &kept, instance_times).await?;
-                Ok(ReadPage {
+                Ok(StoredPage::Settled(ReadPage {
                     heads_read,
                     total_count: heads.total_count,
                     entries: entries.boxed(),
-                })
+                }))
             }
         }
     }
 
-    /// Run `read`'s statement, read how many heads it read and the total off
-    /// its first row, and hand its Entities over from that row on. The total
-    /// of a page with no row is counted as the total of `query` once the
-    /// statement has ended.
+    /// Run `read`'s statement for the page `window` selects, read how many
+    /// heads it read and the total off its first row, and hand its Entities
+    /// over from that row on, or its heads when the page came back short. The
+    /// total of a page with no row is counted as the total of `query` once
+    /// the statement has ended.
     ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when no connection is free within the
     /// acquire deadline, the statement fails before its first row, the first
-    /// row does not carry what every row carries, or the count fails.
-    async fn settled_page(&self, read: SettledRead, query: &CountedQuery<'_>) -> Result<ReadPage, ContextStoreError> {
+    /// row does not carry what every row carries, the count fails, or a head
+    /// of a short page cannot be read.
+    async fn settled_page(&self, read: SettledRead, window: &PageWindow, query: &CountedQuery<'_>) -> Result<StoredPage, ContextStoreError> {
         let SettledRead {
             statement,
             planning,
             total,
             total_planning,
-            limit,
+            read_through,
         } = read;
         // clone: the statement is what runs, while the row statement stays to read its result by
         let mut rows = self.reads.acquire_planned(PoolLane::Reads, planning).await?.stream(statement.select().clone());
@@ -236,12 +263,21 @@ impl EntityRepository {
             }),
         };
         let rows: RowStream = Box::pin(stream::iter(first.map(Ok)).chain(rows));
-        let entries = self.entities_of_rows(rows, statement, KeptRows::Through(i64::from(limit)));
-        Ok(ReadPage {
+        if read_through.leaves_short(heads_read, &window.with_lookahead()) {
+            // The statement reads no row of a short page's heads, so each head is one row.
+            let rows: Vec<PgRow> = rows.try_collect().await?;
+            return Ok(StoredPage::Short(PageHeads {
+                heads: rows.iter().map(page_head).collect::<Result<_, _>>()?,
+                total_count,
+                read_through,
+            }));
+        }
+        let entries = self.entities_of_rows(rows, statement, KeptRows::Through(i64::from(window.limit)));
+        Ok(StoredPage::Settled(ReadPage {
             heads_read,
             total_count,
             entries: entries.boxed(),
-        })
+        }))
     }
 }
 

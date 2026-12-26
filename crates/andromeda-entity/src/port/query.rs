@@ -17,6 +17,18 @@ use andromeda_ngsi_ld_query::{
 };
 use futures::future::BoxFuture;
 
+/// What the read of a page through its window and the head past it came to.
+pub enum PageOutcome {
+    /// The page, with the Entities of the heads it keeps.
+    Settled(PageRead),
+    /// The heads of a page cut from a prefix of an in-memory index's
+    /// candidates that came back short of the window it was read through
+    /// ([`leaves_short`](andromeda_ngsi_ld_query::geo::read_through::ReadThrough::leaves_short)),
+    /// so it may continue past the prefix's last candidate. None of its rows
+    /// was read.
+    Short(PageHeads),
+}
+
 /// A page of a compiled query read with the Entities of the heads it keeps.
 ///
 /// The page was read through its window and the head past it, whose presence
@@ -116,9 +128,11 @@ pub trait EntityQueryStore: Send + Sync + 'static {
     ///
     /// A store may read the heads and the rows in one statement, so the
     /// page's selection, every head's version and every row come from one
-    /// snapshot. `compiled` is therefore never narrowed to a prefix of an
-    /// in-memory index's candidates, whose page may need continuing past its
-    /// last candidate before its rows are read.
+    /// snapshot. A page `compiled` was narrowed to a prefix of an in-memory
+    /// index's candidates for, which came back short of that window, is
+    /// answered by its heads alone ([`PageOutcome::Short`]): the service that
+    /// narrowed it continues it past the prefix's last candidate before any
+    /// row is read.
     fn query_page<'life0, 'life1, 'life2, 'life3, 'async_trait>(
         &'life0 self,
         target: &'life1 ContextTarget,
@@ -126,7 +140,7 @@ pub trait EntityQueryStore: Send + Sync + 'static {
         window: &'life3 PageWindow,
         count: CountPolicy,
         instance_times: InstanceSystemTimes,
-    ) -> BoxFuture<'async_trait, Result<PageRead, EntityError>>
+    ) -> BoxFuture<'async_trait, Result<PageOutcome, EntityError>>
     where
         'life0: 'async_trait,
         'life1: 'async_trait,

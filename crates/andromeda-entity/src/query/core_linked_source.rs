@@ -204,7 +204,7 @@ mod tests {
         port::{
             linked_target::{LinkedTarget, ListedTargets, TargetListing},
             page_heads::{EntryStream, PageHead, PageHeads},
-            query::{EntityQueryStore, PageRead},
+            query::{EntityQueryStore, PageOutcome, PageRead},
             retrieved_entity_reader::RetrievedEntityReader,
             split_target::{SplitTarget, TargetAnswers},
             target_coverage::TargetCoverage,
@@ -393,9 +393,11 @@ mod tests {
             window: &PageWindow,
             count: CountPolicy,
             instance_times: InstanceSystemTimes,
-        ) -> Result<PageRead, EntityError> {
+        ) -> Result<PageOutcome, EntityError> {
             let heads = self.query_heads(target, compiled, &window.with_lookahead(), count).await?;
-            PageRead::of_heads(self, target, compiled, window, heads, instance_times).await
+            PageRead::of_heads(self, target, compiled, window, heads, instance_times)
+                .await
+                .map(PageOutcome::Settled)
         }
 
         async fn query_ids(&self, _target: &ContextTarget, _compiled: &CompiledEntityQuery, _window: &PageWindow) -> Result<Vec<Identifier>, EntityError> {

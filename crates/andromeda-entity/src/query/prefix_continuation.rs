@@ -3,10 +3,11 @@
 //!
 //! The index names the first candidates of a page past where it starts, and
 //! the store reads every match among them up to the prefix's last candidate
-//! and none past it ([`ReadThrough::LastCandidate`]). A page short of its
-//! window there may miss matches past that candidate. The service that
-//! narrowed the page continues it from the index: the candidates past the
-//! last one, four times as many as the chunk before and at most
+//! and none past it
+//! ([`ReadThrough::LastCandidate`](andromeda_ngsi_ld_query::geo::read_through::ReadThrough::LastCandidate)).
+//! A page short of its window there may miss matches past that candidate. The
+//! service that narrowed the page continues it from the index: the candidates
+//! past the last one, four times as many as the chunk before and at most
 //! [`CONTINUED_CHUNK_AT_MOST`], read by the store as a cursor page past that
 //! candidate whose limit is the rows still missing and whose total is not
 //! counted, until the page is full or the index names every candidate there
@@ -21,7 +22,10 @@
 //! page keeps the stable order clause 5.5.9 asks for. The total of a counted
 //! page is the first statement's, which counted every match on its own. Only
 //! heads are read here: the rows of the Entities the completed page keeps are
-//! read once, after it.
+//! read once, after it. A page the store reads together with its rows comes
+//! back as its heads alone when it is short
+//! ([`PageOutcome::Short`](crate::port::query::PageOutcome::Short)), and is
+//! completed from them.
 //!
 //! An offset page past its first match that comes back short is read again
 //! without the narrowing: its statement does not say how many matches its
@@ -38,7 +42,7 @@ use andromeda_ngsi_ld_query::{
     count_policy::CountPolicy,
     cursor::PageCursor,
     entity::compiled::CompiledEntityQuery,
-    geo::{default_location_narrowing::DefaultLocationNarrowing, read_through::ReadThrough},
+    geo::default_location_narrowing::DefaultLocationNarrowing,
     page_window::{PageStart, PageWindow},
     read_order::ReadOrder,
 };
@@ -55,18 +59,18 @@ const CHUNK_GROWTH: usize = 4;
 const CONTINUED_CHUNK_AT_MOST: usize = 16_000;
 
 impl EntityQueryService {
-    /// The heads of the page `window` selects of `narrowed`, the query
-    /// `compiled` narrowed by the spatial index, completed when the store cut
-    /// it from a prefix of the index's candidates and it came back short:
-    /// continued from the index past the prefix's last candidate for a cursor
-    /// page or an offset page from the first match, read again without the
-    /// narrowing, its total counted as `count` asks, for an offset page past
-    /// the first match.
+    /// The heads of the page `window` selects of the query `compiled`, whose
+    /// first read, of the query `narrowed` by the spatial index, took `first`:
+    /// completed when the store cut them from a prefix of the index's
+    /// candidates and they came back short, and `first` otherwise. A cursor
+    /// page or an offset page from the first match is continued from the index
+    /// past the prefix's last candidate; an offset page past the first match
+    /// is read again without the narrowing, its total counted as `count` asks.
     ///
     /// # Errors
     ///
-    /// Reports [`EntityError::Persistence`] when the store could not answer
-    /// the page, a continuation or the read again.
+    /// Reports [`EntityError::Persistence`] when the store could not answer a
+    /// continuation or the read again.
     pub(crate) async fn completed_page(
         &self,
         target: &ContextTarget,
@@ -74,8 +78,8 @@ impl EntityQueryService {
         narrowed: &CompiledEntityQuery,
         window: &PageWindow,
         count: CountPolicy,
+        first: PageHeads,
     ) -> Result<PageHeads, EntityError> {
-        let first = self.query_store.query_heads(target, narrowed, window, count).await?;
         if !short(&first, window) {
             return Ok(first);
         }
@@ -111,16 +115,20 @@ impl EntityQueryService {
     }
 }
 
-/// Whether `page`, read for `window`, holds fewer heads than the window's
-/// limit and stops at the last candidate of a prefix, past which matches may
-/// remain unread.
+/// Whether `page`, read for `window`, came back short of it at the last
+/// candidate of a prefix, past which matches may remain unread.
 fn short(page: &PageHeads, window: &PageWindow) -> bool {
-    page.read_through == ReadThrough::LastCandidate && missing(page, window) > 0
+    page.read_through.leaves_short(read(page), window)
 }
 
 /// The heads `window` holds that `page` has not read.
 fn missing(page: &PageHeads, window: &PageWindow) -> u32 {
-    window.limit.saturating_sub(u32::try_from(page.heads.len()).unwrap_or(u32::MAX))
+    window.limit.saturating_sub(read(page))
+}
+
+/// How many heads `page` read.
+fn read(page: &PageHeads) -> u32 {
+    u32::try_from(page.heads.len()).unwrap_or(u32::MAX)
 }
 
 /// The last candidate the index named for `narrowed`, `None` when it named

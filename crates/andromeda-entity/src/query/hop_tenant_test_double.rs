@@ -15,7 +15,7 @@ use crate::{
     port::{
         linked_target::{LinkedTarget, ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads},
-        query::{EntityQueryStore, PageRead},
+        query::{EntityQueryStore, PageOutcome},
         retrieved_entity::RetrievedEntity,
         retrieved_entity_reader::RetrievedEntityReader,
         split_page::{PartRetrieval, PartsRequest, SplitPage},
@@ -244,7 +244,7 @@ impl EntityQueryStore for Store {
         _window: &PageWindow,
         _count: CountPolicy,
         _instance_times: InstanceSystemTimes,
-    ) -> Result<PageRead, EntityError> {
+    ) -> Result<PageOutcome, EntityError> {
         Err(unread("query_page"))
     }
 

@@ -26,9 +26,13 @@
 //!
 //! The head past the page's limit, read to tell whether the collection
 //! continues, reads no row: it arrives as one row of its own whose row columns
-//! are null. Every row carries how many heads the page read, so the first one
-//! settles the page's reach before any Entity is read; the count waits for
-//! every head, which the page reads before its first row in any case.
+//! are null. So does every head of a page cut from a prefix of an in-memory
+//! index's candidates that comes back short of its limit and the head past
+//! it, since that page may continue past the prefix's last candidate: its rows
+//! are read only `AND p.read_heads > $limit`. Every row carries how many heads
+//! the page read, so the first one settles the page's reach before any Entity
+//! is read; the count waits for every head, which the page reads before its
+//! first row in any case.
 //!
 //! A page read ascending is ordered by the heads' own sort keys, which the
 //! window's input already sorts, so the rows arrive in that order through a
@@ -44,13 +48,18 @@ use crate::{
     current_attribute::read::{LateralRows, RowSelection, RowStatement},
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_ngsi_ld_query::{count_policy::CountPolicy, projection::instance_system_times::InstanceSystemTimes, read_order::ReadOrder};
+use andromeda_ngsi_ld_query::{
+    count_policy::CountPolicy,
+    geo::read_through::ReadThrough,
+    projection::instance_system_times::InstanceSystemTimes,
+    read_order::ReadOrder,
+};
 use andromeda_postgresql_context_query::{
     entity_head::EntityHead,
     entity_page::{PageOrder, TOTAL_COUNT_COLUMN},
 };
 use andromeda_postgresql_seaquery::aggregate::{count_over_all, row_number};
-use sea_query::{Alias, Asterisk, Expr, ExprTrait, Iden, IntoIden, Order, Query, SelectStatement, WindowStatement};
+use sea_query::{Alias, Asterisk, Expr, ExprTrait, Iden, IntoIden, Order, Query, SelectStatement, SimpleExpr, WindowStatement};
 use std::convert;
 
 /// The heads statement as the window numbering it reads it.
@@ -100,6 +109,10 @@ pub struct FusedPage<'a> {
     pub total: CountPolicy,
     /// How many heads the page keeps, the first this many `heads` reads.
     pub limit: u32,
+    /// How far `heads` reads through the matches: a page that stops at the
+    /// last candidate of a prefix reads its rows only when it also read the
+    /// head past its limit.
+    pub read_through: ReadThrough,
 }
 
 impl FusedPage<'_> {
@@ -115,6 +128,7 @@ impl FusedPage<'_> {
             read_order,
             total,
             limit,
+            read_through,
         } = self;
         order.project_onto(&mut heads);
         let mut window = WindowStatement::new();
@@ -151,9 +165,21 @@ impl FusedPage<'_> {
         let lateral = LateralRows {
             entity_key: Expr::col((Positioned, EntityHead::EntityKey)),
             selection,
-            read_while: Expr::col((Positioned, ReadPositions::Position)).lte(i64::from(limit)),
+            read_while: rows_read_while(limit, read_through),
         };
         RowStatement::of_lateral(select, target, lateral, instance_times)
+    }
+}
+
+/// The condition on a numbered head under which its rows are read: the page of
+/// `limit` heads keeps it, and the page, which reads through its matches as
+/// `read_through` says, misses none of its heads.
+fn rows_read_while(limit: u32, read_through: ReadThrough) -> SimpleExpr {
+    let limit = i64::from(limit);
+    let kept = Expr::col((Positioned, ReadPositions::Position)).lte(limit);
+    match read_through {
+        ReadThrough::EveryMatch => kept,
+        ReadThrough::LastCandidate => kept.and(Expr::col((Positioned, ReadPositions::Heads)).gt(limit)),
     }
 }
 
@@ -175,6 +201,7 @@ mod tests {
         entity::compiled::CompiledEntityQuery,
         entity_constraint::EntityConstraint,
         entity_selection::EntitySelection,
+        geo::read_through::ReadThrough,
         page_window::{PageStart, PageWindow},
         projection::instance_system_times::InstanceSystemTimes,
         type_selection::TypeSelection,
@@ -209,6 +236,11 @@ mod tests {
     /// The statement reading the page `window` selects of the Vehicles, counted
     /// as `count` asks, with the rows `selection` takes of each head it keeps.
     fn fused(window: &PageWindow, count: CountPolicy, selection: &RowSelection) -> SelectStatement {
+        fused_through(ReadThrough::EveryMatch, window, count, selection)
+    }
+
+    /// [`fused`], its heads read through the matches as `read_through` says.
+    fn fused_through(read_through: ReadThrough, window: &PageWindow, count: CountPolicy, selection: &RowSelection) -> SelectStatement {
         let built = build_query(
             &ContextTarget::Live,
             &vehicles(),
@@ -224,6 +256,7 @@ mod tests {
             read_order: built.read_order,
             total: count,
             limit: window.limit,
+            read_through,
         };
         page.statement(&ContextTarget::Live, selection, InstanceSystemTimes::Needed).select().clone()
     }
@@ -242,6 +275,17 @@ mod tests {
         assert_statement_snapshot!(
             "fused-page-a-type-page-reads-its-heads-and-rows-in-one-statement",
             fused(&PageWindow::offset(100, 0), CountPolicy::Omit, &RowSelection::Every)
+        );
+    }
+
+    /// Clause 5.5.9: a page cut from a prefix of an index's candidates may
+    /// continue past the prefix, so its statement reads the rows of the first
+    /// 100 heads only when it also read the head past them.
+    #[test]
+    fn a_page_cut_from_a_prefix_reads_rows_only_once_it_is_full() {
+        assert_statement_snapshot!(
+            "fused-page-a-page-cut-from-a-prefix-reads-rows-only-once-it-is-full",
+            fused_through(ReadThrough::LastCandidate, &PageWindow::offset(100, 0), CountPolicy::Omit, &RowSelection::Every)
         );
     }
 

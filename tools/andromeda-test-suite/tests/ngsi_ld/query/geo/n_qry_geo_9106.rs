@@ -1,7 +1,16 @@
 //! A geo page whose box holds far more Entities than meet its band answers every match in identifier order, whether
-//! paged by offset or walked by cursor in either direction.
+//! paged by offset or walked by cursor in either direction, and a geo page every Entity of whose box matches answers
+//! each Entity with its Attributes.
 
-use andromeda_test_suite::{broker, cursor_walk, identity_matcher::ids_in_order, namespace::Namespace, outcome::Done};
+use andromeda_test_suite::{
+    attribute_matcher::property,
+    broker,
+    cursor_walk,
+    entity_matcher::has_attribute,
+    identity_matcher::ids_in_order,
+    namespace::Namespace,
+    outcome::Done,
+};
 use googletest::prelude::*;
 use ngsi_ld::{
     http::{
@@ -65,6 +74,22 @@ fn band() -> Result<Shape> {
     Ok(Shape::Polygon(Polygon::try_new(vec![LinearRing::try_new(ring)?])?))
 }
 
+/// The western half of the area the Stations beside the band spread over, its sides between their places.
+fn western_half() -> Result<Shape> {
+    let corners = [(10.0297, 45.001), (10.0597, 45.001), (10.0597, 45.018), (10.0297, 45.018), (10.0297, 45.001)];
+    let ring = corners
+        .into_iter()
+        .map(|(longitude, latitude)| Ok(Position::try_new(longitude, latitude)?))
+        .collect::<Result<Vec<Position>>>()?;
+    Ok(Shape::Polygon(Polygon::try_new(vec![LinearRing::try_new(ring)?])?))
+}
+
+/// Whether the Station numbered `index` lies in the [`western_half`]: beside the band, at one of the first fifty of
+/// the hundred longitudes its number spreads it over.
+const fn in_western_half(index: u32) -> bool {
+    matches!(placement(index), Placement::BesideTheBand) && index * 37 % 100 < 50
+}
+
 /// The location of the Station numbered `index`: on the band at its place among the matches, far, or beside the band
 /// at a place its number spreads over the box.
 fn location(index: u32) -> Result<Shape> {
@@ -86,7 +111,9 @@ fn location(index: u32) -> Result<Shape> {
 /// them and a total of 40; with limit 10 and offset 30 it answers the last ten; walked by cursor from an empty `cursor` 15 at
 /// a time, without count and with count=true, it answers the first 15, the next 15 and the last 10, walked back by prev links the
 /// middle 15 and the first 15, the last page answers the last 15 and its previous page the 15 before them, and every
-/// page of the counted walks answers a total of 40
+/// page of the counted walks answers a total of 40; within the western half of the area beside the band, which about
+/// a third of the Stations lie in, Query Entities of type Station with limit 20 answers the first 20 of them in
+/// identifier order and with offset 20 the next 20, each with its own label, and each page names a next one
 /// Clause: 4.10, 5.5.9, 6.3.13
 #[gtest]
 #[tokio::test]
@@ -94,12 +121,14 @@ async fn n_qry_geo_9106_a_geo_page_whose_box_holds_far_more_entities_than_meet_i
     let namespace = Namespace::fresh();
     let broker = broker::front()?;
     let station_type = namespace.entity_type("Station")?;
+    let label = namespace.attribute("label")?;
     let id = |index: u32| namespace.urn("Site", format!("{index:04}"));
     let entities = (0..STATIONS)
         .map(|index| -> Result<Entity<Input>> {
             Ok(Entity::builder()
                 .id(id(index)?)
                 .entity_type(station_type.clone())
+                .property(label.clone(), format!("station {index}"))
                 .geo_property("location", location(index)?)
                 .build()?)
         })
@@ -160,6 +189,24 @@ async fn n_qry_geo_9106_a_geo_page_whose_box_holds_far_more_entities_than_meet_i
         let before_last = json.send(&last.prev_page().or_fail()?).await?;
         expect_that!(before_last.items(), ids_in_order(on_the_band.get(10..25).unwrap_or_default()));
         expect_that!(before_last.total(), eq(total));
+    }
+
+    let western: Vec<u32> = (0..STATIONS).filter(|index| in_western_half(*index)).collect();
+    for (offset, expected) in (0..).step_by(20).zip(western.chunks(20).take(2)) {
+        let page = entities
+            .query()
+            .entity_type(&station_type)
+            .geo_q(geoquery::within(western_half()?))
+            .limit(20)
+            .offset(offset)
+            .send()
+            .await?;
+        let ids = expected.iter().map(|index| id(*index)).collect::<Result<Vec<EntityId>, _>>()?;
+        expect_that!(page.items(), ids_in_order(&ids));
+        for (station, index) in page.items().iter().zip(expected) {
+            expect_that!(station, has_attribute(label.as_str(), property().value(format!("station {index}"))));
+        }
+        expect_that!(page.next(), some(anything()));
     }
     Ok(())
 }

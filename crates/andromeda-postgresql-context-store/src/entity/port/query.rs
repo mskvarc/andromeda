@@ -1,11 +1,15 @@
-use crate::entity::{page_read::ReadPage, port::classify, repo::EntityRepository};
+use crate::entity::{
+    page_read::{ReadPage, StoredPage},
+    port::classify,
+    repo::EntityRepository,
+};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{
     error::EntityError,
     port::{
         linked_target::{ListedTargets, TargetListing},
         page_heads::{EntryStream, PageHead, PageHeads},
-        query::{EntityQueryStore, PageRead},
+        query::{EntityQueryStore, PageOutcome, PageRead},
     },
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -53,18 +57,21 @@ impl EntityQueryStore for EntityRepository {
         window: &PageWindow,
         count: CountPolicy,
         instance_times: InstanceSystemTimes,
-    ) -> Result<PageRead, EntityError> {
-        let ReadPage {
-            heads_read,
-            total_count,
-            entries,
-        } = EntityRepository::query_page(self, target, compiled, window, count, instance_times)
+    ) -> Result<PageOutcome, EntityError> {
+        let page = EntityRepository::query_page(self, target, compiled, window, count, instance_times)
             .await
             .map_err(|error| classify(&error))?;
-        Ok(PageRead {
-            heads_read,
-            total_count,
-            entries: entries.map_err(|error| classify(&error)).boxed(),
+        Ok(match page {
+            StoredPage::Settled(ReadPage {
+                heads_read,
+                total_count,
+                entries,
+            }) => PageOutcome::Settled(PageRead {
+                heads_read,
+                total_count,
+                entries: entries.map_err(|error| classify(&error)).boxed(),
+            }),
+            StoredPage::Short(heads) => PageOutcome::Short(heads),
         })
     }
 
