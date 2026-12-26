@@ -29,7 +29,7 @@ A GitHub release and its entry in `CHANGELOG.md` open with the annotated tag's m
 The tag message holds what the commits can't say. Use these headings in this order, and leave out any that would be empty.
 
 - `### Highlights` for the changes worth reading first, described in prose.
-- `### Security` for the write-up of each advisory the release fixes, with its identifiers.
+- `### Security` for a paragraph on each advisory the release fixes, as [Security entries](#security-entries) describes.
 - `### Upgrade notes` for what an operator has to do when moving to the release.
 
 Write every link as an absolute URL, because Dependabot and Renovate copy the release notes into the update pull requests of the image's users. Put `@` words such as `@context` in backticks, since a bare one mentions the GitHub account of that name.
@@ -43,6 +43,18 @@ GIT_CLIFF_TAG=vX.Y.Z git cliff "$(git describe --tags --abbrev=0 --match 'v[0-9]
 ```
 
 To keep a commit out of the changelog, such as a change and its revert in the same release, add its full hash to `.cliffignore` at the root of the repository, one hash per line.
+
+### Security entries
+
+Each advisory gets one paragraph of at most six short sentences, the highest severity first. A reader can stop as soon as the entry doesn't concern them, so the parts always come in this order.
+
+1. What is fixed, in bold and in plain words, not the advisory's title.
+2. Who is affected. Say first whether the default configuration is, then name the exact conditions.
+3. What a client could do, with as much of the cause as it takes to understand it.
+4. What the broker does now.
+5. The severity, the affected releases and the linked identifier in italics, as in `*Medium severity, all releases up to 1.1.1, [GHSA-xxxx-xxxx-xxxx](https://github.com/<owner>/andromeda/security/advisories/GHSA-xxxx-xxxx-xxxx).*` A CVE goes before the GHSA identifier.
+
+Leave the CVSS vector, the CWE numbers, the attack steps and the workarounds to the advisory. What an operator has to do after the upgrade goes under Upgrade notes. Publish the advisory as soon as the image is out, because the link works for nobody else before that.
 
 ## Release assets
 
