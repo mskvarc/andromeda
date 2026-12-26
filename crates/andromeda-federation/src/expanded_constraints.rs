@@ -10,6 +10,7 @@ use andromeda_jsonld::{
     engine::{processor::JsonLdEngine, term_lookup::PreparedTermContext},
     term_expansion::ContextualExpander,
 };
+use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_query::{
     csr::expanded_entity_specification::ExpandedEntitySpecification,
     entity_constraint::EntityConstraint,
@@ -37,6 +38,12 @@ impl ExpandedConstraints {
     ) -> Result<ExpandedConstraints, FederationError> {
         let constraints = expand_entity_constraints(constraints, &ContextualExpander::new(engine, context)).await?;
         Ok(ExpandedConstraints { constraints })
+    }
+
+    /// Whether one of the constraints admits an entity `id` of the types `types`, given
+    /// by their IRIs.
+    pub(crate) fn admit(&self, id: &Identifier, types: &[EntityTypeName]) -> bool {
+        self.constraints.iter().any(|constraint| constraint.admits(id, types))
     }
 
     /// The clause 5.12 specification each constraint is: its expanded type, its

@@ -32,6 +32,7 @@ use futures::future::BoxFuture;
 use pretty_assertions::assert_eq;
 use sonic_rs::json;
 use std::{
+    collections::HashMap,
     num::NonZeroU32,
     sync::{
         Arc,
@@ -73,6 +74,14 @@ impl LocalEntityTypeResolver for CountedLocalTypes {
     ) -> BoxFuture<'resolver, Vec<EntityTypeName>> {
         self.asked.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Vec::new() })
+    }
+
+    fn types_of_entities<'resolver>(
+        &'resolver self,
+        _target: &'resolver ContextTarget,
+        _ids: &'resolver [Identifier],
+    ) -> BoxFuture<'resolver, HashMap<Identifier, Vec<EntityTypeName>>> {
+        Box::pin(async { HashMap::new() })
     }
 }
 

@@ -58,6 +58,7 @@ use http::StatusCode;
 use indexmap::IndexSet;
 use sonic_rs::{Value, json};
 use std::{
+    collections::HashMap,
     net::Ipv4Addr,
     num::{NonZeroU32, NonZeroUsize},
     slice::from_ref,
@@ -134,6 +135,14 @@ impl LocalEntityTypeResolver for NoLocalTypes {
         _id: &'resolver Identifier,
     ) -> BoxFuture<'resolver, Vec<EntityTypeName>> {
         Box::pin(ready(Vec::new()))
+    }
+
+    fn types_of_entities<'resolver>(
+        &'resolver self,
+        _target: &'resolver ContextTarget,
+        _ids: &'resolver [Identifier],
+    ) -> BoxFuture<'resolver, HashMap<Identifier, Vec<EntityTypeName>>> {
+        Box::pin(ready(HashMap::new()))
     }
 }
 

@@ -1,0 +1,13 @@
+---
+source: crates/andromeda-postgresql-context-store/src/entity/entity_types.rs
+---
+SELECT
+  "n"."name",
+  "e"."id"
+FROM
+  "entities" AS "e"
+  INNER JOIN "entity_search" AS "s" ON "s"."entity_key" = "e"."entity_key"
+  INNER JOIN "entity_type_names" AS "n" ON "n"."entity_type_name_key" = ANY("s"."entity_type_name_keys")
+WHERE
+  "e"."id" = ANY($1)
+1: Array ARRAY ['urn:ngsi-ld:T:1','urn:ngsi-ld:T:2']

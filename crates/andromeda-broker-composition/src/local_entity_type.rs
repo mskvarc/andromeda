@@ -13,7 +13,7 @@ use andromeda_entity::port::entity_types::EntityTypeReader;
 use andromeda_federation::local_entity_type::LocalEntityTypeResolver;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use futures::future::BoxFuture;
-use std::sync::Arc;
+use std::{collections::HashMap, sync::Arc};
 use tracing::warn;
 
 /// Resolves a local entity's expanded types through the tenant's entity store.
@@ -47,6 +47,21 @@ impl LocalEntityTypeResolver for EntityStoreTypeResolver {
                     Vec::new()
                 }
             }
+        })
+    }
+
+    fn types_of_entities<'resolver>(
+        &'resolver self,
+        target: &'resolver ContextTarget,
+        ids: &'resolver [Identifier],
+    ) -> BoxFuture<'resolver, HashMap<Identifier, Vec<EntityTypeName>>> {
+        Box::pin(async move {
+            self.types.types_of_entities(target, ids).await.unwrap_or_else(|error| {
+                // The types only say which entities the failure of a context source is
+                // reported against, so what the request does here goes on without them.
+                warn!(entities = ids.len(), error = %error, "federation could not resolve the types of local entities");
+                HashMap::new()
+            })
         })
     }
 }

@@ -9,6 +9,7 @@ use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Id
 use andromeda_ngsi_ld_model::key_value_pair::KeyValuePair;
 use andromeda_subscription::{endpoint_admission::SubscriptionEndpointValidator, endpoint_refusal::EndpointRefusal};
 use futures::future::BoxFuture;
+use std::collections::HashMap;
 use url::Url;
 
 /// An endpoint validator for a broker that serves every scheme.
@@ -30,6 +31,14 @@ impl LocalEntityTypeResolver for NoLocalTypes {
         _id: &'resolver Identifier,
     ) -> BoxFuture<'resolver, Vec<EntityTypeName>> {
         Box::pin(async { Vec::new() })
+    }
+
+    fn types_of_entities<'resolver>(
+        &'resolver self,
+        _target: &'resolver ContextTarget,
+        _ids: &'resolver [Identifier],
+    ) -> BoxFuture<'resolver, HashMap<Identifier, Vec<EntityTypeName>>> {
+        Box::pin(async { HashMap::new() })
     }
 }
 

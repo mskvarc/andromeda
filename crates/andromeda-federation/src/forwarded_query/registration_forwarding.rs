@@ -155,7 +155,7 @@ impl RegistrationForwarding<'_, '_> {
         // does not hold it, and the source is told the part it covers.
         if let Some(entity_type) = params.entity_type.as_ref() {
             let covered = CoveredTypes::of_client(entity_type, block, self.names).await?;
-            let Some(covered) = covered.and_then(CoveredTypes::into_selection) else {
+            let Some(covered) = covered.and_then(|covered| covered.into_selection().0) else {
                 return Ok(None);
             };
             query.push(ForwardedParameter::Type, covered.to_string());

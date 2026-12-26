@@ -470,4 +470,12 @@ impl LocalEntityTypeResolver for CapturedBroker {
     ) -> BoxFuture<'resolver, Vec<EntityTypeName>> {
         unreached("local_entity_types")
     }
+
+    fn types_of_entities<'resolver>(
+        &'resolver self,
+        _target: &'resolver ContextTarget,
+        _ids: &'resolver [Identifier],
+    ) -> BoxFuture<'resolver, HashMap<Identifier, Vec<EntityTypeName>>> {
+        unreached("types_of_entities")
+    }
 }

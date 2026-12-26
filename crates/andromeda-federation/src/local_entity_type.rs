@@ -3,8 +3,9 @@
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use futures::future::BoxFuture;
+use std::collections::HashMap;
 
-/// Resolves the expanded types of an entity this broker holds locally.
+/// Resolves the expanded types of the entities this broker holds locally.
 pub trait LocalEntityTypeResolver: Send + Sync {
     /// Every expanded type name the locally-stored entity `id` under `target`
     /// carries. Clause 5.12 matches a registration against any of an entity's
@@ -12,4 +13,12 @@ pub trait LocalEntityTypeResolver: Send + Sync {
     /// types cannot then constrain coverage, so matching falls back to the id.
     fn local_entity_types<'resolver>(&'resolver self, target: &'resolver ContextTarget, id: &'resolver Identifier)
     -> BoxFuture<'resolver, Vec<EntityTypeName>>;
+
+    /// Every expanded type name each of the locally-stored entities `ids` under `target`
+    /// carries, by its identifier. One whose types can't be read has no entry.
+    fn types_of_entities<'resolver>(
+        &'resolver self,
+        target: &'resolver ContextTarget,
+        ids: &'resolver [Identifier],
+    ) -> BoxFuture<'resolver, HashMap<Identifier, Vec<EntityTypeName>>>;
 }
