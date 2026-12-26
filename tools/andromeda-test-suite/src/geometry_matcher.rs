@@ -140,7 +140,7 @@ impl GeometryMatcher {
 }
 
 impl Matcher<&Geometry> for GeometryMatcher {
-    fn matches(&self, actual: &Geometry) -> MatcherResult {
+    fn matches(&self, actual: &&Geometry) -> MatcherResult {
         self.mismatch(actual).is_none().into()
     }
 
@@ -151,7 +151,7 @@ impl Matcher<&Geometry> for GeometryMatcher {
         }
     }
 
-    fn explain_match(&self, actual: &Geometry) -> Description {
+    fn explain_match(&self, actual: &&Geometry) -> Description {
         self.mismatch(actual).unwrap_or_else(|| "which meets it".to_owned()).into()
     }
 }

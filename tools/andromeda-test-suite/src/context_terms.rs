@@ -47,7 +47,7 @@ impl DefinesTerms {
 }
 
 impl Matcher<&ContextEntry> for DefinesTerms {
-    fn matches(&self, actual: &ContextEntry) -> MatcherResult {
+    fn matches(&self, actual: &&ContextEntry) -> MatcherResult {
         match actual {
             ContextEntry::Inline(inline) => self.holds(&inline.to_string()).into(),
             ContextEntry::Reference(_) => MatcherResult::NoMatch,

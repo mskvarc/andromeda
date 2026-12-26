@@ -81,8 +81,8 @@ pub const fn type_count(count: usize) -> TypeMatcher {
 }
 
 impl<R: Typed + Debug> Matcher<&R> for TypeMatcher {
-    fn matches(&self, actual: &R) -> MatcherResult {
-        actual.entity_types().map_or(MatcherResult::NoMatch, |types| self.types.matches(types))
+    fn matches(&self, actual: &&R) -> MatcherResult {
+        actual.entity_types().map_or(MatcherResult::NoMatch, |types| self.types.matches(&types))
     }
 
     fn describe(&self, result: MatcherResult) -> Description {
@@ -110,7 +110,7 @@ pub const fn no_type() -> TypePresence {
 }
 
 impl<R: Typed + Debug> Matcher<&R> for TypePresence {
-    fn matches(&self, actual: &R) -> MatcherResult {
+    fn matches(&self, actual: &&R) -> MatcherResult {
         (actual.entity_types().is_some() == self.named).into()
     }
 

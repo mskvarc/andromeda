@@ -48,7 +48,7 @@ impl PairMatcher {
 }
 
 impl Matcher<&TemporalValue<Value>> for PairMatcher {
-    fn matches(&self, actual: &TemporalValue<Value>) -> MatcherResult {
+    fn matches(&self, actual: &&TemporalValue<Value>) -> MatcherResult {
         (self.value.as_ref().is_none_or(|value| actual.value.equivalent(value)) && self.time.as_ref().is_none_or(|time| actual.time.equivalent(time))).into()
     }
 
@@ -80,13 +80,13 @@ pub fn has_values<M>(name: &str, matcher: M) -> HasValues<M> {
 }
 
 impl<'e, M: for<'a> Matcher<&'a [TemporalValue<Value>]>> Matcher<&'e SimplifiedTemporalEntity> for HasValues<M> {
-    fn matches(&self, actual: &'e SimplifiedTemporalEntity) -> MatcherResult {
+    fn matches(&self, actual: &&'e SimplifiedTemporalEntity) -> MatcherResult {
         let pairs = actual
             .attributes
             .iter()
             .find_map(|(candidate, values)| (candidate.as_str() == self.name).then_some(values));
         match pairs {
-            Some(TemporalValues::Property(pairs)) => self.matcher.matches(pairs.as_slice()),
+            Some(TemporalValues::Property(pairs)) => self.matcher.matches(&pairs.as_slice()),
             Some(
                 TemporalValues::GeoProperty(_)
                 | TemporalValues::LanguageProperty(_)

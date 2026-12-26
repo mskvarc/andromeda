@@ -165,7 +165,7 @@ const fn varied_name(line: &str) -> bool {
 }
 
 impl Matcher<&HeaderMap> for VariesByTenantAndEncoding {
-    fn matches(&self, actual: &HeaderMap) -> MatcherResult {
+    fn matches(&self, actual: &&HeaderMap) -> MatcherResult {
         match header_values(actual, &VARY).as_slice() {
             [first, second, ..] => (varied_name(first) && varied_name(second) && !first.eq_ignore_ascii_case(second)).into(),
             [] | [_] => MatcherResult::NoMatch,
@@ -179,7 +179,7 @@ impl Matcher<&HeaderMap> for VariesByTenantAndEncoding {
         }
     }
 
-    fn explain_match(&self, actual: &HeaderMap) -> Description {
+    fn explain_match(&self, actual: &&HeaderMap) -> Description {
         format!("whose Vary lines are {:?}", header_values(actual, &VARY)).into()
     }
 }

@@ -47,7 +47,7 @@ pub const fn warns_first_with(code: WarningCode) -> WarnsWith {
 }
 
 impl<A: AnsweredStatus + Debug> Matcher<&A> for WarnsWith {
-    fn matches(&self, actual: &A) -> MatcherResult {
+    fn matches(&self, actual: &&A) -> MatcherResult {
         let warns = actual.answered_headers().is_some_and(|headers| {
             ResponseHead::new(headers.clone())
                 .typed::<NgsiLdWarnings>()

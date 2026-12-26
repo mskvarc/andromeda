@@ -106,18 +106,18 @@ pub fn has_evolution<M>(name: &str, matcher: M) -> HasEvolution<M> {
 }
 
 impl<'e, M: for<'a> Matcher<&'a [Attribute<Output>]>> Matcher<&'e TemporalEntity<Output>> for HasEvolution<M> {
-    fn matches(&self, actual: &'e TemporalEntity<Output>) -> MatcherResult {
-        instances(actual, &self.name).map_or(MatcherResult::NoMatch, |found| self.matcher.matches(found))
+    fn matches(&self, actual: &&'e TemporalEntity<Output>) -> MatcherResult {
+        instances(actual, &self.name).map_or(MatcherResult::NoMatch, |found| self.matcher.matches(&found))
     }
 
     fn describe(&self, result: MatcherResult) -> Description {
         format!("has an evolution of {} which {}", self.name, self.matcher.describe(result)).into()
     }
 
-    fn explain_match(&self, actual: &'e TemporalEntity<Output>) -> Description {
+    fn explain_match(&self, actual: &&'e TemporalEntity<Output>) -> Description {
         instances(actual, &self.name).map_or_else(
             || format!("which has no evolution of {}", self.name).into(),
-            |found| self.matcher.explain_match(found),
+            |found| self.matcher.explain_match(&found),
         )
     }
 }
@@ -136,7 +136,7 @@ pub fn lacks_evolution(name: &str) -> LacksEvolution {
 }
 
 impl Matcher<&TemporalEntity<Output>> for LacksEvolution {
-    fn matches(&self, actual: &TemporalEntity<Output>) -> MatcherResult {
+    fn matches(&self, actual: &&TemporalEntity<Output>) -> MatcherResult {
         instances(actual, &self.name).is_none().into()
     }
 

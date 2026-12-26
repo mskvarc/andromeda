@@ -242,7 +242,7 @@ fn query_request(client: &BrokerClient, probe: &Probe, form: Form, method: Query
 pub fn expect_as_written(body: &Bytes, reading: Reading, subject: Subject<'_>, expected: &sonic_rs::Value, label: &str) {
     let path = reading.path(subject);
     expect_that!(
-        matches!(json_equals(&path, expected.clone()).matches(body), MatcherResult::Match),
+        matches!(json_equals(&path, expected.clone()).matches(&body), MatcherResult::Match),
         eq(true),
         "{label}, {reading:?}: {expected} is not at {path} in {}",
         String::from_utf8_lossy(body)

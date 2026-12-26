@@ -18,7 +18,7 @@ pub const fn deleted_instance() -> DeletedInstance {
 }
 
 impl Matcher<&Attribute<Output>> for DeletedInstance {
-    fn matches(&self, actual: &Attribute<Output>) -> MatcherResult {
+    fn matches(&self, actual: &&Attribute<Output>) -> MatcherResult {
         (actual.is_deleted() && actual.meta().output.deleted_at.is_some()).into()
     }
 

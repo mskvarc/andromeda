@@ -102,7 +102,7 @@ pub const fn has_range(start: DateTime, end: DateTime, size: ContentRangeSize) -
 }
 
 impl Matcher<&ContentRange> for HasRange {
-    fn matches(&self, actual: &ContentRange) -> MatcherResult {
+    fn matches(&self, actual: &&ContentRange) -> MatcherResult {
         (actual.start().timestamp() == self.start.timestamp() && actual.end().timestamp() == self.end.timestamp() && actual.size() == self.size).into()
     }
 

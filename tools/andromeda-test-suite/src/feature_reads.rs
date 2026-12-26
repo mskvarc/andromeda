@@ -189,7 +189,7 @@ pub async fn expect_value_in_features(client: &BrokerClient, probe: &Probe, attr
         let body = read_feature(client, probe, reading, &name).await?;
         for path in reading.paths(attribute) {
             expect_that!(
-                matches!(json_equals(&path, expected.clone()).matches(&body), MatcherResult::Match),
+                matches!(json_equals(&path, expected.clone()).matches(&&body), MatcherResult::Match),
                 eq(true),
                 "{label}, {reading:?}: {expected} is not at {path} in {}",
                 String::from_utf8_lossy(&body)

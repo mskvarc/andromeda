@@ -354,7 +354,7 @@ impl AttributeMatcher {
 }
 
 impl Matcher<&Attribute<Output>> for AttributeMatcher {
-    fn matches(&self, actual: &Attribute<Output>) -> MatcherResult {
+    fn matches(&self, actual: &&Attribute<Output>) -> MatcherResult {
         self.mismatch(actual).is_none().into()
     }
 
@@ -365,7 +365,7 @@ impl Matcher<&Attribute<Output>> for AttributeMatcher {
         }
     }
 
-    fn explain_match(&self, actual: &Attribute<Output>) -> Description {
+    fn explain_match(&self, actual: &&Attribute<Output>) -> Description {
         self.mismatch(actual).unwrap_or_else(|| "which meets it".to_owned()).into()
     }
 }

@@ -88,7 +88,7 @@ pub fn has_value_as_written_at<const N: usize>(name: &str, path: [&str; N], expe
 }
 
 impl Matcher<&SimplifiedEntity> for HasValue {
-    fn matches(&self, actual: &SimplifiedEntity) -> MatcherResult {
+    fn matches(&self, actual: &&SimplifiedEntity) -> MatcherResult {
         reduced(actual, &self.name)
             .is_some_and(|value| member_at(&value, &self.path).is_some_and(|found| self.comparison.holds(found, &self.expected)))
             .into()
@@ -121,7 +121,7 @@ pub fn lacks_value(name: &str) -> LacksValue {
 }
 
 impl Matcher<&SimplifiedEntity> for LacksValue {
-    fn matches(&self, actual: &SimplifiedEntity) -> MatcherResult {
+    fn matches(&self, actual: &&SimplifiedEntity) -> MatcherResult {
         actual.attributes.keys().all(|name| name.as_str() != self.name).into()
     }
 
@@ -156,7 +156,7 @@ pub fn has_length_at<const N: usize>(name: &str, path: [&str; N], length: usize)
 }
 
 impl Matcher<&SimplifiedEntity> for HasLength {
-    fn matches(&self, actual: &SimplifiedEntity) -> MatcherResult {
+    fn matches(&self, actual: &&SimplifiedEntity) -> MatcherResult {
         reduced(actual, &self.name)
             .is_some_and(|value| matches!(member_at(&value, &self.path), Some(Value::Array(items)) if items.len() == self.length))
             .into()

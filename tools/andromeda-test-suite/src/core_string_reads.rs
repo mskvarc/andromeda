@@ -351,7 +351,7 @@ pub async fn expect_core_string_in(
         };
         let body = read(client, probe, reading).await?;
         expect_that!(
-            matches!(json_equals(&path, expected.clone()).matches(&body), MatcherResult::Match),
+            matches!(json_equals(&path, expected.clone()).matches(&&body), MatcherResult::Match),
             eq(true),
             "{label}, {reading:?}: {expected} is not at {path} in {}",
             String::from_utf8_lossy(&body)

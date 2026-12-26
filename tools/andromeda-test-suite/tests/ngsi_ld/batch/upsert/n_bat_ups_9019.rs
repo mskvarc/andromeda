@@ -108,7 +108,7 @@ async fn n_bat_ups_9019_a_batch_upsert_reaching_an_entity_after_a_later_append_w
         .send()
         .await?;
     let appended_at = instance_time_where(history.body(), &level, property().value(2), SystemMember::ModifiedAt)?;
-    let batch_wrote_last = has_attribute("level", any_attribute().value(1)).matches(entity).is_match();
+    let batch_wrote_last = has_attribute("level", any_attribute().value(1)).matches(&entity).is_match();
     if batch_wrote_last {
         expect_that!(modified_at, gt(appended_at));
     } else {

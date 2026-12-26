@@ -242,7 +242,7 @@ impl BodyJson {
 }
 
 impl Matcher<&Bytes> for BodyJson {
-    fn matches(&self, actual: &Bytes) -> MatcherResult {
+    fn matches(&self, actual: &&Bytes) -> MatcherResult {
         self.verdict(actual)
     }
 
@@ -250,13 +250,13 @@ impl Matcher<&Bytes> for BodyJson {
         self.describe_result(result)
     }
 
-    fn explain_match(&self, actual: &Bytes) -> Description {
+    fn explain_match(&self, actual: &&Bytes) -> Description {
         self.mismatch(actual).unwrap_or_default().into()
     }
 }
 
 impl Matcher<&[u8]> for BodyJson {
-    fn matches(&self, actual: &[u8]) -> MatcherResult {
+    fn matches(&self, actual: &&[u8]) -> MatcherResult {
         self.verdict(actual)
     }
 
@@ -264,13 +264,13 @@ impl Matcher<&[u8]> for BodyJson {
         self.describe_result(result)
     }
 
-    fn explain_match(&self, actual: &[u8]) -> Description {
+    fn explain_match(&self, actual: &&[u8]) -> Description {
         self.mismatch(actual).unwrap_or_default().into()
     }
 }
 
 impl Matcher<&Request> for BodyJson {
-    fn matches(&self, actual: &Request) -> MatcherResult {
+    fn matches(&self, actual: &&Request) -> MatcherResult {
         self.verdict(&actual.body)
     }
 
@@ -278,7 +278,7 @@ impl Matcher<&Request> for BodyJson {
         self.describe_result(result)
     }
 
-    fn explain_match(&self, actual: &Request) -> Description {
+    fn explain_match(&self, actual: &&Request) -> Description {
         format!(
             "whose body {}: {}",
             self.mismatch(&actual.body).unwrap_or_default(),

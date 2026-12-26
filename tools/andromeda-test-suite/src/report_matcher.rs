@@ -112,7 +112,7 @@ impl BatchErrorMatcher {
 }
 
 impl Matcher<&BatchEntityError> for BatchErrorMatcher {
-    fn matches(&self, actual: &BatchEntityError) -> MatcherResult {
+    fn matches(&self, actual: &&BatchEntityError) -> MatcherResult {
         self.holds(actual).into()
     }
 
@@ -170,7 +170,7 @@ impl NotUpdatedMatcher {
 }
 
 impl Matcher<&NotUpdatedDetails> for NotUpdatedMatcher {
-    fn matches(&self, actual: &NotUpdatedDetails) -> MatcherResult {
+    fn matches(&self, actual: &&NotUpdatedDetails) -> MatcherResult {
         self.holds(actual).into()
     }
 

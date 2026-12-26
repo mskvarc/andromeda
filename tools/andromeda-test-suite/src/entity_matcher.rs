@@ -29,7 +29,7 @@ pub fn has_attribute(name: &str, matcher: AttributeMatcher) -> HasAttribute {
 }
 
 impl<C: Completeness> Matcher<&Entity<Output, C>> for HasAttribute {
-    fn matches(&self, actual: &Entity<Output, C>) -> MatcherResult {
+    fn matches(&self, actual: &&Entity<Output, C>) -> MatcherResult {
         self.matcher.mismatch_in(&actual.attributes, &self.name).is_none().into()
     }
 
@@ -40,7 +40,7 @@ impl<C: Completeness> Matcher<&Entity<Output, C>> for HasAttribute {
         }
     }
 
-    fn explain_match(&self, actual: &Entity<Output, C>) -> Description {
+    fn explain_match(&self, actual: &&Entity<Output, C>) -> Description {
         self.matcher
             .mismatch_in(&actual.attributes, &self.name)
             .unwrap_or_else(|| "which meets it".to_owned())
@@ -62,7 +62,7 @@ pub fn lacks_attribute(name: &str) -> LacksAttribute {
 }
 
 impl<C: Completeness> Matcher<&Entity<Output, C>> for LacksAttribute {
-    fn matches(&self, actual: &Entity<Output, C>) -> MatcherResult {
+    fn matches(&self, actual: &&Entity<Output, C>) -> MatcherResult {
         actual.attributes.names().all(|name| name.as_str() != self.name).into()
     }
 
@@ -94,12 +94,12 @@ pub fn has_instance(name: &str, matcher: AttributeMatcher) -> HasInstance {
 }
 
 impl<C: Completeness> Matcher<&Entity<Output, C>> for HasInstance {
-    fn matches(&self, actual: &Entity<Output, C>) -> MatcherResult {
+    fn matches(&self, actual: &&Entity<Output, C>) -> MatcherResult {
         actual
             .attributes
             .iter()
             .filter(|(name, _)| name.as_str() == self.name)
-            .any(|(_, instances)| instances.iter().any(|instance| self.matcher.matches(instance).is_match()))
+            .any(|(_, instances)| instances.iter().any(|instance| self.matcher.matches(&instance).is_match()))
             .into()
     }
 
@@ -127,7 +127,7 @@ pub fn has_instances(name: &str, count: usize) -> HasInstances {
 }
 
 impl<C: Completeness> Matcher<&Entity<Output, C>> for HasInstances {
-    fn matches(&self, actual: &Entity<Output, C>) -> MatcherResult {
+    fn matches(&self, actual: &&Entity<Output, C>) -> MatcherResult {
         actual
             .attributes
             .iter()
@@ -217,12 +217,12 @@ pub fn every_instance(name: &str, matcher: AttributeMatcher) -> EveryInstance {
 }
 
 impl<C: Completeness> Matcher<&Entity<Output, C>> for EveryInstance {
-    fn matches(&self, actual: &Entity<Output, C>) -> MatcherResult {
+    fn matches(&self, actual: &&Entity<Output, C>) -> MatcherResult {
         actual
             .attributes
             .iter()
             .find(|(name, _)| name.as_str() == self.name)
-            .is_some_and(|(_, instances)| instances.iter().all(|instance| self.matcher.matches(instance).is_match()))
+            .is_some_and(|(_, instances)| instances.iter().all(|instance| self.matcher.matches(&instance).is_match()))
             .into()
     }
 

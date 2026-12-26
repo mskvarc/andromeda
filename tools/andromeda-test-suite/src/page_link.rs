@@ -42,7 +42,7 @@ pub fn carries(name: &str, value: &str) -> ParameterMatcher {
 }
 
 impl Matcher<&Url> for ParameterMatcher {
-    fn matches(&self, actual: &Url) -> MatcherResult {
+    fn matches(&self, actual: &&Url) -> MatcherResult {
         actual
             .query_pairs()
             .any(|(name, value)| name == self.name.as_str() && self.value.as_ref().is_none_or(|expected| value == expected.as_str()))
@@ -63,7 +63,7 @@ impl Matcher<&Url> for ParameterMatcher {
 
 // The URLs `links` collects are references, which a container matcher hands on by reference once more.
 impl Matcher<&&Url> for ParameterMatcher {
-    fn matches(&self, actual: &&Url) -> MatcherResult {
+    fn matches(&self, actual: &&&Url) -> MatcherResult {
         Matcher::<&Url>::matches(self, *actual)
     }
 
@@ -86,7 +86,7 @@ pub fn naming(text: &str) -> NamingMatcher {
 }
 
 impl Matcher<&Url> for NamingMatcher {
-    fn matches(&self, actual: &Url) -> MatcherResult {
+    fn matches(&self, actual: &&Url) -> MatcherResult {
         actual.as_str().contains(self.text.as_str()).into()
     }
 

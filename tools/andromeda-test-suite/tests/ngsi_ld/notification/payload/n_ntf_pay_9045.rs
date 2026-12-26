@@ -126,7 +126,7 @@ async fn n_ntf_pay_9045_a_geometry_written_as_a_json_string_is_notified_as_its_o
     let previous_path = format!("$.data[0].{footprint}.previousValue");
     let updated = changes
         .iter()
-        .find(|notification| matches!(json_exists(&previous_path).matches(&notification.body), MatcherResult::Match));
+        .find(|notification| matches!(json_exists(&previous_path).matches(&&notification.body), MatcherResult::Match));
     let updated_body = &updated.or_fail()?.body;
     expect_that!(updated_body, json_equals(&previous_path, &polygon));
     expect_that!(updated_body, json_equals(&format!("$.data[0].{footprint}.value"), &point));
