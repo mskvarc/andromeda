@@ -7,6 +7,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::filter::language_targeting::LanguageTargeting;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 
@@ -24,7 +25,7 @@ fn instance(value: &Value, hour: u32, dataset: Option<&str>) -> Value {
 /// instances, `None` where it leaves no vehicle, asked with `parameters`.
 async fn left(parameters: &str, vehicle: &Value) -> Option<Vec<String>> {
     let written = format!("type=Vehicle&timerel=after&timeAt=2030-01-01T00:00:00Z&{parameters}");
-    let params: TemporalQueryParameters = serde_urlencoded::from_str(&written).expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str(&written).expect("a valid temporal query");
     let mut part = vec![TemporalHistory::Instances(answered(vehicle).await)];
     let reading = QueryReading {
         context: &ContextSpec::none(),

@@ -4,6 +4,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 
@@ -31,7 +32,7 @@ fn room(number: u32, name: &Value) -> TemporalHistory {
 }
 
 async fn unjudged(query: &str, answered: &[TemporalHistory]) -> Vec<Identifier> {
-    let params: TemporalQueryParameters = serde_urlencoded::from_str(&format!("format=aggregatedValues&{query}")).expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str(&format!("format=aggregatedValues&{query}")).expect("a valid temporal query");
     service(StubBroker::new([]))
         .unjudged_aggregates(answered, &params, &context())
         .await

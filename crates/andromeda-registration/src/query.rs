@@ -254,6 +254,7 @@ mod tests {
     use andromeda_ngsi_ld_query::{filter::filter_error::FilterError, page_reach::PageReach, page_window::PageWindow, query_error::QueryError};
     use andromeda_ngsi_ld_request::query::csr::CsrQueryParameters;
     use iri_rs::{Iri, iri};
+    use pct::form;
     use sonic_rs::json;
     use std::sync::Arc;
 
@@ -277,7 +278,7 @@ mod tests {
             of_type("urn:ngsi-ld:ContextSourceRegistration:3", "https://example.org/Building"),
             of_type("urn:ngsi-ld:ContextSourceRegistration:4", "https://example.org/Building"),
         ]);
-        let params: CsrQueryParameters = serde_urlencoded::from_str("type=https%3A%2F%2Fexample.org%2FVehicle&limit=3").expect("valid discovery");
+        let params: CsrQueryParameters = form::from_str("type=https%3A%2F%2Fexample.org%2FVehicle&limit=3").expect("valid discovery");
         let window = PageWindow::offset(3, 0);
 
         let discovered = service(store).query(&params, &window, &[], &ContextSpec::none()).await.expect("discovered");
@@ -304,8 +305,8 @@ mod tests {
     /// The attributes a discovery query with `q` matches registrations on,
     /// or its refusal.
     async fn q_attributes(q: &str) -> Result<Vec<String>, RegistrationError> {
-        let query = serde_urlencoded::to_string([("q", q)]).expect("a query string");
-        let params: CsrQueryParameters = serde_urlencoded::from_str(&query).expect("valid discovery");
+        let query = format!("q={}", form::encode(q));
+        let params: CsrQueryParameters = form::from_str(&query).expect("valid discovery");
         let compiled = service(FixedStore::new(Vec::new()))
             .compile_csr_query(&params, &[], &ContextSpec::none())
             .await?;

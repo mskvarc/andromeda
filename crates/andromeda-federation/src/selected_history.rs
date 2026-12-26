@@ -15,12 +15,16 @@
 //! A filter that follows a Relationship reads the linked Entities as the source does,
 //! so the answer to it stays the one the source judged.
 
-use crate::forwarded_query::id_chunks::{ENCODED_COMMA_LEN, FORWARDED_URL_BUDGET, encoded_len};
+use crate::{
+    forwarded_query::id_chunks::{ENCODED_COMMA_LEN, FORWARDED_URL_BUDGET, encoded_len},
+    forwarding_url::{parameter_of, parameters_of, with_parameters},
+};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_query::{
     filter::{Filter, referenced_attributes::referenced_attributes},
     name_stage::Written,
 };
+use std::borrow::Cow;
 use url::Url;
 
 /// The parameters of a temporal query that select an Entity by what its instances
@@ -43,16 +47,16 @@ pub(crate) struct FilteredQuery<'u> {
 impl<'u> FilteredQuery<'u> {
     /// The query `url` asks, `None` where it has no filter.
     pub(crate) fn of(url: &'u Url) -> Option<FilteredQuery<'u>> {
-        let value_of = |parameter: &str| url.query_pairs().find(|(name, _)| name == parameter).map(|(_, value)| value.into_owned());
+        let value_of = |parameter: &str| parameter_of(url, parameter);
         if !FILTERS.into_iter().any(|parameter| value_of(parameter).is_some()) {
             return None;
         }
         let q = value_of("q").and_then(|q| q.parse::<Filter<Written>>().ok());
         let mut attributes: Vec<String> = q.iter().flat_map(referenced_attributes).map(ToString::to_string).collect();
         if value_of("georel").is_some() {
-            let located = value_of("geoproperty").unwrap_or_else(|| DEFAULT_GEOPROPERTY.to_owned());
-            if !attributes.contains(&located) {
-                attributes.push(located);
+            let located = value_of("geoproperty").unwrap_or(Cow::Borrowed(DEFAULT_GEOPROPERTY));
+            if !attributes.iter().any(|attribute| *attribute == located) {
+                attributes.push(located.into_owned());
             }
         }
         Some(FilteredQuery {
@@ -121,14 +125,9 @@ impl<'u> FilteredQuery<'u> {
     /// The request with the value `keep` gives each parameter, without the ones it
     /// gives none, and with `added`.
     fn rewritten(&self, keep: impl Fn(&str, &str) -> Option<String>, added: &[(&str, &str)]) -> Url {
-        let kept: Vec<(String, String)> = self
-            .url
-            .query_pairs()
-            .filter_map(|(name, value)| keep(&name, &value).map(|value| (name.into_owned(), value)))
-            .collect();
-        let mut url = self.url.clone(); // clone: the rewritten request is the source's own with another query
-        url.query_pairs_mut().clear().extend_pairs(kept).extend_pairs(added);
-        url
+        let kept = parameters_of(self.url).filter_map(|(name, value)| keep(&name, &value).map(|value| (name, Cow::Owned(value))));
+        let added = added.iter().map(|&(name, value)| (Cow::Borrowed(name), Cow::Borrowed(value)));
+        with_parameters(self.url, kept.chain(added))
     }
 }
 

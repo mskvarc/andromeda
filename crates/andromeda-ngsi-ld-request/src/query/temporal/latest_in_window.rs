@@ -51,10 +51,11 @@ impl TemporalQueryParameters {
 mod tests {
     use crate::query::temporal::TemporalQueryParameters;
     use andromeda_ngsi_ld_lexicon::temporal_format::TemporalFormat;
+    use pct::form;
     use std::num::NonZeroU32;
 
     fn query(raw: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(raw).expect("a valid temporal query")
+        form::from_str(raw).expect("a valid temporal query")
     }
 
     #[test]

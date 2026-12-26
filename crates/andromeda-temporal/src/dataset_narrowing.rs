@@ -67,6 +67,7 @@ mod tests {
     use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory};
     use andromeda_ngsi_ld_query::dataset_selector::DatasetFilter;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
 
@@ -101,7 +102,7 @@ mod tests {
             ("datasetId=@none,urn:ngsi-ld:Dataset:a", vec![BRAND, SPEED, SCOPE], 4),
             ("datasetId=urn:ngsi-ld:Dataset:b", vec![SCOPE], 1),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(named).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(named).expect("a valid temporal query");
             let mut histories = [vehicle().await];
             let datasets = DatasetFilter::from_selectors(params.dataset_id.as_deref().unwrap_or_default());
             let left = histories[0].instances().is_some_and(|document| holds_a_selected_dataset(document, &datasets));
@@ -146,7 +147,7 @@ mod tests {
             ("datasetId=@none", 1, true),
             ("datasetId=urn:ngsi-ld:Dataset:b", 0, false),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(named).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(named).expect("a valid temporal query");
             let raw = RawJson::validated(
                 json!({
                     "id": "urn:ngsi-ld:Vehicle:1",

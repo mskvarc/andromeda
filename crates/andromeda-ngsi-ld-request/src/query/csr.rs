@@ -238,6 +238,7 @@ mod tests {
         temporal::time_interval_error::TimeIntervalError,
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+    use pct::form;
 
     fn params_from_query(query: &str) -> CsrQueryParameters {
         params_from_query!(query, CsrQueryParameters)
@@ -313,7 +314,7 @@ mod tests {
     #[test]
     fn a_pick_or_omit_outside_the_projection_language_is_refused() {
         for query in ["type=Vehicle&pick=a{", "type=Vehicle&omit=,"] {
-            assert!(serde_urlencoded::from_str::<CsrQueryParameters>(query).is_err(), "{query}");
+            assert!(form::from_str::<CsrQueryParameters>(query).is_err(), "{query}");
         }
     }
 
@@ -330,31 +331,27 @@ mod tests {
 
     #[test]
     fn deserialization_rejects_invalid_id_uri() {
-        assert!(serde_urlencoded::from_str::<CsrQueryParameters>("id=notavaliduri").is_err());
+        assert!(form::from_str::<CsrQueryParameters>("id=notavaliduri").is_err());
     }
 
     #[test]
     fn deserialization_rejects_an_empty_segment_in_a_comma_separated_id_filter() {
-        assert!(
-            serde_urlencoded::from_str::<CsrQueryParameters>("id=urn:ngsi-ld:ContextSourceRegistration:one,,urn:ngsi-ld:ContextSourceRegistration:two")
-                .is_err()
-        );
+        assert!(form::from_str::<CsrQueryParameters>("id=urn:ngsi-ld:ContextSourceRegistration:one,,urn:ngsi-ld:ContextSourceRegistration:two").is_err());
     }
 
     /// Clause 4.6.3 admits at most six fractional-second digits.
     #[test]
     fn deserialization_rejects_an_instant_beyond_six_fractional_digits() {
-        assert!(serde_urlencoded::from_str::<CsrQueryParameters>("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00.123456789Z").is_err());
+        assert!(form::from_str::<CsrQueryParameters>("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00.123456789Z").is_err());
         assert!(
-            serde_urlencoded::from_str::<CsrQueryParameters>("type=Vehicle&timerel=between&timeAt=2024-01-01T00:00:00Z&endTimeAt=2024-02-01T00:00:00.1234567Z")
-                .is_err()
+            form::from_str::<CsrQueryParameters>("type=Vehicle&timerel=between&timeAt=2024-01-01T00:00:00Z&endTimeAt=2024-02-01T00:00:00.1234567Z").is_err()
         );
-        assert!(serde_urlencoded::from_str::<CsrQueryParameters>("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00.123456Z").is_ok());
+        assert!(form::from_str::<CsrQueryParameters>("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00.123456Z").is_ok());
     }
 
     #[test]
     fn validate_rejects_incomplete_geo() {
-        assert!(serde_urlencoded::from_str::<CsrQueryParameters>("type=Vehicle&georel=within&geometry=Point").is_err());
+        assert!(form::from_str::<CsrQueryParameters>("type=Vehicle&georel=within&geometry=Point").is_err());
     }
 
     #[test]
@@ -409,13 +406,13 @@ mod tests {
 
     #[test]
     fn an_unknown_parameter_is_rejected() {
-        assert!(serde_urlencoded::from_str::<CsrQueryParameters>("type=Vehicle&bogus=1").is_err());
+        assert!(form::from_str::<CsrQueryParameters>("type=Vehicle&bogus=1").is_err());
     }
 
     /// Table 6.8.3.2-1 defines no `datasetId` (clause 6.3.20).
     #[test]
     fn a_dataset_id_is_unknown() {
-        let message = serde_urlencoded::from_str::<CsrQueryParameters>("type=Vehicle&datasetId=@none")
+        let message = form::from_str::<CsrQueryParameters>("type=Vehicle&datasetId=@none")
             .expect_err("refused")
             .to_string();
         assert!(message.contains("unknown field"), "{message}");

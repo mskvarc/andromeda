@@ -99,6 +99,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, time_prop::TimeProp, time_rel::TimeRel};
     use andromeda_ngsi_ld_model::query::body::Query;
     use andromeda_ngsi_ld_representation::join_mode::JoinMode;
+    use pct::form;
     use std::num::NonZeroU32;
 
     fn canonical(body: &str) -> Query {
@@ -195,7 +196,7 @@ mod tests {
             r#"{"type":"Query","entities":[{"type":"Vehicle"}],"temporalQ":{"timerel":"after","timeAt":"2024-01-01T00:00:00Z","aggrMethods":"sum","aggrPeriodDuration":"PT1H"}}"#,
         );
         let mut params = TemporalQueryParameters::try_from(request).expect("applicable temporal query");
-        serde_urlencoded::from_str::<TemporalPostQueryParams>("format=temporalValues&options=aggregatedValues")
+        form::from_str::<TemporalPostQueryParams>("format=temporalValues&options=aggregatedValues")
             .expect("query parses")
             .apply_to(&mut params);
         assert!(params.admit(TemporalQueryOperation::Query, TemporalJoin::Spec, PERMISSIVE).is_ok());

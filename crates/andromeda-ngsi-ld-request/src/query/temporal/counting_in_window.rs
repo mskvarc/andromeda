@@ -70,12 +70,13 @@ impl TemporalQueryParameters {
 mod tests {
     use crate::query::temporal::TemporalQueryParameters;
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, identifier::Identifier, temporal_format::TemporalFormat};
+    use pct::form;
 
     /// The instances counted are the ones the client's query aggregates: its
     /// window, filters, datasets and `lastN` stay.
     #[test]
     fn the_instances_of_the_listed_attributes_are_counted_as_the_query_aggregates_them() {
-        let client: TemporalQueryParameters = serde_urlencoded::from_str(
+        let client: TemporalQueryParameters = form::from_str(
             "type=Room&pick=id,level&omit=name&q=level%3E2&datasetId=@none&lastN=5&timerel=before&timeAt=2026-11-06T00:00:00Z&format=aggregatedValues&aggrMethods=avg,max",
         )
         .expect("a valid temporal query");
@@ -97,7 +98,7 @@ mod tests {
     /// instance may be the earliest one.
     #[test]
     fn every_instance_is_counted_whatever_the_retrieval_leaves_out() {
-        let client: TemporalQueryParameters = serde_urlencoded::from_str(
+        let client: TemporalQueryParameters = form::from_str(
             "attrs=level&datasetId=@none&lastN=5&timeproperty=createdAt&options=sysAttrs&format=groupedValues&aggrMethods=avg&aggrPeriodDuration=PT1H&aggrGroupBy=kind",
         )
         .expect("a valid temporal query");

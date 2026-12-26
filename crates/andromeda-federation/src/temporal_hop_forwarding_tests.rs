@@ -29,6 +29,7 @@ use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::sync::Arc;
@@ -123,7 +124,7 @@ async fn forwarded_as(
     split: SplitEntities,
     paging: SourcePaging<'_>,
 ) -> ForwardReadOutcome<ForwardedTemporalEntities> {
-    let query: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+    let query: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
     service
         .forward_temporal_query(
             &ContextTarget::Live,

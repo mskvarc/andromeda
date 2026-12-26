@@ -33,6 +33,7 @@ pub mod named_snapshot;
 pub mod orphan_snapshot;
 pub mod outbound_http_client;
 pub mod package_metadata;
+pub mod percent_encoding;
 pub mod q_reading;
 pub mod raw_constant;
 pub mod raw_sql;

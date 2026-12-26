@@ -41,6 +41,7 @@ use andromeda_ngsi_ld_request::{
     query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest},
     representation_parameter::WrittenValue,
 };
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::sync::Arc;
@@ -450,7 +451,7 @@ async fn a_bare_entity_is_rendered_for_the_query_that_may_have_emptied_it() {
             json!({"id": "urn:ngsi-ld:T:A", "type": "Basin"}),
             json!({"id": "urn:ngsi-ld:T:A", "type": "Basin", "scope": before}),
         ] {
-            let params = serde_urlencoded::from_str(&format!("{window}&{query}")).expect("a valid temporal query");
+            let params = form::from_str(&format!("{window}&{query}")).expect("a valid temporal query");
             let rendering = service_over(Arc::new(StubBroker::new([])), None)
                 .render_merged_aggregations(
                     &live_target(),

@@ -66,25 +66,26 @@ query_parameter_set!(DeleteAttrParams { DatasetId, DeleteAll, Local });
 #[cfg(test)]
 mod tests {
     use crate::attribute_deletion::{DeleteAttrParams, EntityAttributeDeletionParams};
+    use pct::form;
 
     /// Table 6.7.3.2-1 adds `type` to the parameters the temporal deletion of
     /// Table 6.21.3.1-1 has, which does not take it.
     #[test]
     fn only_the_entity_attribute_deletion_takes_a_type_selector() {
         let params: EntityAttributeDeletionParams =
-            serde_urlencoded::from_str("type=Vehicle&deleteAll=true&datasetId=urn:ngsi-ld:Dataset:test&local=true").expect("every parameter parses");
+            form::from_str("type=Vehicle&deleteAll=true&datasetId=urn:ngsi-ld:Dataset:test&local=true").expect("every parameter parses");
         pretty_assertions::assert_eq!(params.entity_type.map(|selector| selector.to_string()), Some("Vehicle".to_string()));
         pretty_assertions::assert_eq!(params.delete_all, Some(true));
         pretty_assertions::assert_eq!(params.local, Some(true));
         assert!(params.dataset_id.is_some());
-        let bare: EntityAttributeDeletionParams = serde_urlencoded::from_str("").expect("parses");
+        let bare: EntityAttributeDeletionParams = form::from_str("").expect("parses");
         assert!(bare.entity_type.is_none() && bare.dataset_id.is_none() && bare.delete_all.is_none() && bare.local.is_none());
-        assert!(serde_urlencoded::from_str::<DeleteAttrParams>("type=Vehicle").is_err());
+        assert!(form::from_str::<DeleteAttrParams>("type=Vehicle").is_err());
     }
 
     #[test]
     fn every_parameter_defaults_to_absent() {
-        let params: DeleteAttrParams = serde_urlencoded::from_str("").expect("parses");
+        let params: DeleteAttrParams = form::from_str("").expect("parses");
         pretty_assertions::assert_eq!(params.dataset_id, None);
         pretty_assertions::assert_eq!(params.delete_all, None);
         pretty_assertions::assert_eq!(params.local, None);
@@ -92,20 +93,20 @@ mod tests {
 
     #[test]
     fn the_local_scope_flag_is_read() {
-        let params: DeleteAttrParams = serde_urlencoded::from_str("local=true").expect("parses");
+        let params: DeleteAttrParams = form::from_str("local=true").expect("parses");
         pretty_assertions::assert_eq!(params.local, Some(true));
     }
 
     #[test]
     fn both_parameters_are_read() {
-        let params: DeleteAttrParams = serde_urlencoded::from_str("datasetId=urn:ngsi-ld:Dataset:test&deleteAll=true").expect("parses");
+        let params: DeleteAttrParams = form::from_str("datasetId=urn:ngsi-ld:Dataset:test&deleteAll=true").expect("parses");
         pretty_assertions::assert_eq!(params.dataset_id.as_ref().map(ToString::to_string).as_deref(), Some("urn:ngsi-ld:Dataset:test"));
         pretty_assertions::assert_eq!(params.delete_all, Some(true));
-        assert!(serde_urlencoded::from_str::<DeleteAttrParams>("deleteAll=TRUE").is_err());
+        assert!(form::from_str::<DeleteAttrParams>("deleteAll=TRUE").is_err());
     }
 
     #[test]
     fn singleton_dataset_id_rejects_a_comma_separated_list() {
-        assert!(serde_urlencoded::from_str::<DeleteAttrParams>("datasetId=urn:ngsi-ld:Dataset:a,urn:ngsi-ld:Dataset:b").is_err());
+        assert!(form::from_str::<DeleteAttrParams>("datasetId=urn:ngsi-ld:Dataset:a,urn:ngsi-ld:Dataset:b").is_err());
     }
 }

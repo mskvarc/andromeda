@@ -49,6 +49,7 @@ http = "1.6.0"
 indexmap = { version = "2.15.0", features = ["serde"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 mediatype = "0.23.0"
+pct = "5.1.0"
 reqwest = "0.13.5"
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
@@ -63,8 +64,8 @@ urn-rs = { version = "1.0.0", features = ["static"] }
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 andromeda-ngsi-ld-geometry.workspace = true
+pct = { version = "5.1.0", features = ["serde"] }
 pretty_assertions = "1.4.1"
-serde_urlencoded = "0.7.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.55.0", features = ["macros", "rt"] }
 wiremock = "0.6.5"

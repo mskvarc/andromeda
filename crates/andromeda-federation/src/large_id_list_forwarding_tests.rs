@@ -17,6 +17,7 @@ use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
+use pct::form;
 use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
 use wiremock::{MockServer, ResponseTemplate};
@@ -69,7 +70,7 @@ async fn three_thousand_identifiers_reach_a_query_entity_source_in_urls_within_t
     )
     .expect("the service builds");
     let ids = (0..IDENTIFIERS).map(|number| format!("urn:ngsi-ld:Vehicle:{number:05}")).collect::<Vec<_>>();
-    let query: EntityQueryParameters = serde_urlencoded::from_str(&format!("type=Vehicle&id={}", ids.join(","))).expect("a valid query");
+    let query: EntityQueryParameters = form::from_str(&format!("type=Vehicle&id={}", ids.join(","))).expect("a valid query");
     let context = ContextSpec::none();
     let budget = ResultBudget::new(ResultLimits {
         distinct_entities: NonZeroU32::new(10_000).expect("a positive limit"),

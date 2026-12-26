@@ -72,6 +72,7 @@ where
 #[cfg(test)]
 mod tests {
     use crate::defined_token::{UndefinedToken, Vocabulary, WrittenWord, deserialize_optional_token, parse_token};
+    use pct::form;
     use serde::Deserialize;
     use strum::{EnumString, VariantNames};
 
@@ -90,11 +91,8 @@ mod tests {
 
     #[test]
     fn a_defined_token_is_read() {
-        pretty_assertions::assert_eq!(
-            serde_urlencoded::from_str::<Carrier>("mode=flat").map(|carrier| carrier.mode),
-            Ok(Some(Mode::Flat))
-        );
-        pretty_assertions::assert_eq!(serde_urlencoded::from_str::<Carrier>("").map(|carrier| carrier.mode), Ok(None));
+        pretty_assertions::assert_eq!(form::from_str::<Carrier>("mode=flat").map(|carrier| carrier.mode), Ok(Some(Mode::Flat)));
+        pretty_assertions::assert_eq!(form::from_str::<Carrier>("").map(|carrier| carrier.mode), Ok(None));
     }
 
     #[test]
@@ -106,7 +104,7 @@ mod tests {
                 takes: Vocabulary(&["inline", "flat"]),
             })
         );
-        let message = serde_urlencoded::from_str::<Carrier>("mode=sideways")
+        let message = form::from_str::<Carrier>("mode=sideways")
             .map(|carrier| carrier.mode)
             .expect_err("undefined")
             .to_string();

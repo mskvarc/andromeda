@@ -263,6 +263,7 @@ mod tests {
         merged_parts::LocalPart,
         value_keys::{KeyInstances, ScopeKey, ValueKeys},
     };
+    use pct::form;
     use sonic_rs::json;
     use std::collections::HashSet;
 
@@ -303,7 +304,7 @@ mod tests {
             ("type=Truck&attrs=speed&datasetId=@none", DatasetKeeping::SourcesBesideSelection, true, true),
             ("type=Truck&q=speed%3E1&datasetId=@none", DatasetKeeping::Merge, false, true),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(raw).expect("a valid temporal query");
             pretty_assertions::assert_eq!(
                 (
                     asked_apart(SplitEntities::Split, keeping, &params),
@@ -332,7 +333,7 @@ mod tests {
                 of_an_unselected_part,
             };
             let params: TemporalQueryParameters =
-                serde_urlencoded::from_str(&format!("timerel=after&timeAt=2026-11-06T{opening:02}:00:00Z")).expect("a valid temporal query");
+                form::from_str(&format!("timerel=after&timeAt=2026-11-06T{opening:02}:00:00Z")).expect("a valid temporal query");
             let admitted = of_admitted_parts(vec![answered("b", &[1, 2]).await, answered("c", &[1]).await], &keys, &history, &params);
             let entities: Vec<&Identifier> = admitted.iter().flat_map(|source| &source.entities).filter_map(TemporalHistory::id).collect();
             pretty_assertions::assert_eq!(entities, kept.into_iter().map(truck).collect::<Vec<_>>().iter().collect::<Vec<_>>());

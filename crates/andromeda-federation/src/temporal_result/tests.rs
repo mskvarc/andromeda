@@ -34,6 +34,7 @@ use andromeda_ngsi_ld_query::temporal::{
 use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use chrono::{DateTime, Datelike, TimeDelta, Utc};
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 
@@ -421,7 +422,7 @@ async fn a_bare_entity_joins_the_read_its_source_may_have_emptied_it_under() {
         ("type=T&datasetId=urn:ngsi-ld:Dataset:a", SplitEntities::Split, bare()),
         ("type=T&datasetId=urn:ngsi-ld:Dataset:a&q=speed%3E2", SplitEntities::Split, Vec::new()),
     ] {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(raw).expect("a valid temporal query");
         let answered = vec![
             history(json!({"id": "urn:bare", "type": "T"})).await,
             history(json!({"id": "urn:scoped", "type": "T", "scope": [scoped("/a", 1)]})).await,
@@ -466,7 +467,7 @@ async fn a_bare_entity_is_listed_by_the_source_that_applied_the_list() {
         ("attrs=speed&datasetId=urn:ngsi-ld:Dataset:a", SplitEntities::Complete, listed()),
         ("attrs=speed&datasetId=urn:ngsi-ld:Dataset:a", SplitEntities::Split, Vec::new()),
     ] {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(raw).expect("a valid temporal query");
         let answered = speeding().await;
         let found: Vec<&str> = listed_without_data(&answered, &params, split).map(Identifier::as_str).collect();
         assert_eq!(found, expected, "{raw} under {split:?}");
@@ -487,7 +488,7 @@ async fn a_bare_entity_of_a_partial_answer_is_listed_by_the_source_told_the_list
             history(json!({"id": "urn:held", "type": "T", "speed": [observed(1, 10, None)]})).await,
         ]
     };
-    let params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=speed").expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str("attrs=speed").expect("a valid temporal query");
     let whole = forwarded(ForwardingMode::Inclusive, answered().await);
     let range = "DateTime 2024-01-01T00:00:00Z-2024-01-10T00:00:00Z/*".parse().expect("a content range");
     let partial = ForwardedTemporalEntities {

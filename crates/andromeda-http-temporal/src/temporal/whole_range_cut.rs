@@ -103,6 +103,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_request::query::temporal::{admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
     use chrono::{DateTime, Utc};
+    use pct::form;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
 
@@ -111,7 +112,7 @@ mod tests {
     }
 
     fn query(raw: &str) -> AdmittedTemporalRequest {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(raw).expect("a valid temporal query");
         let admission = FilterAdmission {
             complexity: FilterComplexityLimits::PARSED,
             language_targeting: LanguageTargeting::Specification,

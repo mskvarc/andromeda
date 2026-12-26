@@ -225,20 +225,21 @@ mod tests {
         follow_up_inputs::{ContextReference, FollowUpInputs, FollowUpInputsError},
         query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters},
     };
+    use pct::form;
 
     /// The written `@context` text of a request naming one context by reference.
     const CONTEXT: &str = r#"["https://example.org/context.jsonld","https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"]"#;
 
     fn entity_query(query: &str) -> EntityQueryParameters {
-        serde_urlencoded::from_str(query).expect("a valid test fixture")
+        form::from_str(query).expect("a valid test fixture")
     }
 
     fn temporal_query(query: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(query).expect("a valid test fixture")
+        form::from_str(query).expect("a valid test fixture")
     }
 
     fn retrieval(query: &str) -> GetEntityParams {
-        serde_urlencoded::from_str(query).expect("a valid test fixture")
+        form::from_str(query).expect("a valid test fixture")
     }
 
     fn entity_record(query: &str) -> Result<Vec<u8>, FollowUpInputsError> {

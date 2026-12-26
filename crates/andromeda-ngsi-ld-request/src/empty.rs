@@ -22,10 +22,11 @@ impl QueryParameterSet for EmptyParams {
 #[cfg(test)]
 mod tests {
     use crate::empty::EmptyParams;
+    use pct::form;
 
     #[test]
     fn an_empty_query_is_accepted_and_any_parameter_is_not() {
-        assert!(serde_urlencoded::from_str::<EmptyParams>("").is_ok());
-        assert!(serde_urlencoded::from_str::<EmptyParams>("foo=bar").is_err());
+        assert!(form::from_str::<EmptyParams>("").is_ok());
+        assert!(form::from_str::<EmptyParams>("foo=bar").is_err());
     }
 }

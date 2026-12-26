@@ -7,7 +7,7 @@
 //! with the conversion between them.
 //!
 //! Nothing here is a web framework's type. A parameter set is deserialised from
-//! a query string with `serde_urlencoded` and a body with `serde`; extracting
+//! a query string with `pct` and a body with `serde`; extracting
 //! either from a live request is the binding layer's job. That is what lets the
 //! forwarding client build a request for another broker out of the same types
 //! the server reads one with.
@@ -18,6 +18,7 @@
 
 pub mod attribute_deletion;
 pub mod body;
+pub mod decoded_pairs;
 pub mod deferred_split_filters;
 pub mod discovery;
 pub mod empty;

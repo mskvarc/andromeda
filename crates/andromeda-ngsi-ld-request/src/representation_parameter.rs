@@ -8,7 +8,7 @@
 //! two spellings of one choice, so an unsupported value of either is the same
 //! clause 6.3.20 failure.
 //!
-//! `serde_urlencoded` cannot carry that distinction: every failure it reports
+//! A form deserializer cannot carry that distinction: every failure it reports
 //! is one opaque message, and a deserialiser that applied the grammar would
 //! leave the binding layer to guess the error type from the message text. The
 //! two parameters are therefore deserialised as the request wrote them and have
@@ -210,6 +210,7 @@ mod tests {
         representation_parameter::{RepresentationGrammar, RepresentationParameter, WrittenValue, supported_option},
         unsupported_representation::UnsupportedRepresentation,
     };
+    use pct::form;
     use serde::Deserialize;
 
     /// A one-token grammar standing in for the operation-specific ones.
@@ -236,7 +237,7 @@ mod tests {
     /// A supported value deserialises into the value itself.
     #[test]
     fn a_supported_value_carries_the_value() {
-        let wire: Wire = serde_urlencoded::from_str("options=token").expect("deserialises");
+        let wire: Wire = form::from_str("options=token").expect("deserialises");
         pretty_assertions::assert_eq!(supported_option(wire.options.as_ref()).expect("supported"), Some(OnlyToken));
     }
 
@@ -244,7 +245,7 @@ mod tests {
     /// refused as an `options` failure, which classifies as `InvalidRequest`.
     #[test]
     fn an_unsupported_value_survives_deserialisation_and_is_refused_by_name() {
-        let wire: Wire = serde_urlencoded::from_str("options=nonsense").expect("deserialises");
+        let wire: Wire = form::from_str("options=nonsense").expect("deserialises");
         let refused = supported_option(wire.options.as_ref()).expect_err("refused");
         assert!(
             matches!(refused, ParameterError::OptionsInvalid(UnsupportedRepresentation::UnknownOptionsToken)),
@@ -255,7 +256,7 @@ mod tests {
     /// An absent parameter names nothing and is no failure.
     #[test]
     fn an_absent_parameter_names_nothing() {
-        let wire: Wire = serde_urlencoded::from_str("").expect("deserialises");
+        let wire: Wire = form::from_str("").expect("deserialises");
         pretty_assertions::assert_eq!(supported_option(wire.options.as_ref()).expect("absent"), None);
     }
 
@@ -278,7 +279,7 @@ mod tests {
             format: Option<WrittenValue<OnlyFormat>>,
         }
 
-        let wire: FormatWire = serde_urlencoded::from_str("format=nonsense").expect("deserialises");
+        let wire: FormatWire = form::from_str("format=nonsense").expect("deserialises");
         let refused = wire.format.as_ref().expect("present").supported().expect_err("refused");
         assert!(matches!(refused, ParameterError::FormatInvalid(_)), "{refused}");
     }

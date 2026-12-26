@@ -43,24 +43,25 @@ query_parameter_set!(UpdateAttributesParams { Type, Local });
 #[cfg(test)]
 mod tests {
     use crate::entity_write::{EntityWriteParams, UpdateAttributesParams};
+    use pct::form;
 
     /// Tables 6.5.3.2-1 and 6.5.3.3-1: `type` is read beside `local`, and a
     /// malformed selector is a client error.
     #[test]
     fn an_entity_write_reads_a_type_selector_beside_the_local_flag() {
-        let params: EntityWriteParams = serde_urlencoded::from_str("type=Vehicle&local=true").expect("both parameters parse");
+        let params: EntityWriteParams = form::from_str("type=Vehicle&local=true").expect("both parameters parse");
         pretty_assertions::assert_eq!(params.entity_type.map(|selector| selector.to_string()), Some("Vehicle".to_string()));
         pretty_assertions::assert_eq!(params.local, Some(true));
-        let bare: EntityWriteParams = serde_urlencoded::from_str("").expect("parses");
+        let bare: EntityWriteParams = form::from_str("").expect("parses");
         assert!(bare.entity_type.is_none() && bare.local.is_none());
-        assert!(serde_urlencoded::from_str::<EntityWriteParams>("type=Vehicle%7C").is_err());
-        assert!(serde_urlencoded::from_str::<EntityWriteParams>("unknown=x").is_err());
+        assert!(form::from_str::<EntityWriteParams>("type=Vehicle%7C").is_err());
+        assert!(form::from_str::<EntityWriteParams>("unknown=x").is_err());
     }
 
     /// Clause 6.3.18 gives Update Attributes `local` beside its `type`.
     #[test]
     fn an_attribute_update_reads_the_local_flag() {
-        let params: UpdateAttributesParams = serde_urlencoded::from_str("type=Vehicle&local=true").expect("both parameters parse");
+        let params: UpdateAttributesParams = form::from_str("type=Vehicle&local=true").expect("both parameters parse");
         pretty_assertions::assert_eq!(params.local, Some(true));
     }
 
@@ -68,10 +69,10 @@ mod tests {
     /// else is a parameter of the operation.
     #[test]
     fn an_update_attributes_reads_a_type_selector_and_nothing_else() {
-        let params: UpdateAttributesParams = serde_urlencoded::from_str("type=Vehicle%7CBuilding").expect("a valid type selector");
+        let params: UpdateAttributesParams = form::from_str("type=Vehicle%7CBuilding").expect("a valid type selector");
         pretty_assertions::assert_eq!(params.entity_type.map(|selector| selector.to_string()), Some("Vehicle,Building".to_string()));
-        let bare: UpdateAttributesParams = serde_urlencoded::from_str("").expect("parses");
+        let bare: UpdateAttributesParams = form::from_str("").expect("parses");
         assert!(bare.entity_type.is_none() && bare.local.is_none());
-        assert!(serde_urlencoded::from_str::<UpdateAttributesParams>("options=noOverwrite").is_err());
+        assert!(form::from_str::<UpdateAttributesParams>("options=noOverwrite").is_err());
     }
 }

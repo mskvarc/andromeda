@@ -25,6 +25,7 @@
 use crate::{
     FederationService,
     alike_reads::AskedRead,
+    forwarding_url::{parameter_of, parameters_of, with_parameters},
     fresh_instances::fresh_instances,
     incomplete_answer::history_cut_short,
     partial_page::{PartialPage, nearest_range_end},
@@ -50,7 +51,7 @@ use andromeda_ngsi_ld_query::temporal::{instance_page::PageDirection, window::Ti
 use chrono::{DateTime, Utc};
 use futures::{StreamExt, future::join_all, stream};
 use indexmap::IndexSet;
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 use url::Url;
 
 /// The window parameters a resumed request rewrites.
@@ -304,8 +305,8 @@ fn late_among(gathered: &[ReadTemporalEntity], answered_first: usize) -> Vec<Ide
 
 /// The Temporal Property the window of `first` is on, or `None` when it does not read.
 fn timeproperty_of(first: &Url) -> Option<TimeProp> {
-    match first.query_pairs().find(|(name, _)| name == "timeproperty") {
-        Some((_, value)) => value.parse().ok(),
+    match parameter_of(first, "timeproperty") {
+        Some(value) => value.parse().ok(),
         None => Some(TimeProp::default()),
     }
 }
@@ -315,10 +316,12 @@ fn timeproperty_of(first: &Url) -> Option<TimeProp> {
 /// 6.19.3.1-1), and what remains of the whole history is the `after` window
 /// from there.
 fn resumed_window(first: &Url, stopped_at: DateTime<Utc>) -> Option<Url> {
-    let pairs: Vec<(String, String)> = first.query_pairs().map(|(name, value)| (name.into_owned(), value.into_owned())).collect();
-    let value_of = |name: &str| pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str());
-    let instant_of = |name: &str| value_of(name).map(|raw| raw.parse::<NgsiLdDateTime>().map(NgsiLdDateTime::get)).transpose();
-    let timerel = value_of("timerel").map(str::parse::<TimeRel>).transpose().ok()?;
+    let instant_of = |name: &str| {
+        parameter_of(first, name)
+            .map(|raw| raw.parse::<NgsiLdDateTime>().map(NgsiLdDateTime::get))
+            .transpose()
+    };
+    let timerel = parameter_of(first, "timerel").map(|raw| raw.parse::<TimeRel>()).transpose().ok()?;
     let interval = TimeInterval::from_parts(timerel, instant_of("timeAt").ok()?, instant_of("endTimeAt").ok()?).ok()?;
     let (timerel, time_at, end_time_at) = interval.resumed_at(stopped_at).parts();
     let resumed = [
@@ -326,18 +329,9 @@ fn resumed_window(first: &Url, stopped_at: DateTime<Utc>) -> Option<Url> {
         ("timeAt", time_at.map(instant_text)),
         ("endTimeAt", end_time_at.map(instant_text)),
     ];
-    let mut url = first.clone(); // clone: the resumed request is the first one with another window
-    {
-        let mut query = url.query_pairs_mut();
-        query.clear();
-        for (name, value) in pairs.iter().filter(|(name, _)| !WINDOW_PARAMETERS.contains(&name.as_str())) {
-            query.append_pair(name, value);
-        }
-        for (name, value) in resumed.iter().filter_map(|(name, value)| value.as_deref().map(|value| (name, value))) {
-            query.append_pair(name, value);
-        }
-    }
-    Some(url)
+    let resumed = resumed.into_iter().filter_map(|(name, value)| Some((Cow::Borrowed(name), Cow::Owned(value?))));
+    let kept = parameters_of(first).filter(|(name, _)| !WINDOW_PARAMETERS.contains(&name.as_ref()));
+    Some(with_parameters(first, kept.chain(resumed)))
 }
 
 #[cfg(test)]

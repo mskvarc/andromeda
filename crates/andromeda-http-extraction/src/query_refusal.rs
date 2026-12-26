@@ -4,7 +4,7 @@ use andromeda_http_response::request_refusal::RequestRefusal;
 use andromeda_ngsi_ld_number::held_text::UnholdableCharacter;
 use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
 use andromeda_ngsi_ld_request::{query::deserialization::JOIN_LEVEL_NOT_AN_INTEGER, query_parameter::QueryParameter};
-use serde_urlencoded::de::Error as UrlencodedError;
+use pct::form::DeserializeError;
 use thiserror::Error;
 
 /// Why a query string does not decode into the parameter set of its operation.
@@ -23,7 +23,7 @@ pub enum QueryRefusal {
         parameter: QueryParameter,
         /// Why the value does not decode.
         #[source]
-        source: UrlencodedError,
+        source: DeserializeError,
     },
     /// The value of one parameter holds a character the broker cannot hold.
     #[error("invalid query parameter {parameter}: {source}")]
@@ -36,7 +36,7 @@ pub enum QueryRefusal {
     },
     /// Parameters that decode alone but not together.
     #[error("invalid query parameters: {0}")]
-    Combination(#[source] UrlencodedError),
+    Combination(#[source] DeserializeError),
 }
 
 impl RequestRefusal for QueryRefusal {
@@ -69,8 +69,8 @@ mod tests {
         query::deserialization::{GEOREL_WITHOUT_GEOMETRY, JOIN_LEVEL_NOT_AN_INTEGER},
         query_parameter::QueryParameter,
     };
+    use pct::form::DeserializeError;
     use serde::de::Error as DecodeError;
-    use serde_urlencoded::de::Error as UrlencodedError;
 
     /// Clauses 6.3.20 and 5.5.2: a parameter the operation does not define and
     /// a `joinLevel` that is no integer are `InvalidRequest`, a value the
@@ -83,14 +83,14 @@ mod tests {
             (
                 QueryRefusal::Value {
                     parameter: QueryParameter::JoinLevel,
-                    source: UrlencodedError::custom(JOIN_LEVEL_NOT_AN_INTEGER),
+                    source: DeserializeError::custom(JOIN_LEVEL_NOT_AN_INTEGER),
                 },
                 NgsiLdErrorType::InvalidRequest,
             ),
             (
                 QueryRefusal::Value {
                     parameter: QueryParameter::JoinLevel,
-                    source: UrlencodedError::custom("joinLevel is not a positive integer: 0"),
+                    source: DeserializeError::custom("joinLevel is not a positive integer: 0"),
                 },
                 NgsiLdErrorType::BadRequestData,
             ),
@@ -102,7 +102,7 @@ mod tests {
                 NgsiLdErrorType::BadRequestData,
             ),
             (
-                QueryRefusal::Combination(UrlencodedError::custom(GEOREL_WITHOUT_GEOMETRY)),
+                QueryRefusal::Combination(DeserializeError::custom(GEOREL_WITHOUT_GEOMETRY)),
                 NgsiLdErrorType::BadRequestData,
             ),
         ] {
@@ -119,7 +119,7 @@ mod tests {
         pretty_assertions::assert_eq!(
             QueryRefusal::Value {
                 parameter: QueryParameter::Count,
-                source: UrlencodedError::custom("provided string was not `true` or `false`"),
+                source: DeserializeError::custom("provided string was not `true` or `false`"),
             }
             .to_string(),
             "invalid query parameter count: provided string was not `true` or `false`"

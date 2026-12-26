@@ -122,6 +122,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_request::{entity::GetEntityParams, query::temporal::TemporalQueryParameters};
     use indexmap::IndexMap;
+    use pct::form;
     use sonic_rs::json;
     use std::sync::Arc;
 
@@ -176,7 +177,7 @@ mod tests {
     fn only_a_flat_join_answers_side_by_side() {
         let id: Identifier = REQUESTED.parse().expect("valid id");
         let answer = |raw: &str| {
-            let params = serde_urlencoded::from_str::<GetEntityParams>(raw).expect("valid retrieve parameters");
+            let params = form::from_str::<GetEntityParams>(raw).expect("valid retrieve parameters");
             shape_of(ClientQuery::EntityRetrieve { id: &id, params: &params })
         };
         pretty_assertions::assert_eq!(answer("join=flat&joinLevel=1"), RetrievalShape::EntityBesideLinked);

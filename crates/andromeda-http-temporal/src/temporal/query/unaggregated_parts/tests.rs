@@ -15,6 +15,7 @@ use andromeda_federation::{dataset_keeping::DatasetKeeping, outcome::ForwardedTe
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
+use pct::form;
 use sonic_rs::{Value, json};
 use std::collections::HashSet;
 
@@ -112,8 +113,7 @@ async fn an_entity_the_source_left_out_joins_its_answer_and_an_aggregated_one_st
 #[tokio::test]
 async fn the_latest_instances_that_are_dropped_say_where_the_aggregates_end() {
     for (timerel, said) in [("after", true), ("before", false)] {
-        let params: TemporalQueryParameters =
-            serde_urlencoded::from_str(&format!("timerel={timerel}&timeAt=2024-01-01T00:00:00Z")).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(&format!("timerel={timerel}&timeAt=2024-01-01T00:00:00Z")).expect("a valid temporal query");
         let mut history = history(vec![answered("b", vec![aggregates(1)], Vec::new())], &[]);
         join_latest(
             &mut history,
@@ -381,7 +381,7 @@ async fn a_source_without_an_aggregate_of_an_entity_is_asked_again_only_past_a_c
 /// Whether the latest instance `instances` of the vehicle 1 tells that a source
 /// that gave no aggregate of it had one to give, in the dataset a.
 fn left_unaggregated(sources: Vec<ForwardedTemporalEntities>, instances: Vec<ForwardedTemporalEntities>) -> bool {
-    let params: TemporalQueryParameters = serde_urlencoded::from_str("datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str("datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
     let mut history = history(sources, &[]);
     join_latest(&mut history, self::history(instances, &[]), &params);
     unaggregated_entities(&history.sources).count() > 0

@@ -303,6 +303,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::{time::date_time::NgsiLdDateTime, time_prop::TimeProp};
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
 
@@ -347,7 +348,7 @@ mod tests {
             ("format=aggregatedValues&aggrMethods=max&attrs=level".to_owned(), false),
             ("attrs=level".to_owned(), false),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(&query).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(&query).expect("a valid temporal query");
             assert_eq!(lays_periods_from_an_unread_instant(&params), asks, "{query}");
         }
     }

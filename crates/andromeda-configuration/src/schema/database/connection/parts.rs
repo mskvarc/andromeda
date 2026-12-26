@@ -1,6 +1,7 @@
 //! A PostgreSQL connection given by its parts, and the URL they make.
 
 use derive_more::{AsRef, Display};
+use pct::{Encoder, form, whatwg};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::{collections::BTreeMap, net::Ipv6Addr, num::NonZeroU16};
@@ -8,8 +9,11 @@ use thiserror::Error;
 use url::{ParseError, Url};
 use url_macro::url;
 
-/// A literal `%` escaped for a URL.
-const PERCENT_ESCAPE: &str = "%25";
+/// Writes the user and the password of the URL, a literal `%` escaped too.
+const USERINFO: Encoder = whatwg::USERINFO.set().encoder();
+
+/// Writes the database as the one segment of the URL's path.
+const DATABASE: Encoder = whatwg::PATH.set().remove(b'/').encoder();
 
 /// The host a PostgreSQL server listens on: a DNS name, an IPv4 address, or
 /// an IPv6 address written without brackets.
@@ -142,20 +146,15 @@ impl TryFrom<ConnectionParts> for Url {
         url.set_host(Some(&spelled_host))
             .map_err(|source| ConnectionPartsError::Host { host, source })?;
         url.set_port(port.map(NonZeroU16::get)).map_err(|()| ConnectionPartsError::NoHost)?;
-        // The user and password setters escape every reserved character but
-        // `%`, which they read as the start of an escape, so a literal one is
-        // escaped first.
-        url.set_username(&user.as_ref().replace('%', PERCENT_ESCAPE))
-            .map_err(|()| ConnectionPartsError::NoHost)?;
-        url.set_password(password.as_ref().map(|password| password.as_ref().replace('%', PERCENT_ESCAPE)).as_deref())
-            .map_err(|()| ConnectionPartsError::NoHost)?;
-        url.path_segments_mut()
-            .map_err(|()| ConnectionPartsError::NoHost)?
-            .clear()
-            .push(database.as_ref());
+        let user = USERINFO.encode(user.as_ref()).to_string();
+        url.set_username(&user).map_err(|()| ConnectionPartsError::NoHost)?;
+        let password = password.map(|password| USERINFO.encode(password.as_ref()).to_string());
+        url.set_password(password.as_deref()).map_err(|()| ConnectionPartsError::NoHost)?;
+        url.set_path(&DATABASE.encode(database.as_ref()).to_string());
         if !parameters.is_empty() {
-            url.query_pairs_mut()
-                .extend_pairs(parameters.iter().map(|(name, value)| (name.as_ref(), value.as_ref())));
+            let mut query = String::new();
+            form::Serializer::new(&mut query).extend_pairs(&parameters);
+            url.set_query(Some(&query));
         }
         Ok(url)
     }

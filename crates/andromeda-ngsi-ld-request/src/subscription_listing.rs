@@ -66,6 +66,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_query::count_policy::CountPolicy;
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     /// The subscription collections answer with 100 by default, serve 1000
@@ -81,7 +82,7 @@ mod tests {
     /// are read side by side.
     #[test]
     fn the_page_the_count_and_the_options_are_read_together() {
-        let params: SubscriptionListParams = serde_urlencoded::from_str("limit=3&offset=6&count=true&options=sysAttrs").expect("parses");
+        let params: SubscriptionListParams = form::from_str("limit=3&offset=6&count=true&options=sysAttrs").expect("parses");
         assert_eq!(params.page.limit, Some(3));
         assert_eq!(params.page.offset, Some(6));
         assert_eq!(params.count, CountPolicy::Emit);
@@ -91,7 +92,7 @@ mod tests {
     /// Without `count` the listing reports no total (Table 6.3.13-1).
     #[test]
     fn an_absent_count_asks_for_no_total() {
-        let params: SubscriptionListParams = serde_urlencoded::from_str("limit=3").expect("parses");
+        let params: SubscriptionListParams = form::from_str("limit=3").expect("parses");
         assert_eq!(params.count, CountPolicy::Omit);
     }
 
@@ -99,16 +100,14 @@ mod tests {
     /// is the clause 6.3.13 parameter of its own.
     #[test]
     fn a_count_through_options_is_refused() {
-        let params: SubscriptionListParams = serde_urlencoded::from_str("options=count").expect("parses");
+        let params: SubscriptionListParams = form::from_str("options=count").expect("parses");
         assert!(matches!(params.parse_options(), Err(ParameterError::OptionsInvalid(_))));
     }
 
     /// A parameter the collections do not define is refused as unknown.
     #[test]
     fn an_undefined_parameter_is_unknown() {
-        let message = serde_urlencoded::from_str::<SubscriptionListParams>("page=2")
-            .expect_err("rejected")
-            .to_string();
+        let message = form::from_str::<SubscriptionListParams>("page=2").expect_err("rejected").to_string();
         assert!(message.contains("unknown field"), "{message}");
     }
 }

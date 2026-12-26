@@ -10,6 +10,7 @@ use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Ident
 use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_query::temporal::window::TimeInterval;
 use chrono::{DateTime, Timelike, Utc};
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::{collections::HashMap, num::NonZeroU32};
@@ -56,7 +57,7 @@ fn answered(number: u32, entities: Vec<TemporalHistory>) -> ForwardedTemporalEnt
 
 /// A query for one aggregate over the whole range.
 fn whole_range() -> TemporalQueryParameters {
-    serde_urlencoded::from_str("format=aggregatedValues&aggrMethods=totalCount").expect("a valid temporal query")
+    form::from_str("format=aggregatedValues&aggrMethods=totalCount").expect("a valid temporal query")
 }
 
 const AFTER: fn() -> TimeInterval = || TimeInterval::After(at(0));

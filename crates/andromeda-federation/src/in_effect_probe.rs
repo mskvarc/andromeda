@@ -114,6 +114,7 @@ mod tests {
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
     use sonic_rs::json;
 
     const WINDOW: &str = "timerel=between&timeAt=2020-08-01T12:00:00Z&endTimeAt=2020-08-01T13:00:00Z";
@@ -133,7 +134,7 @@ mod tests {
     }
 
     fn client(query: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(query).expect("a valid temporal query")
+        form::from_str(query).expect("a valid temporal query")
     }
 
     /// The query string the one registration is sent for `reading` of `query`,

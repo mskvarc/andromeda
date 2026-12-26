@@ -22,7 +22,7 @@ use crate::hosted_context_url::CONTEXTS_PATH;
 use andromeda_jsonld::hosted_context_recognizer::{HostedContextRecognizer, HostedReference};
 use andromeda_ngsi_ld_lexicon::ngsi_ld_urn::JsonLdContextId;
 use iri_rs::IriRefBuf;
-use percent_encoding::percent_decode_str;
+use pct::decode_lenient;
 use url::Url;
 
 /// A reference to one stored `@context`, of whichever tenant reads it.
@@ -92,7 +92,7 @@ fn identifier_below(path: &str, prefix: &str) -> Option<JsonLdContextId> {
 /// The identifier one path segment names, decoded as a URL path segment is;
 /// `None` when the segment names no `JsonLdContext` identifier.
 fn stored_identifier(segment: &str) -> Option<JsonLdContextId> {
-    match percent_decode_str(segment).decode_utf8().map(|decoded| decoded.parse::<JsonLdContextId>()) {
+    match decode_lenient(segment).into_utf8().map(|decoded| decoded.parse::<JsonLdContextId>()) {
         Ok(Ok(identifier)) => Some(identifier),
         // A segment that is not UTF-8, or names no `JsonLdContext`
         // identifier, names no stored `@context`.

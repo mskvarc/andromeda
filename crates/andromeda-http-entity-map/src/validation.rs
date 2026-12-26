@@ -58,6 +58,7 @@ mod tests {
     use andromeda_ngsi_ld_query::filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, language_targeting::LanguageTargeting};
     use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
     use axum::http::{StatusCode, Uri};
+    use pct::form;
 
     const ADMISSION: FilterAdmission = FilterAdmission {
         complexity: FilterComplexityLimits::PARSED,
@@ -69,11 +70,11 @@ mod tests {
     }
 
     fn entity_query(raw: &str) -> EntityQueryParameters {
-        serde_urlencoded::from_str(raw).expect("valid entity query")
+        form::from_str(raw).expect("valid entity query")
     }
 
     fn temporal_query(raw: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(raw).expect("valid temporal query")
+        form::from_str(raw).expect("valid temporal query")
     }
 
     /// Clause 5.14.4.4 restates the clause 5.7.2.4 rule word for word, local

@@ -17,10 +17,7 @@ use ngsi_ld::{
     http::{ContextDelivery, headers::Accept},
     model::{Entity, ErrorType, NgsiLdMediaType},
 };
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-
-/// The characters percent-encoding leaves as they are: the unreserved ones of IETF RFC 3986 section 2.3.
-const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+use pct::rfc3986::UNRESERVED;
 
 /// Pins: Query Entities and Query Temporal Evolution of Entities via POST, and Create `EntityMap` via POST for
 /// both, with an @context inside an entity selector answer 400 `BadRequestData`, and Update `EntityMap` with an
@@ -97,7 +94,7 @@ async fn n_ctx_exp_9024_queries_and_entity_maps_refuse_an_embedded_context() -> 
 }"#
     .replace("{{core}}", core.as_str());
     // `linkedMaps` carrying an @context is no member the model writes, so the update is sent as written.
-    let request_2 = request_to(&broker, Method::PATCH, &format!("entityMaps/{}", utf8_percent_encode(&map_id, UNRESERVED)))?
+    let request_2 = request_to(&broker, Method::PATCH, &format!("entityMaps/{}", UNRESERVED.encoder().encode(&map_id)))?
         .append_header(CONTENT_TYPE, HeaderValue::from_static("application/ld+json"))
         .body(Bytes::from(patch_body));
     let answer_2 = broker.send_unchecked(request_2).await;

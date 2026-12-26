@@ -13,8 +13,9 @@ use andromeda_ngsi_ld_model::{
     registration_management::LocalScope,
 };
 use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
+use andromeda_ngsi_ld_request::decoded_pairs::decoded_pairs;
 use iri_rs::IriBuf;
-use url::form_urlencoded;
+use pct::form;
 
 /// What every purge of one registration carries beside the entities and the attributes it
 /// names.
@@ -85,7 +86,7 @@ impl PurgeManner {
 
     /// The parameters that narrow the entities a purge selects as they do those of a query.
     pub(crate) fn filters(&self) -> Vec<(ForwardedParameter, String)> {
-        form_urlencoded::parse(self.rest.as_bytes())
+        decoded_pairs(&self.rest)
             .filter_map(|(name, value)| Some((name.parse().ok()?, value.into_owned())))
             .filter(|(parameter, _)| is_filter(*parameter))
             .collect()
@@ -93,11 +94,11 @@ impl PurgeManner {
 
     /// The parameters every purge carries, form-encoded.
     pub(crate) fn to_query_string(&self) -> String {
-        let mut query = form_urlencoded::Serializer::new(self.rest.clone()); // clone: each purge writes the parameters itself
+        let mut query = self.rest.clone(); // clone: each purge writes the parameters itself
         if let Some(datasets) = written_dataset_ids(&self.datasets) {
-            query.append_pair(&ForwardedParameter::DatasetId.to_string(), &datasets);
+            form::Serializer::new(&mut query).append_pair(&ForwardedParameter::DatasetId.to_string(), &datasets);
         }
-        query.finish()
+        query
     }
 }
 

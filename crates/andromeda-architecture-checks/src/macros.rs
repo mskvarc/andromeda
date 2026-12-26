@@ -248,6 +248,12 @@ macro_rules! workspace_architecture {
                 $crate::outbound_http_client::assert_outbound_http_has_one_owner(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
             }
 
+            /// The broker reads and writes percent-encoding with `pct` alone.
+            #[test]
+            fn percent_encoding_goes_through_pct() {
+                $crate::percent_encoding::assert_percent_encoding_goes_through_pct(concat!(env!("CARGO_MANIFEST_DIR"), "/", $workspace_root));
+            }
+
             /// Every route is registered under its absolute path, and no middleware is built from `axum::middleware`.
             #[test]
             fn routes_are_registered_unnested_behind_tower_layers() {

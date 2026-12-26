@@ -356,6 +356,7 @@ mod tests {
         },
     };
     use andromeda_ngsi_ld_request::{error::ParameterError, query::temporal::TemporalQueryParameters};
+    use pct::form;
     use std::num::{NonZeroU32, NonZeroU64};
 
     /// Clause 5.7.4.4: a page over the rest of the window reads its instances alone,
@@ -364,7 +365,7 @@ mod tests {
     async fn a_page_over_the_rest_of_the_window_is_filtered_over_all_of_it() {
         let after = |instant: &str| TimeInterval::After(instant.parse().expect("a valid instant"));
         let written = "type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00Z&q=speed%3E5";
-        let mut params = admitted(serde_urlencoded::from_str::<TemporalQueryParameters>(written).expect("a valid temporal query"));
+        let mut params = admitted(form::from_str::<TemporalQueryParameters>(written).expect("a valid temporal query"));
         params.read_on_over(after("2024-02-01T00:00:00Z"));
         let context = ContextSpec::none();
         let reading = QueryReading {

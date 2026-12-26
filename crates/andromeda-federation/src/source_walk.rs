@@ -388,6 +388,7 @@ mod tests {
     use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
     use chrono::Datelike;
     use http::StatusCode;
+    use pct::form;
     use sonic_rs::json;
     use std::{
         iter,
@@ -514,7 +515,7 @@ mod tests {
         delivery: QueryDelivery,
         budget: &ResultBudget,
     ) -> Result<ForwardReadOutcome<ForwardedEntities>, QueryForwardingError> {
-        let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle").expect("a valid query");
+        let query: EntityQueryParameters = form::from_str("type=Vehicle").expect("a valid query");
         let context = ContextSpec::none();
         let request = ForwardQueryRequest {
             client_query: ClientQuery::EntityQuery(&query),
@@ -566,8 +567,7 @@ mod tests {
         service: &FederationService,
         limits: ResultLimits,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
-        let query: TemporalQueryParameters =
-            serde_urlencoded::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
+        let query: TemporalQueryParameters = form::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
         let budget = ResultBudget::new(limits);
         let context = ContextSpec::none();
         service
@@ -831,7 +831,7 @@ mod tests {
                 answer_in_turn(&source, delivery, path, pages).await;
                 let service = service(registration(&source, &[operation]));
                 let named = "id=urn:ngsi-ld:Vehicle:0000,urn:ngsi-ld:Vehicle:0001&type=Vehicle";
-                let query: EntityQueryParameters = serde_urlencoded::from_str(named).expect("a valid query");
+                let query: EntityQueryParameters = form::from_str(named).expect("a valid query");
                 let context = ContextSpec::none();
                 let budget = ResultBudget::new(limits(100, u32::MAX));
                 let request = ForwardQueryRequest {
@@ -1065,8 +1065,7 @@ mod tests {
     #[tokio::test]
     async fn a_bare_entity_is_read_as_what_its_source_was_asked_for() {
         let client: TemporalQueryParameters =
-            serde_urlencoded::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=avg")
-                .expect("a valid temporal query");
+            form::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=avg").expect("a valid temporal query");
         let latest = client.latest_in_window();
         let entities = ResultBudget::new(limits(100, u32::MAX));
         let instances = InstanceBudget::new(positive(100));
@@ -1376,8 +1375,7 @@ mod tests {
         linked: &LinkedPages,
         budget: &ResultBudget,
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
-        let query: TemporalQueryParameters =
-            serde_urlencoded::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
+        let query: TemporalQueryParameters = form::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
         let context = ContextSpec::none();
         service
             .forward_temporal_query(
@@ -1633,7 +1631,7 @@ mod tests {
         (scope, split): (ScopeStanding, SplitEntities),
     ) -> Result<ForwardReadOutcome<ForwardedTemporalEntities>, QueryForwardingError> {
         let query: TemporalQueryParameters =
-            serde_urlencoded::from_str(&format!("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z{parameters}")).expect("a valid temporal query");
+            form::from_str(&format!("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z{parameters}")).expect("a valid temporal query");
         let entities = ResultBudget::new(limits(100, u32::MAX));
         let instances = InstanceBudget::new(NonZeroU32::new(instances).expect("a positive budget"));
         let budget = HistoryBudget {

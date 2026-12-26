@@ -29,6 +29,7 @@ use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::sync::Arc;
@@ -106,7 +107,7 @@ async fn queried(entities: Value, answer: Answer) -> Vec<ForwardedTemporalEntiti
     let source = MockServer::builder().start().await;
     answer_in_turn(&source, "GET", QUERY_PATH, [answer.of(&entities)]).await;
     let service = service(&source);
-    let query: TemporalQueryParameters = serde_urlencoded::from_str(QUERY).expect("a valid temporal query");
+    let query: TemporalQueryParameters = form::from_str(QUERY).expect("a valid temporal query");
     let budget = ResultBudget::new(service.result_limits());
     let outcome = service
         .forward_temporal_query(
@@ -139,7 +140,7 @@ async fn retrieved(entity: Value, answer: Answer) -> Vec<ForwardedTemporalEntiti
     answer_in_turn(&source, "GET", &format!("{QUERY_PATH}/{VEHICLE}"), [answer.of(&entity)]).await;
     let service = service(&source);
     let id: Identifier = VEHICLE.parse().expect("a valid identifier");
-    let params: TemporalQueryParameters = serde_urlencoded::from_str("timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str("timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
     let request = ForwardRetrieveRequest {
         entity_id: &id,
         reach: SourceReach::Every,
@@ -186,7 +187,7 @@ const FUEL: &str = "https://uri.etsi.org/ngsi-ld/default-context/fuel";
 /// asked for.
 #[tokio::test]
 async fn an_entity_and_an_attribute_named_in_a_partial_answer_are_answered() {
-    let window = serde_urlencoded::from_str::<TemporalQueryParameters>(QUERY)
+    let window = form::from_str::<TemporalQueryParameters>(QUERY)
         .expect("a valid temporal query")
         .window()
         .expect("a window");

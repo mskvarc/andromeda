@@ -48,8 +48,8 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, dataset_overlap::DatasetOverlap, info::RegistrationInfo};
+use pct::form;
 use std::num::NonZeroU32;
-use url::form_urlencoded;
 
 pub mod block_footprint;
 pub(crate) mod block_queries;
@@ -156,11 +156,9 @@ impl ForwardedQuery {
     /// The `application/x-www-form-urlencoded` rendering the forwarded URL carries.
     #[must_use]
     pub fn to_query_string(&self) -> String {
-        let mut serializer = form_urlencoded::Serializer::new(String::new());
-        for (parameter, value) in &self.pairs {
-            serializer.append_pair(&parameter.to_string(), value);
-        }
-        serializer.finish()
+        let mut query = String::new();
+        form::Serializer::new(&mut query).extend_pairs(self.parameters().map(|(parameter, value)| (parameter.to_string(), value)));
+        query
     }
 
     /// Append one parameter after the ones already written.
@@ -269,6 +267,7 @@ mod tests {
             temporal::{TemporalQueryParameters, retrieve_parameters::TemporalRetrieveParameters},
         },
     };
+    use pct::form;
     use sonic_rs::{Value, json};
 
     fn registration(information: &Value) -> ContextSourceRegistration {
@@ -285,11 +284,11 @@ mod tests {
     }
 
     fn entity_query(raw: &str) -> EntityQueryParameters {
-        serde_urlencoded::from_str(raw).expect("valid entity query")
+        form::from_str(raw).expect("valid entity query")
     }
 
     fn temporal_query(raw: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(raw).expect("valid temporal query")
+        form::from_str(raw).expect("valid temporal query")
     }
 
     fn uri(raw: &str) -> Identifier {
@@ -775,7 +774,7 @@ mod tests {
         let block = registration(&json!([{"entities": [{"id": VEHICLE_X, "type": VEHICLE}]}]));
         let id = uri(VEHICLE_X);
         let query = entity_query("type=Vehicle&lang=nl");
-        let retrieval: GetEntityParams = serde_urlencoded::from_str("lang=nl").expect("valid retrieve parameters");
+        let retrieval: GetEntityParams = form::from_str("lang=nl").expect("valid retrieve parameters");
         let temporal = temporal_query("type=Vehicle&lang=nl&timerel=after&timeAt=2024-01-01T00:00:00Z");
         for client in [
             ClientQuery::EntityQuery(&query),
@@ -964,7 +963,7 @@ mod tests {
         let block = registration(&json!([{"entities": [{"id": VEHICLE_X, "type": VEHICLE}], "propertyNames": [SPEED]}]));
         let id = uri(VEHICLE_X);
         let params: GetEntityParams =
-            serde_urlencoded::from_str("join=flat&joinLevel=2&containedBy=urn:ngsi-ld:Building:1,urn:ngsi-ld:Building:2&datasetId=urn:ngsi-ld:ds:1")
+            form::from_str("join=flat&joinLevel=2&containedBy=urn:ngsi-ld:Building:1,urn:ngsi-ld:Building:2&datasetId=urn:ngsi-ld:ds:1")
                 .expect("valid retrieve parameters");
         let forwarded = narrow(ClientQuery::EntityRetrieve { id: &id, params: &params }, &block, SplitEntities::Complete).await;
         pretty_assertions::assert_eq!(
@@ -1205,7 +1204,7 @@ mod tests {
             let [forwarded] = forwarded.as_slice() else {
                 panic!("one block, one retrieval: {forwarded:?}");
             };
-            serde_urlencoded::from_str::<TemporalRetrieveParameters>(forwarded).unwrap_or_else(|error| panic!("{forwarded}: {error}"));
+            form::from_str::<TemporalRetrieveParameters>(forwarded).unwrap_or_else(|error| panic!("{forwarded}: {error}"));
         }
     }
 
@@ -1227,7 +1226,7 @@ mod tests {
     async fn a_typed_retrieval_forwards_the_type_the_block_covers() {
         let block = registration(&json!([{"entities": [{"id": VEHICLE_X, "type": VEHICLE}]}]));
         let id = uri(VEHICLE_X);
-        let params: GetEntityParams = serde_urlencoded::from_str("type=Vehicle").expect("valid retrieve parameters");
+        let params: GetEntityParams = form::from_str("type=Vehicle").expect("valid retrieve parameters");
         let forwarded = narrow(ClientQuery::EntityRetrieve { id: &id, params: &params }, &block, SplitEntities::Complete).await;
         pretty_assertions::assert_eq!(strings(&forwarded), vec!["type=Vehicle&options=sysAttrs".to_string()]);
     }
@@ -1238,7 +1237,7 @@ mod tests {
     async fn a_typed_retrieval_skips_a_block_registering_another_type() {
         let block = registration(&json!([{"entities": [{"id": VEHICLE_X, "type": "https://example.org/Car"}]}]));
         let id = uri(VEHICLE_X);
-        let params: GetEntityParams = serde_urlencoded::from_str("type=Vehicle").expect("valid retrieve parameters");
+        let params: GetEntityParams = form::from_str("type=Vehicle").expect("valid retrieve parameters");
         let forwarded = narrow(ClientQuery::EntityRetrieve { id: &id, params: &params }, &block, SplitEntities::Complete).await;
         pretty_assertions::assert_eq!(strings(&forwarded), Vec::<String>::new());
     }
@@ -1521,7 +1520,7 @@ mod tests {
             ("&datasetId=urn:ngsi-ld:Dataset:b,urn:ngsi-ld:Dataset:a", "urn:ngsi-ld:Dataset:a"),
             ("", "urn:ngsi-ld:Dataset:a"),
         ] {
-            let retrieve: GetEntityParams = serde_urlencoded::from_str(written.trim_start_matches('&')).expect("valid retrieve parameters");
+            let retrieve: GetEntityParams = form::from_str(written.trim_start_matches('&')).expect("valid retrieve parameters");
             let temporal = temporal_query(&format!("type=Vehicle&timerel=after&timeAt=2024-01-01T00:00:00Z{written}"));
             let history = temporal_query(&format!("timerel=after&timeAt=2024-01-01T00:00:00Z{written}"));
             for client in [

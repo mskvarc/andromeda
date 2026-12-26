@@ -76,10 +76,11 @@ mod tests {
     use andromeda_federation::{outcome::ForwardedTemporalEntities, split_entities::SplitEntities};
     use andromeda_ngsi_ld_lexicon::aggr_method::AggrMethod;
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
+    use pct::form;
     use sonic_rs::json;
 
     fn query(raw: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(raw).expect("a valid temporal query")
+        form::from_str(raw).expect("a valid temporal query")
     }
 
     /// A source is told `attrs` unless the query is split, and `pick` never,

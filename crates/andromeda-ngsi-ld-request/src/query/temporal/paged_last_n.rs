@@ -39,6 +39,7 @@ impl TemporalQueryParameters {
 mod tests {
     use crate::query::temporal::TemporalQueryParameters;
     use andromeda_ngsi_ld_lexicon::aggr_method::AggrMethod;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     /// Only under `lastN` does the next page depend on what this one served.
@@ -50,7 +51,7 @@ mod tests {
             ("format=aggregatedValues&aggrMethods=max", vec![AggrMethod::Max]),
             ("format=temporalValues&aggrMethods=max&lastN=5", vec![AggrMethod::Max]),
         ] {
-            let mut params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+            let mut params: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
             params.count_for_pages();
             assert_eq!(params.aggr_methods, Some(methods), "{query}");
         }
@@ -58,7 +59,7 @@ mod tests {
 
     #[test]
     fn a_followed_page_asks_for_the_attributes_that_are_owed_alone() {
-        let mut params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=speed,fuel&lastN=15").expect("a valid temporal query");
+        let mut params: TemporalQueryParameters = form::from_str("attrs=speed,fuel&lastN=15").expect("a valid temporal query");
         params.narrow_to_owed(&"15 fuel".parse().expect("a list of owed instances"));
         assert_eq!(params.attrs, Some(vec!["fuel".parse().expect("a valid name")]));
     }

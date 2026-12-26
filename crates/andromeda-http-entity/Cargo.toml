@@ -46,13 +46,13 @@ derive_more = { version = "2.1.1", features = ["from"] }
 futures = "0.3.34"
 headers = "0.4.2"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
+pct = "5.1.0"
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.24"
 tower = "0.5.3"
 tracing = "0.1.45"
 typed-builder = "0.24.1"
-url = "2.5.9"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

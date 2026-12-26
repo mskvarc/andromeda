@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use chrono::{DateTime, Utc};
+use pct::form;
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 
 const VEHICLE: &str = "urn:ngsi-ld:Vehicle:1";
@@ -36,7 +37,7 @@ fn at(raw: &str) -> DateTime<Utc> {
 
 /// The split query over [`WINDOW`] that `filters` adds to.
 fn query(filters: &str) -> TemporalQueryParameters {
-    serde_urlencoded::from_str(&format!("{WINDOW}&{filters}")).expect("a valid temporal query")
+    form::from_str(&format!("{WINDOW}&{filters}")).expect("a valid temporal query")
 }
 
 /// Vehicle 1 holding `members`, as a source answered it.
@@ -178,7 +179,7 @@ async fn a_geo_query_keeps_the_instances_of_its_geo_property_that_meet_it() {
 
 /// The split query over [`WINDOW`] with `q`.
 fn filtered(q: &str) -> TemporalQueryParameters {
-    query(&serde_urlencoded::to_string([("q", q)]).expect("a query string"))
+    query(&format!("q={}", form::encode(q)))
 }
 
 /// An aggregate and a listing are of the same instances, whatever a filter reads

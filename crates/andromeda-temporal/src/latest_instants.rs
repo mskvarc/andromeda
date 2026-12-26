@@ -114,6 +114,7 @@ mod tests {
     use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use chrono::Timelike;
+    use pct::form;
     use pretty_assertions::assert_eq;
     use sonic_rs::{Value, json};
 
@@ -127,7 +128,7 @@ mod tests {
             "speed": speed,
             "brand": brand,
         });
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(params).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(params).expect("a valid temporal query");
         let latest = LatestInstants::of(&[TemporalHistory::Instances(answered(&vehicle).await)], &params);
         let ends = service(StubBroker::new([]))
             .ends_of_aggregates(&[&aggregates(names)], &latest, &context())

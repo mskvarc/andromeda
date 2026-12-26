@@ -82,6 +82,7 @@ mod tests {
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
     use andromeda_ngsi_ld_query::{filter::Filter, geo::geo_constraint::GeoConstraint, name_stage::Written};
+    use pct::form;
     use sonic_rs::json;
 
     fn engine() -> JsonLdEngine {
@@ -116,7 +117,7 @@ mod tests {
     #[tokio::test]
     async fn the_geoquery_is_compiled_with_its_default_geoproperty() {
         let input: GeoConstraint<Written> =
-            serde_urlencoded::from_str("georel=near%3BmaxDistance%3D%3D1000&geometry=Point&coordinates=%5B-3.7%2C40.4%5D").expect("a decodable geoquery");
+            form::from_str("georel=near%3BmaxDistance%3D%3D1000&geometry=Point&coordinates=%5B-3.7%2C40.4%5D").expect("a decodable geoquery");
         let filters = ExpandedRegistrationFilters::expand(&engine(), &ContextSpec::none(), None, Some(&input), generous_geo_admission())
             .await
             .expect("the geoquery compiles");

@@ -32,6 +32,7 @@ impl EntityQueryParameters {
 #[cfg(test)]
 mod tests {
     use crate::query::entity::parameters::EntityQueryParameters;
+    use pct::form;
 
     #[test]
     fn a_filter_or_an_attribute_list_reads_the_instances_of_every_dataset() {
@@ -43,7 +44,7 @@ mod tests {
             ("scopeQ=/Madrid", true),
             ("attrs=speed", true),
         ] {
-            let params: EntityQueryParameters = serde_urlencoded::from_str(raw).expect("a valid entity query");
+            let params: EntityQueryParameters = form::from_str(raw).expect("a valid entity query");
             pretty_assertions::assert_eq!(params.selects_over_every_dataset(), every_dataset, "{raw}");
         }
     }

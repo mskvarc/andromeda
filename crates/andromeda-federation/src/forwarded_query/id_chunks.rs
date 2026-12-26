@@ -9,8 +9,9 @@
 
 use crate::{error::FederationError, forwarded_parameter::ForwardedParameter, forwarded_query::ForwardedQuery};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use pct::whatwg;
 use std::mem::take;
-use url::{Url, form_urlencoded};
+use url::Url;
 
 /// The most bytes a forwarded GET URL may take, a length every common HTTP
 /// server and intermediary accepts.
@@ -21,7 +22,7 @@ pub(crate) const ENCODED_COMMA_LEN: usize = 3;
 
 /// The bytes `value` takes once form-encoded.
 pub(crate) fn encoded_len(value: &str) -> usize {
-    form_urlencoded::byte_serialize(value.as_bytes()).map(str::len).sum()
+    whatwg::FORM.encoded_len(value)
 }
 
 /// The bytes the pair `name=value` takes in a query string.

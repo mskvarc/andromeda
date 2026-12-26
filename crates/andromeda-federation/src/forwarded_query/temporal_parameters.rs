@@ -78,9 +78,10 @@ mod tests {
     };
     use andromeda_ngsi_ld_model::temporal::temporal_body::EvolutionShape;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
 
     fn forwarded(query: &str, answer: TemporalAnswer) -> String {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
         let mut forwarded = ForwardedQuery::default();
         forwarded.push_temporal_parameters(&params, answer);
         forwarded.to_query_string()
@@ -115,7 +116,7 @@ mod tests {
             "format=aggregatedValues&aggrMethods=avg",
             "options=aggregatedValues&aggrMethods=avg",
         ] {
-            let client: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+            let client: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
             for params in [client.clone(), client.latest_in_window()] {
                 for answer in [TemporalAnswer::AsRequested, TemporalAnswer::Instances, TemporalAnswer::Scope] {
                     let mut forwarded = ForwardedQuery::default();

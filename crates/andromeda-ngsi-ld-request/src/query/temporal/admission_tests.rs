@@ -18,6 +18,7 @@ use andromeda_ngsi_ld_query::{
     query_error::QueryError,
     temporal::{grouping::grouping_error::GroupingError, window::TimeInterval},
 };
+use pct::form;
 use std::num::NonZeroUsize;
 
 const WINDOW: &str = "timerel=after&timeAt=2024-01-01T00:00:00Z";
@@ -38,15 +39,13 @@ fn admitted(
     query: &str,
     admission: FilterAdmission,
 ) -> Result<AdmittedTemporalRequest, ParameterError> {
-    serde_urlencoded::from_str::<TemporalQueryParameters>(query)
+    form::from_str::<TemporalQueryParameters>(query)
         .expect("a decodable query")
         .admit(operation, linked_retrieval, admission)
 }
 
 fn deleted(query: &str, admission: FilterAdmission) -> Result<AdmittedTemporalDelete, ParameterError> {
-    serde_urlencoded::from_str::<TemporalDeleteParameters>(query)
-        .expect("a decodable delete")
-        .admit(admission)
+    form::from_str::<TemporalDeleteParameters>(query).expect("a decodable delete").admit(admission)
 }
 
 const ALL_OPERATIONS: [TemporalQueryOperation; 3] = [
@@ -200,9 +199,9 @@ fn the_admissions_run_complexity_then_hops_then_target_languages() {
 /// a `q` is refused, since no validation covered it.
 #[test]
 fn a_derived_query_is_admitted_unfiltered_only_without_a_q() {
-    let bare = serde_urlencoded::from_str::<TemporalQueryParameters>(WINDOW).expect("a decodable query");
+    let bare = form::from_str::<TemporalQueryParameters>(WINDOW).expect("a decodable query");
     assert!(AdmittedTemporalRequest::unfiltered(bare).is_ok_and(|query| query.filter().is_none()));
-    let filtered = serde_urlencoded::from_str::<TemporalQueryParameters>(&format!("{WINDOW}&q=speed%3E5")).expect("a decodable query");
+    let filtered = form::from_str::<TemporalQueryParameters>(&format!("{WINDOW}&q=speed%3E5")).expect("a decodable query");
     assert!(matches!(AdmittedTemporalRequest::unfiltered(filtered), Err(FilterNotAdmitted)));
 }
 

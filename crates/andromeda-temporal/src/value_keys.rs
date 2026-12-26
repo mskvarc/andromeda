@@ -99,6 +99,7 @@ mod tests {
         value_keys::{KeyInstances, ScopeKey},
     };
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     /// A key the response shows is read of an unselected part before the window
@@ -113,7 +114,7 @@ mod tests {
             ("aggrGroupBy=velocity&omit=brand", Some(KeyInstances::BeforeTheWindow)),
             ("aggrGroupBy=unitCode", None),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(&format!("format=groupedValues&{query}")).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(&format!("format=groupedValues&{query}")).expect("a valid temporal query");
             let keys = service(StubBroker::new([])).value_keys(&params, &context()).await.expect("the names expand");
             assert_eq!(keys.map(|keys| keys.of_an_unselected_part), expected, "{query}");
         }
@@ -128,7 +129,7 @@ mod tests {
             ("aggrGroupBy=velocity&attrs=brand", Some((1, ScopeKey::Absent, KeyInstances::Every))),
             ("aggrGroupBy=id", None),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(&format!("format=groupedValues&{query}")).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(&format!("format=groupedValues&{query}")).expect("a valid temporal query");
             let keys = service(StubBroker::new([])).value_keys(&params, &context()).await.expect("the names expand");
             assert_eq!(
                 keys.map(|keys| (keys.attributes.len(), keys.scope, keys.of_an_unselected_part)),

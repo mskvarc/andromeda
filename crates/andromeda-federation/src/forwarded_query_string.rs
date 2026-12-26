@@ -20,7 +20,8 @@ use andromeda_ngsi_ld_query::{
     query_error::QueryError,
     type_selection::TypeSelection,
 };
-use url::form_urlencoded;
+use andromeda_ngsi_ld_request::decoded_pairs::decoded_pairs;
+use pct::form;
 
 impl ForwardedNames<'_> {
     /// A raw query string a client wrote, with every parameter that carries
@@ -38,26 +39,23 @@ impl ForwardedNames<'_> {
         if self.rewording() == Rewording::AsInbound {
             return Ok(raw.to_owned());
         }
-        let pairs = form_urlencoded::parse(raw.as_bytes())
-            .into_owned()
+        let pairs = decoded_pairs(raw)
             .map(|(key, value)| (key.parse::<ForwardedParameter>().ok(), key, value))
             .collect::<Vec<_>>();
         let mut json_keys = Vec::new();
         for (_, _, value) in pairs.iter().filter(|(parameter, _, _)| *parameter == Some(ForwardedParameter::JsonKeys)) {
             json_keys.extend(attribute_names(value)?);
         }
-        // The serializer holds a non-`Sync` encoder, so it is built only once
-        // every value is reworded and never lives across an await. A parameter
-        // the binding tables do not name carries no name and travels as written.
-        let mut reworded = Vec::with_capacity(pairs.len());
+        let mut reworded = String::new();
+        let mut parameters = form::Serializer::new(&mut reworded);
         for (parameter, key, value) in &pairs {
-            let spelled = match parameter {
-                Some(parameter) => self.reworded_parameter(*parameter, value, &json_keys).await?,
-                None => value.clone(),
+            match parameter {
+                Some(parameter) => parameters.append_pair(key, &self.reworded_parameter(*parameter, value, &json_keys).await?),
+                // A parameter the binding tables do not name carries no name and travels as written.
+                None => parameters.append_pair(key, value),
             };
-            reworded.push((key, spelled));
         }
-        Ok(form_urlencoded::Serializer::new(String::new()).extend_pairs(reworded).finish())
+        Ok(reworded)
     }
 
     /// One query parameter's value spelled in the forwarding context.

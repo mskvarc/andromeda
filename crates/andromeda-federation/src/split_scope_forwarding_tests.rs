@@ -28,6 +28,7 @@ use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
+use pct::form;
 use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
 use wiremock::{MockServer, ResponseTemplate};
@@ -133,7 +134,7 @@ async fn entity_query(split: SplitEntities) -> Vec<Vec<String>> {
     let source = MockServer::builder().start().await;
     answer_in_turn(&source, "GET", QUERY_PATH, [barcelona_vehicle(QUERY_PATH)]).await;
     let service = service(unscoped(&source, "queryEntity"));
-    let query: EntityQueryParameters = serde_urlencoded::from_str(SPLIT_QUERY).expect("a valid query");
+    let query: EntityQueryParameters = form::from_str(SPLIT_QUERY).expect("a valid query");
     let context = ContextSpec::none();
     let budget = budget();
     let request = || ForwardQueryRequest {
@@ -173,7 +174,7 @@ async fn temporal_query(split: SplitEntities) -> Vec<Vec<String>> {
     let source = MockServer::builder().start().await;
     answer_in_turn(&source, "GET", TEMPORAL_PATH, [barcelona_vehicle(TEMPORAL_PATH)]).await;
     let service = service(unscoped(&source, "queryTemporal"));
-    let query: TemporalQueryParameters = serde_urlencoded::from_str(SPLIT_TEMPORAL_QUERY).expect("a valid temporal query");
+    let query: TemporalQueryParameters = form::from_str(SPLIT_TEMPORAL_QUERY).expect("a valid temporal query");
     let context = ContextSpec::none();
     let budget = budget();
     let outcome = service

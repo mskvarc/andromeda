@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::{HeaderValue, StatusCode};
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::sync::Arc;
@@ -193,7 +194,7 @@ async fn query_configurations(service: &FederationService, params: &EntityQueryP
 }
 
 fn buildings(query: &str) -> EntityQueryParameters {
-    serde_urlencoded::from_str(query).expect("a valid entity query")
+    form::from_str(query).expect("a valid entity query")
 }
 
 /// A query reaches the registrations that take part in it, and each one's

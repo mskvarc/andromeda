@@ -15,6 +15,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
+use pct::form;
 use sonic_rs::{Value, json};
 use std::num::NonZeroU32;
 use wiremock::{MockServer, ResponseTemplate};
@@ -109,7 +110,7 @@ async fn a_registration_read_once_per_block_keeps_none_of_the_maps_its_source_us
             &json!([{"entities": [{"type": VEHICLE}], "propertyNames": [SPEED]}]),
         ),
     ]);
-    let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle,Building&attrs=speed,fuel").expect("a valid query");
+    let query: EntityQueryParameters = form::from_str("type=Vehicle,Building&attrs=speed,fuel").expect("a valid query");
     let context = ContextSpec::none();
     let limit = NonZeroU32::new(100).expect("a positive limit");
     let budget = ResultBudget::new(ResultLimits {

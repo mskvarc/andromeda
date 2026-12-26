@@ -85,6 +85,7 @@ mod tests {
     use crate::{matched_registrations::PhasedRegistrations, request::EntityMapInUse, split_entities::SplitEntities};
     use andromeda_ngsi_ld_model::{entity_map::EntityMap, registration::ContextSourceRegistration};
     use andromeda_ngsi_ld_request::{entity::GetEntityParams, query::entity::parameters::EntityQueryParameters};
+    use pct::form;
     use pretty_assertions::assert_eq;
     use sonic_rs::json;
 
@@ -133,13 +134,13 @@ mod tests {
             ("datasetId=@none&attrs=speed", SplitEntities::Complete, true, false),
             ("datasetId=@none", SplitEntities::Complete, false, true),
         ] {
-            let query: EntityQueryParameters = serde_urlencoded::from_str(raw).expect("a valid query");
+            let query: EntityQueryParameters = form::from_str(raw).expect("a valid query");
             let asked = matched(followed).primary_query(&query, split, EntityMapInUse::Minting(&map));
             assert_eq!(asked.params.dataset_id.is_some(), named, "{raw} under {split:?}");
             assert_eq!(asked.params.attrs, query.attrs, "{raw} under {split:?}");
             assert_eq!(matches!(asked.entity_map, EntityMapInUse::Minting(_)), named, "{raw} under {split:?}");
 
-            let retrieval: GetEntityParams = serde_urlencoded::from_str(raw).expect("a valid retrieval");
+            let retrieval: GetEntityParams = form::from_str(raw).expect("a valid retrieval");
             let asked = matched(followed).primary_retrieval(&retrieval, EntityMapInUse::Referenced(&map));
             assert_eq!(asked.params.dataset_id.is_some(), named, "{raw}");
             assert!(asked.entity_map.referenced().is_some(), "the map still fixes the sources");
@@ -152,7 +153,7 @@ mod tests {
     fn a_request_that_names_no_dataset_to_its_sources_is_left_as_it_is() {
         let map = map();
         for (raw, split) in [("attrs=speed", SplitEntities::Complete), ("datasetId=@none&q=speed%3E1", SplitEntities::Split)] {
-            let query: EntityQueryParameters = serde_urlencoded::from_str(raw).expect("a valid query");
+            let query: EntityQueryParameters = form::from_str(raw).expect("a valid query");
             let asked = matched(true).primary_query(&query, split, EntityMapInUse::Minting(&map));
             assert_eq!(asked.params.dataset_id, query.dataset_id, "{raw}");
             assert!(matches!(asked.entity_map, EntityMapInUse::Minting(_)), "{raw}");

@@ -91,9 +91,10 @@ mod tests {
     use andromeda_extensions::enabled::EnabledExtensions;
     use andromeda_http_extraction::admitted_temporal_query::{TemporalQueryAdmission, TemporalQueryBinding};
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
 
     fn params(raw: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(raw).expect("valid temporal query")
+        form::from_str(raw).expect("valid temporal query")
     }
 
     /// With the extension off, each join parameter on a URL binding is one

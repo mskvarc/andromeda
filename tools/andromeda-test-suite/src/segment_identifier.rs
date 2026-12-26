@@ -43,12 +43,12 @@ pub fn segment_identifiers(namespace: &Namespace, kind: &str) -> [SegmentIdentif
 mod tests {
     use crate::{namespace::Namespace, segment_identifier::segment_identifiers};
     use googletest::prelude::*;
-    use percent_encoding::percent_decode_str;
+    use pct::decode_lenient;
 
     #[gtest]
     fn each_segment_decodes_to_its_identifier() -> Result<()> {
         for identifier in segment_identifiers(&Namespace::fresh(), "Building") {
-            verify_that!(percent_decode_str(&identifier.segment).decode_utf8()?, eq(identifier.id.as_str()))?;
+            verify_that!(decode_lenient(&identifier.segment).into_utf8()?, eq(identifier.id.as_str()))?;
         }
         Ok(())
     }

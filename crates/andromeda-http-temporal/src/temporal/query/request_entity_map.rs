@@ -160,6 +160,7 @@ mod tests {
     use andromeda_ngsi_ld_query::filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, language_targeting::LanguageTargeting};
     use andromeda_ngsi_ld_request::query::temporal::{admitted::AdmittedTemporalRequest, operation::TemporalQueryOperation};
     use chrono::{TimeDelta, Utc};
+    use pct::form;
     use sonic_rs::json;
 
     fn identifier(text: &str) -> Identifier {
@@ -201,7 +202,7 @@ mod tests {
             ),
         ] {
             let query = format!("type=Vehicle&{named}&timerel=after&timeAt=2019-01-01T00:00:00Z");
-            let held = followed(serde_urlencoded::from_str(&query).expect("a valid query"));
+            let held = followed(form::from_str(&query).expect("a valid query"));
             pretty_assertions::assert_eq!(held.id, Some(considered), "{named}");
             pretty_assertions::assert_eq!(QueryScope::of(&ContextTarget::Live, &held), scope, "{named}");
         }

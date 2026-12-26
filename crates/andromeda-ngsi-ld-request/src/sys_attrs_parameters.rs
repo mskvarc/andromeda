@@ -43,13 +43,14 @@ impl SysAttrsParams {
 mod tests {
     use crate::sys_attrs_parameters::SysAttrsParams;
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     #[test]
     fn options_sys_attrs_is_read_and_its_absence_strips() {
-        let params: SysAttrsParams = serde_urlencoded::from_str("options=sysAttrs").expect("parses");
+        let params: SysAttrsParams = form::from_str("options=sysAttrs").expect("parses");
         assert_eq!(params.parse_options().expect("a supported options value").sys_attrs, SysAttrsInclusion::Include);
-        let params: SysAttrsParams = serde_urlencoded::from_str("").expect("parses");
+        let params: SysAttrsParams = form::from_str("").expect("parses");
         assert_eq!(params.parse_options().expect("no options value").sys_attrs, SysAttrsInclusion::Strip);
     }
 
@@ -57,7 +58,7 @@ mod tests {
     #[test]
     fn the_listing_paging_is_unknown() {
         for query in ["limit=3", "offset=1", "cursor=abc"] {
-            let message = serde_urlencoded::from_str::<SysAttrsParams>(query).expect_err("refused").to_string();
+            let message = form::from_str::<SysAttrsParams>(query).expect_err("refused").to_string();
             assert!(message.contains("unknown field"), "{query}: {message}");
         }
     }
@@ -65,7 +66,7 @@ mod tests {
     /// `count` belongs to a listing (clause 6.3.13), not to one resource.
     #[test]
     fn options_count_is_refused() {
-        let params: SysAttrsParams = serde_urlencoded::from_str("options=count").expect("parses");
+        let params: SysAttrsParams = form::from_str("options=count").expect("parses");
         assert!(params.parse_options().is_err());
     }
 }

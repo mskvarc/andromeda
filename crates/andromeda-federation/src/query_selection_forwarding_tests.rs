@@ -28,6 +28,7 @@ use andromeda_ngsi_ld_query::{
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
+use pct::form;
 use sonic_rs::{JsonContainerTrait, JsonValueMutTrait, Value, json};
 use std::sync::Arc;
 use url::form_urlencoded;
@@ -126,7 +127,7 @@ async fn contacted(selecting: Selecting, query: &str, registrations: Vec<(Source
     let context = context();
     match selecting {
         Selecting::Purge => {
-            let params: EntityQueryParameters = serde_urlencoded::from_str(query).expect("a valid entity query");
+            let params: EntityQueryParameters = form::from_str(query).expect("a valid entity query");
             let filters = expanded(&service, &context, params.csf.as_ref(), params.geo.0.as_ref()).await;
             // The `purge_dataset_scope` extension removes the instances of the `datasetId`s
             // the purge names.
@@ -152,12 +153,12 @@ async fn contacted(selecting: Selecting, query: &str, registrations: Vec<(Source
                 .expect("the purge is forwarded");
         }
         Selecting::EntityMap => {
-            let params: EntityQueryParameters = serde_urlencoded::from_str(query).expect("a valid entity query");
+            let params: EntityQueryParameters = form::from_str(query).expect("a valid entity query");
             let filters = expanded(&service, &context, params.csf.as_ref(), params.geo.0.as_ref()).await;
             create_map(&service, EntityMapQuery::Entities(&params), &filters, &context).await;
         }
         Selecting::TemporalEntityMap => {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
             let filters = expanded(&service, &context, params.csf.as_ref(), params.geo.0.as_ref()).await;
             create_map(&service, EntityMapQuery::TemporalEntities(&params), &filters, &context).await;
         }
@@ -357,14 +358,14 @@ async fn a_selection_asks_the_store_with_a_type_conjunction_whole() {
 /// rather than with the cross product of their flattened members.
 #[tokio::test]
 async fn an_entity_map_from_a_query_body_asks_the_store_with_each_selector() {
-    let mut params: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle,Boat&id=urn:ngsi-ld:A,urn:ngsi-ld:B").expect("a valid entity query");
+    let mut params: EntityQueryParameters = form::from_str("type=Vehicle,Boat&id=urn:ngsi-ld:A,urn:ngsi-ld:B").expect("a valid entity query");
     params.entity_selectors = vec![
-        serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle&id=urn:ngsi-ld:A")
+        form::from_str::<EntityQueryParameters>("type=Vehicle&id=urn:ngsi-ld:A")
             .expect("a valid selector")
             .selectors()
             .into_owned()
             .remove(0),
-        serde_urlencoded::from_str::<EntityQueryParameters>("type=Boat&id=urn:ngsi-ld:B")
+        form::from_str::<EntityQueryParameters>("type=Boat&id=urn:ngsi-ld:B")
             .expect("a valid selector")
             .selectors()
             .into_owned()
@@ -445,7 +446,7 @@ pub(crate) async fn purge_under(
 /// What the same purge of `service` comes to at the registrations it holds.
 pub(crate) async fn purge_through(service: &FederationService, query: &str, acting: &str, entity_map: EntityMapInUse<'_>) -> Vec<ForwardedPurgeResult> {
     let context = ContextSpec::none();
-    let params: EntityQueryParameters = serde_urlencoded::from_str(query).expect("a valid entity query");
+    let params: EntityQueryParameters = form::from_str(query).expect("a valid entity query");
     let filters = expanded(service, &context, None, None).await;
     let request = ForwardPurgeRequest {
         query: &params,

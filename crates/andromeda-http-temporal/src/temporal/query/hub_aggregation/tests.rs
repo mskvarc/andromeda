@@ -20,6 +20,7 @@ use andromeda_ngsi_ld_model::{
     temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
 };
 use andromeda_temporal::merged_parts::LocalPart;
+use pct::form;
 use sonic_rs::json;
 use std::collections::HashSet;
 
@@ -83,7 +84,7 @@ fn vehicle_without_an_aggregate(number: u32) -> TemporalHistory {
 /// (vehicle 2) is neither: step S8 of clause 5.7.4.4 leaves it out.
 #[tokio::test]
 async fn an_instance_of_a_named_dataset_alone_is_aggregated_past_a_cut_or_asked_for() {
-    let params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=speed&datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str("attrs=speed&datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
     let vehicles = |numbers: &[u32]| -> Vec<Identifier> { numbers.iter().map(|number| id(&format!("urn:ngsi-ld:Vehicle:{number}"))).collect() };
     for (partial_pages, past_the_cut, asked_again) in [(vec![PartialPage::Unranged], vec![1], vec![3]), (Vec::new(), vec![], vec![1, 3])] {
         let mut selecting = vec![vehicle(2, &[1]).await];
@@ -235,7 +236,7 @@ fn an_entity_aggregated_here_is_named_by_the_parts_that_were_not_asked_for() {
     };
     let history = ForwardedHistory::answered_by(vec![answered(vec![typed("Lorry", true)]), answered(vec![typed("Ferry", false)])]);
     let named_under = |raw: &str| {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(raw).expect("a valid temporal query");
         let mut entities = vec![aggregated_vehicle(1)];
         let narrowing = SourceNarrowing::of(&params, SplitEntities::Split).expect("the window reads back");
         name_by_every_part(&mut entities, &history, narrowing);

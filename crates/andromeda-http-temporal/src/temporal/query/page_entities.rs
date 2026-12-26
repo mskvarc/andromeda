@@ -113,6 +113,7 @@ mod tests {
         projection::{expanded_projection::ExpandedProjection, expanded_projection_term::ExpandedProjectionTerm},
     };
     use axum::http::Uri;
+    use pct::form;
     use sonic_rs::json;
     use std::collections::HashSet;
 
@@ -146,7 +147,7 @@ mod tests {
         let window = PageWindow::offset(2, 1);
         let whole = ExpandedProjection::default();
         let without_id = ExpandedProjection::builder().pick(vec![ExpandedProjectionTerm::Scope]).build();
-        let of = |query: &str| -> TemporalQueryParameters { serde_urlencoded::from_str(query).expect("a valid temporal query") };
+        let of = |query: &str| -> TemporalQueryParameters { form::from_str(query).expect("a valid temporal query") };
         let selected = HashSet::from([room(4), room(5)]);
         for (query, projection, page) in [
             ("format=aggregatedValues&timerel=after&timeAt=2026-11-06T00:00:00Z", &whole, Some(vec![2, 4])),

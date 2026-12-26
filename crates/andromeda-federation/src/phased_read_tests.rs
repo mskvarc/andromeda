@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
+use pct::form;
 use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
 use wiremock::{MockServer, ResponseTemplate};
@@ -77,7 +78,7 @@ async fn a_query_reads_its_registrations_once_and_contacts_each_source_in_its_ph
         registration(&auxiliary, "urn:ngsi-ld:ContextSourceRegistration:auxiliary", "auxiliary"),
     ]));
     let service = service_over(&store);
-    let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle").expect("a valid query");
+    let query: EntityQueryParameters = form::from_str("type=Vehicle").expect("a valid query");
     let context = ContextSpec::none();
     let budget = ResultBudget::new(ResultLimits {
         distinct_entities: NonZeroU32::new(100).expect("a positive limit"),
@@ -138,7 +139,7 @@ async fn a_source_that_fails_or_warns_contributes_in_part() {
         let source = MockServer::start().await;
         answer_in_turn(&source, "GET", QUERY_PATH, [answered]).await;
         let service = service_over(&Arc::new(FixedRegistrationStore::new(vec![registration(&source, id, "inclusive")])));
-        let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle").expect("a valid query");
+        let query: EntityQueryParameters = form::from_str("type=Vehicle").expect("a valid query");
         let context = ContextSpec::none();
         let limit = NonZeroU32::new(100).expect("a positive limit");
         let budget = ResultBudget::new(ResultLimits {

@@ -9,6 +9,7 @@
 //! character boundary and ends in `...`, so no single warning can outgrow a
 //! response header buffer.
 
+use pct::rfc3986::UNRESERVED;
 use std::fmt::{self, Display, Write};
 
 /// The longest quoted form a warn-text takes on the wire, quotes excluded.
@@ -73,7 +74,7 @@ fn write_quoted(out: &mut impl Write, character: char) -> fmt::Result {
             out.write_char(character)
         }
         ' '..='~' => out.write_char(character),
-        other => other.encode_utf8(&mut [0; 4]).bytes().try_for_each(|octet| write!(out, "%{octet:02X}")),
+        other => write!(out, "{}", UNRESERVED.encoder().encode(other.encode_utf8(&mut [0; 4]))),
     }
 }
 

@@ -8,6 +8,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, attribute_name::AttributeName, attribute_type::AttributeType};
 use andromeda_ngsi_ld_model::temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::json;
 
@@ -32,7 +33,7 @@ fn level_of_a_room() -> TemporalHistory {
 /// What nothing shows to have been recorded of `query`, whose sources answered a
 /// `level` and whose store recorded a `note`.
 async fn unrecorded(query: &str) -> Option<UnrecordedAttributes> {
-    let params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
     let string = RecordedAttributeShape {
         family: AttributeType::Property,
         value_kind: RecordedValueKind::String,

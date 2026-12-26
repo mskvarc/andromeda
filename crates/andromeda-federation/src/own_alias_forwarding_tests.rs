@@ -18,6 +18,7 @@ use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use andromeda_registration::store::registration_directory::RegistrationDirectory;
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use http::StatusCode;
+use pct::form;
 use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
 use wiremock::{MockServer, ResponseTemplate};
@@ -69,7 +70,7 @@ async fn query_over(source: &MockServer, registration: ContextSourceRegistration
         &FederationConfig::default(),
     )
     .expect("the service builds");
-    let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle").expect("a valid query");
+    let query: EntityQueryParameters = form::from_str("type=Vehicle").expect("a valid query");
     let context = ContextSpec::none();
     let budget = ResultBudget::new(ResultLimits {
         distinct_entities: NonZeroU32::new(100).expect("a positive limit"),

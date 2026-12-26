@@ -191,6 +191,7 @@ mod tests {
         query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters},
     };
     use iri_rs::iri;
+    use pct::form;
     use sha2::{Digest, Sha256};
     use std::mem;
 
@@ -241,7 +242,7 @@ mod tests {
     }
 
     async fn entity_query_named(query: &str, expander: &NamespaceExpander, context: &str) -> Result<RequestFingerprint, EntityMapError> {
-        let params = serde_urlencoded::from_str::<EntityQueryParameters>(query).expect("a valid test fixture");
+        let params = form::from_str::<EntityQueryParameters>(query).expect("a valid test fixture");
         let selection = compiled(
             &params.selectors(),
             params.attrs.as_deref(),
@@ -267,7 +268,7 @@ mod tests {
 
     /// The query fingerprint a purge running `query` is held to.
     async fn purge(query: &str) -> Result<QueryFingerprint, EntityMapError> {
-        let params = serde_urlencoded::from_str::<EntityQueryParameters>(query).expect("a valid test fixture");
+        let params = form::from_str::<EntityQueryParameters>(query).expect("a valid test fixture");
         let selection = compiled(
             &params.selectors(),
             params.attrs.as_deref(),
@@ -280,7 +281,7 @@ mod tests {
     }
 
     async fn temporal_query(query: &str) -> Result<RequestFingerprint, EntityMapError> {
-        let params = serde_urlencoded::from_str::<TemporalQueryParameters>(query).expect("a valid test fixture");
+        let params = form::from_str::<TemporalQueryParameters>(query).expect("a valid test fixture");
         let selection = compiled(
             &params.selectors(),
             params.attrs.as_deref(),
@@ -297,7 +298,7 @@ mod tests {
     }
 
     async fn retrieve(query: &str) -> Result<RequestFingerprint, EntityMapError> {
-        let params = serde_urlencoded::from_str::<GetEntityParams>(query).expect("a valid test fixture");
+        let params = form::from_str::<GetEntityParams>(query).expect("a valid test fixture");
         let entity_type = match params.entity_type.as_ref() {
             Some(raw) => Some(expand_type_selection(raw, &EXAMPLE_NAMESPACE).await.expect("the type expands")),
             None => None,
@@ -424,7 +425,7 @@ mod tests {
                 "https://uri.etsi.org/ngsi-ld/location".parse().expect("an attribute name"),
             )
         };
-        let params = serde_urlencoded::from_str::<EntityQueryParameters>("").expect("a valid test fixture");
+        let params = form::from_str::<EntityQueryParameters>("").expect("a valid test fixture");
         let inputs = FollowUpInputs::of_entity_query(&params, ContextReference::new(CONTEXT));
         let fingerprint = |geo: Option<CompiledGeoQuery>| {
             let selection = EntitySelection::builder().geo(geo).build();

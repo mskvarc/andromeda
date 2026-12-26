@@ -7,6 +7,7 @@ use crate::{
 };
 use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
 use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
+use pct::form;
 use sonic_rs::json;
 
 fn history(entity: TemporalHistory, partial_pages: Vec<PartialPage>) -> ForwardedHistory {
@@ -51,7 +52,7 @@ async fn the_latest_instances_say_the_end_only_where_the_query_leaves_it_open() 
         (after.to_owned(), cut(), whole(), false),
         (after.to_owned(), whole(), cut(), false),
     ] {
-        let query: TemporalQueryParameters = serde_urlencoded::from_str(&params).expect("a valid temporal query");
+        let query: TemporalQueryParameters = form::from_str(&params).expect("a valid temporal query");
         let known_ends = ends_of_sources(&query, &history(aggregated.clone(), first), &history(latest.clone(), second));
         pretty_assertions::assert_eq!(known_ends.is_some(), known, "{params}");
     }

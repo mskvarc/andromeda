@@ -212,11 +212,12 @@ mod tests {
         },
     };
     use andromeda_linked_retrieval::admission::TemporalJoin;
+    use pct::form;
     use pretty_assertions::assert_eq;
     use std::num::NonZeroU32;
 
     fn params(query: &str) -> TemporalRetrieveParameters {
-        serde_urlencoded::from_str(query).expect("a decodable retrieval")
+        form::from_str(query).expect("a decodable retrieval")
     }
 
     /// Table 6.19.3.1-1, with `format`, `options`, `local` and the clause
@@ -259,7 +260,7 @@ mod tests {
     fn what_the_pages_before_left_owed_is_read() {
         let query = TemporalQueryParameters::from(params("lastN=15&pageLastN=5+speed%7C15+fuel+@none"));
         assert_eq!(query.page_last_n.map(|owed| owed.to_string()).as_deref(), Some("5 speed|15 fuel @none"));
-        let refused = serde_urlencoded::from_str::<TemporalRetrieveParameters>("lastN=15&pageLastN=speed").expect_err("no list of counts");
+        let refused = form::from_str::<TemporalRetrieveParameters>("lastN=15&pageLastN=speed").expect_err("no list of counts");
         assert!(refused.to_string().contains("pageLastN"), "{refused}");
     }
 
@@ -315,9 +316,7 @@ mod tests {
             "offset=1",
             "cursor=abc",
         ] {
-            let message = serde_urlencoded::from_str::<TemporalRetrieveParameters>(parameter)
-                .expect_err(parameter)
-                .to_string();
+            let message = form::from_str::<TemporalRetrieveParameters>(parameter).expect_err(parameter).to_string();
             assert!(message.contains("unknown field"), "{parameter}: {message}");
         }
     }

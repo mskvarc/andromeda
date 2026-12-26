@@ -11,6 +11,7 @@ use andromeda_ngsi_ld_request::{
     follow_up_inputs::{ContextReference, FollowUpInputs},
     query::entity::parameters::EntityQueryParameters,
 };
+use pct::form;
 use pretty_assertions::assert_eq;
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
@@ -32,7 +33,7 @@ fn hex(digest: &[u8; 32]) -> String {
 
 #[test]
 fn golden_request_fingerprint_of_a_query_with_an_empty_selection() {
-    let params = serde_urlencoded::from_str::<EntityQueryParameters>("").expect("a valid test fixture");
+    let params = form::from_str::<EntityQueryParameters>("").expect("a valid test fixture");
     let selection = EntitySelection::default();
     let inputs = FollowUpInputs::of_entity_query(&params, ContextReference::new(CONTEXT));
     let fingerprint = fingerprint_of(FingerprintedRequest::QueryEntities {
@@ -55,7 +56,7 @@ fn golden_request_fingerprint_of_a_query_with_an_empty_selection() {
 
 #[tokio::test]
 async fn golden_request_fingerprint_of_a_retrieval_with_attributes() {
-    let params = serde_urlencoded::from_str::<GetEntityParams>("").expect("a valid test fixture");
+    let params = form::from_str::<GetEntityParams>("").expect("a valid test fixture");
     let attrs = expand_attrs_admitted(
         &["speed".parse().expect("an attribute name")],
         AttrsAdmission::AttributeNamesOnly,

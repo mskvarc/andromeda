@@ -368,6 +368,7 @@ mod tests {
         temporal::{time_interval_error::TimeIntervalError, window::TimeInterval},
     };
     use andromeda_ngsi_ld_representation::join_mode::JoinMode;
+    use pct::form;
     use std::num::NonZeroU32;
 
     fn params_from_query(query: &str) -> TemporalQueryParameters {
@@ -887,7 +888,7 @@ mod tests {
     /// silently ignored parameter.
     #[test]
     fn a_join_level_of_zero_is_rejected_at_the_query_boundary() {
-        assert!(serde_urlencoded::from_str::<TemporalQueryParameters>("join=flat&joinLevel=0").is_err());
+        assert!(form::from_str::<TemporalQueryParameters>("join=flat&joinLevel=0").is_err());
     }
 
     /// The three clause 4.5.23 join parameters parse off the temporal query
@@ -923,7 +924,7 @@ mod tests {
         let p = params_from_query("type=Vehicle&csf=mode%3D%3D%22inclusive%22");
         pretty_assertions::assert_eq!(p.csf.as_ref().map(ToString::to_string).as_deref(), Some("mode==\"inclusive\""));
         assert!(params_from_query("type=Vehicle").csf.is_none());
-        assert!(serde_urlencoded::from_str::<TemporalQueryParameters>("csf=%20").is_err());
+        assert!(form::from_str::<TemporalQueryParameters>("csf=%20").is_err());
     }
 
     /// Clause 5.7.4.4 admits only `id` as a temporal ordering member, which
@@ -985,9 +986,9 @@ mod tests {
     #[test]
     fn an_invalid_collation_is_refused_while_the_temporal_query_string_is_read() {
         for invalid in ["collation=de-u-nu-latn", "collation=not%20a%20collation", "collation=und-u-zz-nonsense"] {
-            assert!(serde_urlencoded::from_str::<TemporalQueryParameters>(invalid).is_err(), "{invalid}");
+            assert!(form::from_str::<TemporalQueryParameters>(invalid).is_err(), "{invalid}");
         }
-        assert!(serde_urlencoded::from_str::<TemporalQueryParameters>("collation=de-u-co-phonebk").is_ok());
+        assert!(form::from_str::<TemporalQueryParameters>("collation=de-u-co-phonebk").is_ok());
     }
 
     /// The temporal query reads its page of entities beside its window; a
@@ -1083,13 +1084,13 @@ mod tests {
 
     #[test]
     fn is_simplified_with_key_values() {
-        let entity_token: TemporalQueryParameters = serde_urlencoded::from_str("options=keyValues").expect("the parameter set decodes");
+        let entity_token: TemporalQueryParameters = form::from_str("options=keyValues").expect("the parameter set decodes");
         assert!(entity_token.parse_format().is_err(), "Table 6.3.12-1 defines no keyValues token");
     }
 
     #[test]
     fn is_simplified_with_simplified_option() {
-        let entity_token: TemporalQueryParameters = serde_urlencoded::from_str("options=simplified").expect("the parameter set decodes");
+        let entity_token: TemporalQueryParameters = form::from_str("options=simplified").expect("the parameter set decodes");
         assert!(entity_token.parse_format().is_err(), "Table 6.3.12-1 defines no simplified token");
     }
 }
