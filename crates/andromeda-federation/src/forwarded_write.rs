@@ -34,6 +34,8 @@ use url::Url;
 pub(crate) struct PlannedWrite<'a> {
     /// The registration to contact.
     pub(crate) registration: ContextSourceRegistration,
+    /// The other registrations of the same source it carries out a part of.
+    pub(crate) beside: Vec<&'a ContextSourceRegistration>,
     /// The forwarded URL.
     pub(crate) url: Result<Url, FederationError>,
     /// The HTTP method.
@@ -138,6 +140,8 @@ pub(crate) enum WritePayload<'a> {
 pub(crate) struct ForwardWrite<'a> {
     /// The registration being contacted.
     pub(crate) registration: &'a ContextSourceRegistration,
+    /// The other registrations of the same source the write carries out a part of.
+    pub(crate) beside: &'a [&'a ContextSourceRegistration],
     /// The forwarded URL, or the failure that stops it being built.
     pub(crate) url: Result<Url, FederationError>,
     /// The HTTP method.
@@ -168,6 +172,7 @@ impl FederationService {
     pub(crate) async fn execute_write(&self, write: PlannedWrite<'_>) -> ForwardedWriteResult {
         let PlannedWrite {
             registration,
+            beside,
             url,
             method,
             body,
@@ -189,6 +194,7 @@ impl FederationService {
         let outcome = self
             .forward_write(ForwardWrite {
                 registration: &registration,
+                beside: &beside,
                 url,
                 method,
                 payload,
@@ -213,6 +219,7 @@ impl FederationService {
     pub(crate) async fn forward_write(&self, write: ForwardWrite<'_>) -> ForwardedWriteOutcome {
         let ForwardWrite {
             registration,
+            beside,
             url,
             method,
             payload,
@@ -229,7 +236,7 @@ impl FederationService {
             Ok(url) => url,
             Err(error) => return unreachable(error),
         };
-        if let Some(failure) = self.cooldowns.holding_back(registration) {
+        if let Some(failure) = self.cooldowns.holding_back_any(registration, beside) {
             return ForwardedWriteOutcome::Transport(failure);
         }
         debug!("CS forwarding {} {}", method, url);
@@ -264,7 +271,7 @@ impl FederationService {
             Err(error) => return unreachable(error),
         };
 
-        let sent = match self.send_request(registration, request, acted_on).await {
+        let sent = match self.send_request(registration, beside, request, acted_on).await {
             Ok(sent) => sent,
             Err(failure) => return ForwardedWriteOutcome::Transport(failure),
         };

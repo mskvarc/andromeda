@@ -63,7 +63,6 @@ pub(crate) mod id_chunks;
 pub(crate) mod purge_selection;
 mod purged_members;
 mod registration_forwarding;
-pub(crate) mod registration_purges;
 mod temporal_parameters;
 
 /// The `options` token asking a source for its system-generated attributes

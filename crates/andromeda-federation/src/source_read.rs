@@ -62,6 +62,10 @@ pub(crate) struct SourceRead<'a> {
     /// read of its own.
     #[builder(default = None)]
     pub(crate) silent: Option<&'a SilentRegistrations>,
+    /// The registrations of the same source the read stands for as well, whose reads would
+    /// be the same request.
+    #[builder(default = &[])]
+    pub(crate) beside: &'a [&'a ContextSourceRegistration],
 }
 
 impl FederationService {
@@ -114,6 +118,7 @@ impl FederationService {
             acted_on,
             answers,
             silent,
+            beside,
         } = read;
         if self.registration_loops(registration, triggering.via) {
             return ForwardGetOutcome::LoopDetected;
@@ -152,9 +157,10 @@ impl FederationService {
         if silent.is_some_and(|silent| silent.contains(&registration.id)) {
             return ForwardGetOutcome::Transport(TransportFailure::PassedOver);
         }
-        if let Some(failure) = self.cooldowns.holding_back(registration) {
-            return unanswered(failure);
-        }
+        let (registration, beside) = match self.cooldowns.contactable(registration, beside) {
+            Ok(contactable) => contactable,
+            Err(failure) => return unanswered(failure),
+        };
         debug!("CS forwarding GET {}", url);
 
         let answered = url.clone(); // clone: the next-page pointer resolves against the URL the request consumes
@@ -170,7 +176,7 @@ impl FederationService {
             Err(error) => return ForwardGetOutcome::Transport(TransportFailure::unprepared(error)),
         };
 
-        let sent = match self.send_read(registration, request, acted_on, answers).await {
+        let sent = match self.send_read(registration, &beside, request, acted_on, answers).await {
             Ok(sent) => sent,
             Err(failure) => return unanswered(failure),
         };
@@ -201,6 +207,7 @@ impl FederationService {
             acted_on,
             answers,
             silent: _,
+            beside,
         } = read;
         if self.registration_loops(registration, triggering.via) {
             return ForwardGetOutcome::LoopDetected;
@@ -217,9 +224,10 @@ impl FederationService {
             Ok(payload) => payload,
             Err(error) => return ForwardGetOutcome::Transport(TransportFailure::unprepared(error)),
         };
-        if let Some(failure) = self.cooldowns.holding_back(registration) {
-            return ForwardGetOutcome::Transport(failure);
-        }
+        let (registration, beside) = match self.cooldowns.contactable(registration, beside) {
+            Ok(contactable) => contactable,
+            Err(failure) => return ForwardGetOutcome::Transport(failure),
+        };
         debug!("CS forwarding POST {}", url);
 
         let answered = url.clone(); // clone: the next-page pointer resolves against the URL the request consumes
@@ -235,7 +243,7 @@ impl FederationService {
             Err(error) => return ForwardGetOutcome::Transport(TransportFailure::unprepared(error)),
         };
 
-        let sent = match self.send_read(registration, request, acted_on, answers).await {
+        let sent = match self.send_read(registration, &beside, request, acted_on, answers).await {
             Ok(sent) => sent,
             Err(failure) => return ForwardGetOutcome::Transport(failure),
         };

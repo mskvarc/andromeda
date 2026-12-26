@@ -149,7 +149,9 @@ fn registry_effect(outcome: &Result<SentResponse, TransportFailure>, acted_on: A
 }
 
 impl FederationService {
-    /// Send a request to `registration` and return its status, `Warning` and raw body.
+    /// Send a request to `registration` and return its status, `Warning` and raw body. It
+    /// stands for one of each registration of `beside` as well, waits as long as the most
+    /// patient of them all, and is recorded for each.
     ///
     /// Every attempt is recorded on the registration's clause 5.2.9 health
     /// members and on the cooldown registry. A 404 is not a failure: clause
@@ -159,10 +161,17 @@ impl FederationService {
     pub(crate) async fn send_request(
         &self,
         registration: &ContextSourceRegistration,
+        beside: &[&ContextSourceRegistration],
         request: reqwest::RequestBuilder,
         acted_on: ActedOnAnswer,
     ) -> Result<SentResponse, TransportFailure> {
-        self.send_request_within(registration, request, acted_on, self.timeout_for(registration)).await
+        let patient = beside.iter().map(|other| self.timeout_for(other));
+        let timeout = patient.fold(self.timeout_for(registration), Duration::max);
+        let outcome = self.send_request_within(registration, request, acted_on, timeout).await;
+        for other in beside {
+            self.record_attempt(other, &outcome, acted_on).await;
+        }
+        outcome
     }
 
     /// Send a request as [`Self::send_request`] does, waiting `timeout` for the
@@ -194,12 +203,13 @@ impl FederationService {
     pub(crate) async fn send_read(
         &self,
         registration: &ContextSourceRegistration,
+        beside: &[&ContextSourceRegistration],
         request: reqwest::RequestBuilder,
         acted_on: ActedOnAnswer,
         answers: Option<&AnswerReader>,
     ) -> Result<SentResponse, TransportFailure> {
         let Some(answers) = answers else {
-            return self.send_request(registration, request, acted_on).await;
+            return self.send_request(registration, beside, request, acted_on).await;
         };
         let timeout = self.timeout_for(registration);
         let outcome = match request.timeout(answers.longest_timeout()).build() {

@@ -189,6 +189,7 @@ impl FederationService {
         };
         Some(PlannedWrite {
             registration: csr,
+            beside: Vec::new(),
             url,
             method: request.method.clone(),
             body: planned.map(|content| PlannedBody { content, element }),

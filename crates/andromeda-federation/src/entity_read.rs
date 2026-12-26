@@ -202,6 +202,7 @@ impl FederationService {
                         named: client_query.linked_entities(),
                         answers: None,
                         silent: None,
+                        beside: &[],
                     },
                     budget,
                 )
@@ -323,6 +324,7 @@ impl FederationService {
                         named: None,
                         answers: None,
                         silent,
+                        beside: &[],
                     },
                 )
                 .await;

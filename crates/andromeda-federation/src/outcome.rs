@@ -7,7 +7,7 @@ use crate::{
     matched_sources::MatchedSources,
     not_found_answer::NotFoundAnswer,
     partial_page::{PartialPage, nearest_range_end, says_where_it_stops},
-    purge_query::PurgeQueryFailure,
+    purge::{obstacle::PurgeObstacle, query::PurgeQueryFailure},
     remote_effect::RemoteEffect,
     source_continuation::SourceContinuation,
     source_read_warning::SourceReadWarning,
@@ -339,10 +339,9 @@ pub enum ForwardedWriteOutcome {
     /// the replace nor the update the upsert mode calls for (clause 5.6.8.4:
     /// an error of type `OperationNotSupported` for the entity).
     UpsertFollowUpNotAdvertised,
-    /// A purge has an `idPattern` and the registration another one, which no request
-    /// carries both of, and the registration advertises no query to tell the entities by,
-    /// so nothing was purged (clauses 4.3.6.1 and 5.6.21.4).
-    PurgeQueryNotAdvertised,
+    /// The registration advertises the purge, and yet its part of it can't be carried out, so
+    /// it wasn't sent (clauses 4.3.6.1 and 5.6.21.4).
+    PurgeNotSupported(PurgeObstacle),
 }
 
 impl ForwardedWriteResult {
@@ -375,7 +374,7 @@ impl ForwardedWriteResult {
             ) => 502,
             ForwardedWriteOutcome::LoopDetected => 508,
             ForwardedWriteOutcome::NotAdvertised => 409,
-            ForwardedWriteOutcome::UpsertFollowUpNotAdvertised | ForwardedWriteOutcome::PurgeQueryNotAdvertised => 422,
+            ForwardedWriteOutcome::UpsertFollowUpNotAdvertised | ForwardedWriteOutcome::PurgeNotSupported(_) => 422,
         }
     }
 

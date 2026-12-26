@@ -5,11 +5,17 @@
 //! narrowed query writes among the parameters it builds.
 
 use andromeda_ngsi_ld_model::registration::dataset_overlap::DatasetOverlap;
+use andromeda_ngsi_ld_query::dataset_selector::DatasetSelector;
 
 /// The value of the `datasetId` parameter a source is asked with, its
 /// `datasetId`s comma-separated, or `None` when it is asked for none.
 pub(crate) fn dataset_ids_parameter(datasets: DatasetOverlap<'_>) -> Option<String> {
-    let written = datasets.forwarded().map(ToString::to_string).collect::<Vec<_>>();
+    written_dataset_ids(datasets.forwarded())
+}
+
+/// `datasets` as the value of a `datasetId` parameter, `None` where there are none.
+pub(crate) fn written_dataset_ids<'d>(datasets: impl IntoIterator<Item = &'d DatasetSelector>) -> Option<String> {
+    let written = datasets.into_iter().map(ToString::to_string).collect::<Vec<_>>();
     (!written.is_empty()).then(|| written.join(","))
 }
 

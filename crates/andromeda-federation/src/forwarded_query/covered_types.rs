@@ -43,9 +43,9 @@ pub(super) enum CoveredTypes {
     Whole {
         /// The selection, spelled in the forwarding context.
         selection: TypeSelection<Written>,
-        /// The IRIs of the types an entity of it carries together, none for the
-        /// wildcard. An entry registers such an entity by any of them.
-        conjunction: Vec<EntityTypeName>,
+        /// The IRIs of the types an entity of it carries, none for the wildcard. An
+        /// entry registers an entity of a conjunction by any of them.
+        types: SelectedTypes,
     },
     /// These alternatives, any of which an entity may be of.
     Each(Vec<CoveredAlternative>),
@@ -71,21 +71,24 @@ impl CoveredTypes {
         names: &ForwardedNames<'_>,
     ) -> Result<Option<CoveredTypes>, FederationError> {
         let conjunctions: Vec<&[EntityTypeName]> = match entity_type {
-            TypeSelection::Alternatives(alternatives) if block.entities.is_some() => alternatives.iter().collect(),
-            TypeSelection::Alternatives(_) | TypeSelection::Wildcard => Vec::new(),
+            TypeSelection::Alternatives(alternatives) => alternatives.iter().collect(),
+            TypeSelection::Wildcard => Vec::new(),
         };
-        let together: &[EntityTypeName] = match conjunctions.as_slice() {
-            [] => &[],
-            [lone] if lone.len() > 1 => lone,
-            [_, ..] => return covered_alternatives(&conjunctions, block, names).await,
-        };
-        let mut conjunction = Vec::with_capacity(together.len());
-        for name in together {
-            conjunction.push(expanded(name, names).await?);
+        let is_whole = block.entities.is_none() || matches!(conjunctions.as_slice(), [] | [[_, _, ..]]);
+        if !is_whole {
+            return covered_alternatives(&conjunctions, block, names).await;
+        }
+        let mut types = Vec::with_capacity(conjunctions.len());
+        for conjunction in conjunctions {
+            let mut together = Vec::with_capacity(conjunction.len());
+            for name in conjunction {
+                together.push(expanded(name, names).await?);
+            }
+            types.push(together);
         }
         Ok(Some(CoveredTypes::Whole {
             selection: names.type_selection(entity_type).await?,
-            conjunction,
+            types: SelectedTypes(types),
         }))
     }
 
@@ -116,7 +119,7 @@ impl CoveredTypes {
     /// Whether `entry` registers entities of the types (clause 5.12).
     pub(super) fn are_registered_by(&self, entry: &EntityInfo) -> bool {
         match self {
-            CoveredTypes::Whole { conjunction, .. } => conjunction.is_empty() || conjunction.iter().any(|iri| entry.type_.names().contains(iri)),
+            CoveredTypes::Whole { types, .. } => types.0.is_empty() || types.0.iter().flatten().any(|iri| entry.type_.names().contains(iri)),
             CoveredTypes::Each(alternatives) => alternatives.iter().any(|alternative| alternative.is_registered_by(entry)),
         }
     }
@@ -166,10 +169,7 @@ impl CoveredTypes {
     /// selects carries.
     pub(super) fn into_selection(self) -> (Option<TypeSelection<Written>>, SelectedTypes) {
         match self {
-            CoveredTypes::Whole { selection, conjunction } => {
-                let selected = if conjunction.is_empty() { Vec::new() } else { vec![conjunction] };
-                (Some(selection), SelectedTypes(selected))
-            }
+            CoveredTypes::Whole { selection, types } => (Some(selection), types),
             CoveredTypes::Each(alternatives) => {
                 let (iris, spelled) = alternatives.into_iter().map(|covered| (covered.iris, covered.spelled)).unzip();
                 (TypeSelection::of_alternatives(spelled), SelectedTypes(iris))

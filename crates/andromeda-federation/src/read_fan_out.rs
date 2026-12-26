@@ -92,6 +92,9 @@ pub(crate) struct ForwardedGetConditions<'a> {
     /// The registrations that gave the reading the fan-out belongs to no response,
     /// which are sent no other; `None` for a read of its own.
     pub(crate) silent: Option<&'a SilentRegistrations>,
+    /// The registrations of the same source each read stands for beside the one that is asked;
+    /// none where every registration is asked on its own.
+    pub(crate) beside: &'a [&'a ContextSourceRegistration],
 }
 
 impl<'a> ForwardedGetConditions<'a> {
@@ -111,6 +114,7 @@ impl<'a> ForwardedGetConditions<'a> {
             .acted_on(self.acted_on)
             .answers(self.answers)
             .silent(self.silent)
+            .beside(self.beside)
             .build()
     }
 }

@@ -101,7 +101,7 @@ pub(crate) fn attribute_write_response(
         | ForwardedWriteOutcome::LoopDetected
         | ForwardedWriteOutcome::NotAdvertised
         | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised
-        | ForwardedWriteOutcome::PurgeQueryNotAdvertised => false,
+        | ForwardedWriteOutcome::PurgeNotSupported(_) => false,
     });
     let result = update_result(local, forwarded);
     let complete = verdict == ProvisionVerdict::Succeeded && result.not_updated.is_empty() && !source_partly_wrote;

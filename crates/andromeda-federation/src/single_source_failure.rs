@@ -39,9 +39,10 @@ pub fn single_source_failure(results: &[ForwardedWriteResult]) -> Option<Federat
         ForwardedWriteOutcome::UpsertFollowUpNotAdvertised => Some(FederationError::OperationNotSupported(
             FederationOperationUnsupported::UpsertFollowUpNotAdvertised { registration },
         )),
-        ForwardedWriteOutcome::PurgeQueryNotAdvertised => Some(FederationError::OperationNotSupported(
-            FederationOperationUnsupported::PurgeQueryNotAdvertised { registration },
-        )),
+        ForwardedWriteOutcome::PurgeNotSupported(obstacle) => Some(FederationError::OperationNotSupported(FederationOperationUnsupported::PurgeNotSupported {
+            registration,
+            obstacle: *obstacle,
+        })),
         // A source answering 508 found the request looping through the chain
         // this broker forwarded it along; relaying the same status keeps the
         // loop, not a bad gateway, as the operation's error.
@@ -121,6 +122,7 @@ mod tests {
         gateway_failure::GatewayFailure,
         not_found_answer::{MissingResource, NotFoundAnswer},
         outcome::{ForwardGetOutcome, ForwardedWriteOutcome, ForwardedWriteResult, TransportFailure},
+        purge::obstacle::PurgeObstacle,
         single_source_failure::{single_source_failure, single_source_read_failure},
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -171,7 +173,7 @@ mod tests {
             ),
             (ForwardedWriteOutcome::NotAdvertised, "not advertised"),
             (ForwardedWriteOutcome::UpsertFollowUpNotAdvertised, "no follow-up"),
-            (ForwardedWriteOutcome::PurgeQueryNotAdvertised, "no query"),
+            (ForwardedWriteOutcome::PurgeNotSupported(PurgeObstacle::QueryNotAdvertised), "no query"),
             (
                 ForwardedWriteOutcome::RemoteHttpFailure {
                     status: 409,

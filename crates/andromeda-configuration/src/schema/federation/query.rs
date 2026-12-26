@@ -78,10 +78,10 @@ pub struct FederatedQueryConfig {
     /// sources answer counting once, one only an auxiliary source answers
     /// included; a query whose answers exceed it is refused with
     /// `TooManyResults` (403, clause 4.12) rather than answered with a
-    /// truncated collection. The query a purge under two `idPattern`s asks a
-    /// source first is held to it too, and one past it is purged of nothing.
+    /// truncated collection. The queries a purge asks a source first are held to
+    /// it too, and one past it is purged of nothing.
     #[schemars(
-        description = "The most distinct entities one federated query gathers from the local store and every context source together. An entity several sources answer counts once, and one only an auxiliary source answers counts too. A query that would gather more is refused with `403` `TooManyResults` rather than answered with a truncated collection. The same limit holds for the query a purge sends a context source first when both the request and the registration have an `idPattern`: nothing is purged at a source that answers with more."
+        description = "The most distinct entities one federated query gathers from the local store and every context source together. An entity several sources answer counts once, and one only an auxiliary source answers counts too. A query that would gather more is refused with `403` `TooManyResults` rather than answered with a truncated collection. The same limit holds for each query a purge sends a context source first. It sends one when both the request and the registration have an `idPattern`. It also sends one when several registrations of the source, or several parts of one registration, may each give up a part of what the filters of the purge read of one entity, and the entities have to be known to delete that in one request. Nothing is purged under the registrations concerned when the source answers with more."
     )]
     pub max_entities: NonZeroU32,
     /// The most entities the Context Sources of one federated query send

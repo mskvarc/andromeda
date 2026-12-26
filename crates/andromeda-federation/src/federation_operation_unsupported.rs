@@ -1,6 +1,6 @@
 //! A refusal this broker reasons about names its registration; a refusal the remote source declared carries that source's own answer.
 
-use crate::remote_answer::RemoteAnswer;
+use crate::{purge::obstacle::PurgeObstacle, remote_answer::RemoteAnswer};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use thiserror::Error;
 
@@ -14,12 +14,13 @@ pub enum FederationOperationUnsupported {
         /// The registration that holds the entity without an update operation.
         registration: Identifier,
     },
-    /// A purge under an `idPattern` needs a query of the single source, whose registration
-    /// has a pattern of its own and advertises none.
-    #[error("registration {registration} has an idPattern beside the one of the request and advertises no query to tell the entities both match")]
-    PurgeQueryNotAdvertised {
-        /// The registration without a query operation.
+    /// The purge the single registration offers can't be carried out under it.
+    #[error("nothing is purged under registration {registration}: {obstacle}")]
+    PurgeNotSupported {
+        /// The registration.
         registration: Identifier,
+        /// What keeps the purge from being sent.
+        obstacle: PurgeObstacle,
     },
     /// The single registered source itself refused the operation with an HTTP 422.
     ///
