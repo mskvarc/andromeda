@@ -17,7 +17,7 @@ use crate::{
     registration_payload::forwarding_decision,
     request::TriggeringRequest,
     transport::ForwardedRequest,
-    write_answer::with_full_update_result_names,
+    write_answer::{with_batch_result, with_full_update_result_names},
 };
 use andromeda_fan_out::bounded::fan_out_unordered;
 use andromeda_jsonld::context_spec::ContextSpec;
@@ -270,9 +270,10 @@ impl FederationService {
         };
 
         let outcome = ForwardedWriteOutcome::of_sent(&registration.id, &sent);
-        match naming {
-            Some(naming) => with_full_update_result_names(&self.engine, &naming, outcome).await,
-            None => outcome,
+        match (naming, multi_status) {
+            (Some(naming), _) => with_full_update_result_names(&self.engine, &naming, outcome).await,
+            (None, MultiStatusBody::BatchResult) => with_batch_result(outcome),
+            (None, MultiStatusBody::UpdateResult | MultiStatusBody::AsWritten) => outcome,
         }
     }
 }
@@ -302,7 +303,7 @@ fn update_result_naming(
 ) -> Result<Option<ContextSpec>, FederationError> {
     match multi_status {
         MultiStatusBody::UpdateResult => Ok(Some(forwarding_decision(registration, inbound, presence)?.context.naming(inbound))),
-        MultiStatusBody::AsWritten => Ok(None),
+        MultiStatusBody::BatchResult | MultiStatusBody::AsWritten => Ok(None),
     }
 }
 

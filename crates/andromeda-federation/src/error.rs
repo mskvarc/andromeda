@@ -87,6 +87,10 @@ pub enum FederationError {
     /// that is no clause 5.2.18 `UpdateResult`.
     #[error("the 207 body is not an UpdateResult: {}", JsonErrorText::new(.0))]
     MultiStatusUnreadable(#[source] sonic_rs::Error),
+    /// A context source answered a forwarded purge 207 with a body that is no clause
+    /// 5.2.16 `BatchOperationResult`, or with none.
+    #[error("the 207 body is not a BatchOperationResult: {}", JsonErrorText::new(.0))]
+    BatchResultUnreadable(#[source] sonic_rs::Error),
     /// A `q` naming a target language a `q_target_languages` level above the
     /// specification's admits would reach a Context Source that does not
     /// advertise that level. The source refuses a full tag outright, and reads

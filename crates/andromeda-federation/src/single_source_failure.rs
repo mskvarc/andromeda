@@ -98,7 +98,8 @@ fn transport_failure(registration: Identifier, failure: &TransportFailure) -> Fe
         | TransportFailure::Undelivered(_)
         | TransportFailure::Refused(_)
         | TransportFailure::Unreadable(_)
-        | TransportFailure::PassedOver => {
+        | TransportFailure::PassedOver
+        | TransportFailure::HeldBack => {
             FederationError::BadGateway {
                 registration,
                 cause: Box::new(GatewayFailure::Transport(failure.clone())), // clone: the error owns the failure the result keeps reporting

@@ -1,7 +1,7 @@
-//! The body is kept as the text the source wrote, and each reader decodes the typed resource it expects from it. A 207 `UpdateResult` of a single-entity write is read once, its names expanded into the Fully Qualified Names clause 6.3.6 asks for.
+//! The body is kept as the text the source wrote, and each reader decodes the typed resource it expects from it. A 207 is read once where its operation defines the body: an `UpdateResult` of a single-entity write, its names expanded into the Fully Qualified Names clause 6.3.6 asks for, and the `BatchOperationResult` of a purge.
 
 use andromeda_ngsi_ld_model::update_result::UpdateResult;
-use andromeda_ngsi_ld_problem_details::batch_operation::BatchProblemDetail;
+use andromeda_ngsi_ld_problem_details::batch_operation::{BatchOperationResult, BatchProblemDetail};
 use serde::de::DeserializeOwned;
 use std::sync::Arc;
 
@@ -14,6 +14,8 @@ pub enum AnswerBody {
     Text(Arc<str>),
     /// The clause 5.2.18 `UpdateResult` of a 207, its names Fully Qualified.
     UpdateResult(UpdateResult),
+    /// The clause 5.2.16 `BatchOperationResult` of a 207 that answers a purge.
+    BatchResult(BatchOperationResult),
     /// The problem detail a batch answer reported for one entity (clause
     /// 5.2.17).
     Problem(BatchProblemDetail),
@@ -25,7 +27,7 @@ impl AnswerBody {
     pub fn decoded<T: DeserializeOwned>(&self) -> Option<T> {
         match self {
             AnswerBody::Text(text) => sonic_rs::from_str(text).ok(),
-            AnswerBody::Absent | AnswerBody::UpdateResult(_) | AnswerBody::Problem(_) => None,
+            AnswerBody::Absent | AnswerBody::UpdateResult(_) | AnswerBody::BatchResult(_) | AnswerBody::Problem(_) => None,
         }
     }
 
@@ -36,7 +38,7 @@ impl AnswerBody {
         match self {
             AnswerBody::Problem(problem) => Some(problem.clone()),
             AnswerBody::Text(text) => BatchProblemDetail::from_answer(text.as_bytes()),
-            AnswerBody::Absent | AnswerBody::UpdateResult(_) => None,
+            AnswerBody::Absent | AnswerBody::UpdateResult(_) | AnswerBody::BatchResult(_) => None,
         }
     }
 }

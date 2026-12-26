@@ -37,7 +37,7 @@ pub fn classify_forwarding_error(error: &FederationError) -> ClassifiedReport {
         FederationError::RemoteNotFound { .. } => ClassifiedReport::public_binding(ProblemClassification::DistributedResourceNotFound, error.to_string()),
         // A 207 the source answered with a body its operation does not define
         // is that source failing the forwarded request (clause 6.3.17).
-        FederationError::BadGateway { .. } | FederationError::MultiStatusUnreadable(_) => {
+        FederationError::BadGateway { .. } | FederationError::MultiStatusUnreadable(_) | FederationError::BatchResultUnreadable(_) => {
             ClassifiedReport::public_binding(ProblemClassification::BadGateway, error.to_string())
         }
         // A `q` the reached sources cannot read as asked, or an identifier list
@@ -80,6 +80,7 @@ pub fn classify_federation_error(error: &FederationError) -> ClassifiedReport {
         | FederationError::Representation(_)
         | FederationError::ForwardedBody(_)
         | FederationError::MultiStatusUnreadable(_)
+        | FederationError::BatchResultUnreadable(_)
         | FederationError::Internal(_) => classify_forwarding_error(error),
     }
 }
@@ -148,6 +149,7 @@ pub fn local_federation_failure(error: &FederationError) -> Option<ClassifiedRep
         | FederationError::Representation(_)
         | FederationError::ForwardedBody(_)
         | FederationError::MultiStatusUnreadable(_)
+        | FederationError::BatchResultUnreadable(_)
         | FederationError::Internal(_) => None,
     }
 }

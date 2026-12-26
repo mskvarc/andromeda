@@ -134,6 +134,12 @@ impl PurgeSelection {
         }
     }
 
+    /// Whether `other` may delete something of the entity `id` that this purge, which names
+    /// it, doesn't. Nothing is left of an entity that goes whole.
+    pub(crate) fn leaves_more_to(&self, other: &PurgeSelection, id: &Identifier) -> bool {
+        self.members != PurgedMembers::Entity && self.members != other.members && other.entities.identifier_axis().admits(id)
+    }
+
     /// The `id`, `type` and `idPattern` that name the entities and the `drop` or `keep`
     /// that says what goes of them, form-encoded.
     pub(crate) fn to_query_string(&self) -> String {

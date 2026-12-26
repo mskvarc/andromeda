@@ -8,6 +8,7 @@
 
 use crate::{
     FederationService,
+    answer_body::AnswerBody,
     error::FederationError,
     expanded_registration_filters::ExpandedRegistrationFilters,
     forwarded_query::{client_purge::ClientPurge, client_query::ClientQuery, purge_selection::PurgeSelection, registration_purges::RegistrationPurges},
@@ -30,9 +31,13 @@ use andromeda_ngsi_ld_model::{
     registration::ContextSourceRegistration,
     registration_matching::{entity_specification::EntitySpecification, match_specification::RegistrationMatchSpecification},
 };
+use andromeda_ngsi_ld_problem_details::batch_operation::BatchOperationResult;
 use andromeda_ngsi_ld_query::projection::purge::PurgeMode;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
-use std::{collections::HashMap, slice};
+use std::{
+    collections::{HashMap, HashSet},
+    slice,
+};
 use tracing::debug;
 use url::form_urlencoded;
 
@@ -78,6 +83,54 @@ pub struct ForwardedPurgeResult {
     /// needs an `entityId` per error): the ones it asked for, as far as they are
     /// known here, else its registration.
     pub reported_ids: Vec<Identifier>,
+}
+
+impl ForwardedPurgeResult {
+    /// What the source said of each entity, `None` where it completed or failed the purge
+    /// as a whole.
+    #[must_use]
+    pub const fn batch_result(&self) -> Option<&BatchOperationResult> {
+        match &self.result.outcome {
+            ForwardedWriteOutcome::Completed {
+                body: AnswerBody::BatchResult(result),
+                ..
+            } => Some(result),
+            ForwardedWriteOutcome::Completed {
+                body: AnswerBody::Absent | AnswerBody::Text(_) | AnswerBody::UpdateResult(_) | AnswerBody::Problem(_),
+                ..
+            }
+            | ForwardedWriteOutcome::RemoteHttpFailure { .. }
+            | ForwardedWriteOutcome::Transport(_)
+            | ForwardedWriteOutcome::LoopDetected
+            | ForwardedWriteOutcome::NotAdvertised
+            | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised => None,
+        }
+    }
+
+    /// Whether something it asked for is left at the source, which failed the purge or
+    /// completed it in part (clause 5.6.21.4).
+    #[must_use]
+    pub fn is_incomplete(&self) -> bool {
+        self.result.is_failure() || self.batch_result().is_some_and(|result| !result.errors.is_empty())
+    }
+
+    /// Whether it left something of the entity `id`, one it asked for: it failed as a
+    /// whole, or the source reports the entity.
+    pub(crate) fn has_left(&self, id: &Identifier) -> bool {
+        let is_reported = |result: &BatchOperationResult| result.errors.iter().any(|error| error.entity_id.as_str() == id.as_str());
+        self.result.is_failure() || self.batch_result().is_some_and(is_reported)
+    }
+
+    /// Take `ids` out of the entities the source reports as purged.
+    pub(crate) fn withhold(&mut self, ids: &HashSet<Identifier>) {
+        if let ForwardedWriteOutcome::Completed {
+            body: AnswerBody::BatchResult(result),
+            ..
+        } = &mut self.result.outcome
+        {
+            result.success.retain(|id| !ids.contains(id));
+        }
+    }
 }
 
 /// The parameters of the client's query that every source is sent alike: all but

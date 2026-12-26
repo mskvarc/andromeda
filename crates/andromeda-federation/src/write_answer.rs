@@ -9,7 +9,8 @@
 //! carry Fully Qualified Names, "as there is no context present"; so the
 //! `UpdateResult` of a single-entity write is read once, its names expanded
 //! against that forwarding context, before the answer is merged with the
-//! broker's own.
+//! broker's own. The `BatchOperationResult` of a purge names entities alone, so
+//! it is read under no context.
 
 use crate::{
     answer_body::AnswerBody,
@@ -25,6 +26,11 @@ use andromeda_jsonld::{
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::update_result::UpdateResult;
 use andromeda_ngsi_ld_number::json_value::{json_error_text::JsonErrorText, json_text::json_text};
+use andromeda_ngsi_ld_problem_details::{
+    batch_operation::{BatchEntityError, BatchErrorKind, BatchOperationResult},
+    error_type::NgsiLdErrorType,
+    problem_detail::ProblemClassification,
+};
 use serde::de::IgnoredAny;
 use std::{str::FromStr, sync::Arc};
 use tracing::warn;
@@ -96,6 +102,46 @@ pub(crate) async fn with_full_update_result_names(engine: &JsonLdEngine, forward
     }
 }
 
+/// The outcome of a forwarded purge with its 207 `BatchOperationResult` read.
+///
+/// A 207 says that something of the purge failed and leaves it to the body what. One
+/// without a body that reads as a result is reported as [`TransportFailure::Unreadable`],
+/// since a purge taken for complete would hide what is left at the source. An error that
+/// leaves nothing there is dropped from it ([`leaves_something`]).
+pub(crate) fn with_batch_result(outcome: ForwardedWriteOutcome) -> ForwardedWriteOutcome {
+    let ForwardedWriteOutcome::Completed { status: MULTI_STATUS, body } = outcome else {
+        return outcome;
+    };
+    let text = match &body {
+        AnswerBody::Text(text) => text.as_ref(),
+        AnswerBody::Absent | AnswerBody::UpdateResult(_) | AnswerBody::BatchResult(_) | AnswerBody::Problem(_) => "",
+    };
+    match sonic_rs::from_str::<BatchOperationResult>(text) {
+        Ok(mut result) => {
+            result.errors.retain(leaves_something);
+            ForwardedWriteOutcome::Completed {
+                status: MULTI_STATUS,
+                body: AnswerBody::BatchResult(result),
+            }
+        }
+        Err(error) => ForwardedWriteOutcome::Transport(TransportFailure::Unreadable(Arc::new(FederationError::BatchResultUnreadable(error)))),
+    }
+}
+
+/// Whether something of the purge is left after `error`, which its source reported.
+///
+/// An entity the source itself doesn't find is gone: another purge deleted it in between,
+/// such as one of the same request under another registration. A registration that loops
+/// leads back to a broker the request came through, which has purged what it holds before
+/// it forwarded the request.
+fn leaves_something(error: &BatchEntityError) -> bool {
+    let BatchErrorKind::Known(classification) = &error.error.error_type else {
+        return true;
+    };
+    let is_not_found = *classification == ProblemClassification::Category(NgsiLdErrorType::ResourceNotFound);
+    *classification != ProblemClassification::LoopDetected && !(is_not_found && error.registration_id.is_none())
+}
+
 /// Expand the attribute names of a clause 5.2.18 `UpdateResult`.
 async fn full_update_result_names(engine: &JsonLdEngine, forwarding: &PreparedTermContext, mut result: UpdateResult) -> Result<UpdateResult, FederationError> {
     for name in &mut result.updated {
@@ -119,7 +165,7 @@ mod tests {
         answer_body::AnswerBody,
         error::FederationError,
         outcome::{ForwardedWriteOutcome, TransportFailure},
-        write_answer::with_full_update_result_names,
+        write_answer::{with_batch_result, with_full_update_result_names},
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
@@ -219,5 +265,72 @@ mod tests {
         };
         assert!(matches!(error.as_ref(), FederationError::MultiStatusUnreadable(_)), "{error:?}");
         assert!(error.to_string().starts_with("the 207 body is not an UpdateResult: "), "{error}");
+    }
+
+    /// Clause 5.2.16: the 207 of a purge names the entities it succeeded and failed for.
+    #[test]
+    fn the_207_of_a_purge_is_read_as_a_batch_result() {
+        let outcome = ForwardedWriteOutcome::Completed {
+            status: 207,
+            body: text(&json!({
+                "success": ["urn:ngsi-ld:Vehicle:1"],
+                "errors": [{"entityId": "urn:ngsi-ld:Vehicle:2", "error": {"type": "https://uri.etsi.org/ngsi-ld/errors/BadGateway", "title": "Bad gateway", "status": 502}}]
+            })),
+        };
+        let ForwardedWriteOutcome::Completed {
+            status: 207,
+            body: AnswerBody::BatchResult(result),
+        } = with_batch_result(outcome)
+        else {
+            panic!("the result is read");
+        };
+        pretty_assertions::assert_eq!(result.success[0].as_str(), "urn:ngsi-ld:Vehicle:1");
+        pretty_assertions::assert_eq!(result.errors[0].entity_id.as_str(), "urn:ngsi-ld:Vehicle:2");
+    }
+
+    /// An entity the source doesn't find is gone, and a loop leads to a broker that has
+    /// done its part. An entity that isn't found behind the source is another matter: the
+    /// registration there may lead nowhere.
+    #[test]
+    fn the_errors_that_leave_nothing_at_a_source_are_dropped() {
+        let error = |name: &str, status: u16, registration: Option<&str>| {
+            let problem = json!({"type": format!("https://uri.etsi.org/ngsi-ld/errors/{name}"), "title": name, "status": status});
+            json!({"entityId": "urn:ngsi-ld:Vehicle:1", "registrationId": registration, "error": problem})
+        };
+        for (reported, is_left) in [
+            (error("ResourceNotFound", 404, None), false),
+            (error("ResourceNotFound", 404, Some("urn:ngsi-ld:csr:1")), true),
+            (error("LoopDetected", 508, Some("urn:ngsi-ld:csr:1")), false),
+            (error("InternalError", 500, None), true),
+        ] {
+            let body = text(&json!({"success": [], "errors": [reported]}));
+            let read = with_batch_result(ForwardedWriteOutcome::Completed { status: 207, body });
+            let ForwardedWriteOutcome::Completed {
+                body: AnswerBody::BatchResult(result),
+                ..
+            } = read
+            else {
+                panic!("the result is read: {read:?}");
+            };
+            pretty_assertions::assert_eq!(!result.errors.is_empty(), is_left, "{reported}");
+        }
+    }
+
+    /// A 207 that doesn't say what failed counts as a failure, and any other answer
+    /// stands on its status.
+    #[test]
+    fn the_207_of_a_purge_without_a_batch_result_is_unreadable() {
+        for body in [AnswerBody::Absent, text(&json!({"updated": []})), text(&json!([]))] {
+            let read = with_batch_result(ForwardedWriteOutcome::Completed { status: 207, body });
+            let ForwardedWriteOutcome::Transport(TransportFailure::Unreadable(error)) = read else {
+                panic!("the answer is unreadable: {read:?}");
+            };
+            assert!(matches!(error.as_ref(), FederationError::BatchResultUnreadable(_)), "{error:?}");
+        }
+        for status in [200, 204] {
+            let body = AnswerBody::Absent;
+            let read = with_batch_result(ForwardedWriteOutcome::Completed { status, body });
+            assert!(matches!(read, ForwardedWriteOutcome::Completed { body: AnswerBody::Absent, .. }), "{read:?}");
+        }
     }
 }

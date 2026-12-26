@@ -33,7 +33,7 @@ impl SilentRegistrations {
                     TransportFailure::PassedOver
                 }
             }
-            TransportFailure::Unprepared(_) | TransportFailure::Unreadable(_) | TransportFailure::PassedOver => failure,
+            TransportFailure::Unprepared(_) | TransportFailure::Unreadable(_) | TransportFailure::PassedOver | TransportFailure::HeldBack => failure,
         }
     }
 }
