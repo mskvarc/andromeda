@@ -1894,8 +1894,9 @@ mode = "disabled"
 
 # `datasetId` and `deleteAll` on Purge Entities. On, `DELETE /entities` gains
 # the per-`datasetId` precision Delete Attribute already has. A purge can name
-# several `datasetId`s, and the instance of each is deleted. Off, a `datasetId`
-# or `deleteAll` there is refused with `InvalidRequest`.
+# several `datasetId`s, and the instance of each is deleted. Either parameter
+# needs `drop` or `keep` beside it. Off, a `datasetId` or `deleteAll` there is
+# refused with `InvalidRequest`.
 #
 # This is experimental, so it may change or go away in any release.
 [extensions.purge_dataset_scope]
