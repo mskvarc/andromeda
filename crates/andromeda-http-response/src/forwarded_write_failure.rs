@@ -31,4 +31,10 @@ pub(crate) enum ForwardedWriteFailure<'a> {
         /// The registration that lacks the update operation.
         registration: &'a Identifier,
     },
+    /// A purge needs a query to tell its entities by, and the registration advertises none.
+    #[error("registration {registration} has an idPattern beside the one of the request and advertises no query to tell the entities both match")]
+    PurgeQueryNotAdvertised {
+        /// The registration that lacks a query operation.
+        registration: &'a Identifier,
+    },
 }

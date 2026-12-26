@@ -7,7 +7,7 @@ use crate::{
     forwarded_parameter::ForwardedParameter,
     forwarded_query::{
         ForwardedQuery,
-        block_footprint::{BlockSelection, block_attrs},
+        block_footprint::{BlockSelection, Overreach, block_attrs},
         client_query::{ClientQuery, TemporalTraversal},
         covered_types::CoveredTypes,
     },
@@ -93,7 +93,7 @@ impl RegistrationForwarding<'_, '_> {
     ///
     /// Returns the errors of [`BlockSelection::of`].
     async fn selections(&self, selector: &EntityConstraint<Written>, block: &RegistrationInfo) -> Result<Vec<BlockSelection>, FederationError> {
-        BlockSelection::of(block, selector, self.names).await
+        BlockSelection::of(block, selector, Overreach::Harmless, self.names).await
     }
 
     /// The query for the entities of `selection`, or `None` when the block covers

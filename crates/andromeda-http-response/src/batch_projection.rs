@@ -83,6 +83,10 @@ pub fn forwarded_write_problem(registration_id: &Identifier, outcome: &Forwarded
             ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
             ForwardedWriteFailure::UpsertFollowUpNotAdvertised { registration: registration_id },
         ),
+        ForwardedWriteOutcome::PurgeQueryNotAdvertised => (
+            ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
+            ForwardedWriteFailure::PurgeQueryNotAdvertised { registration: registration_id },
+        ),
     };
     Some(BatchProblemDetail {
         error_type: BatchErrorKind::Known(classification),
@@ -227,6 +231,10 @@ mod tests {
             (ForwardedWriteOutcome::NotAdvertised, ProblemClassification::Category(NgsiLdErrorType::Conflict)),
             (
                 ForwardedWriteOutcome::UpsertFollowUpNotAdvertised,
+                ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
+            ),
+            (
+                ForwardedWriteOutcome::PurgeQueryNotAdvertised,
                 ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
             ),
         ] {

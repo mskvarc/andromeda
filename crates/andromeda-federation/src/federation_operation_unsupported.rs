@@ -14,6 +14,13 @@ pub enum FederationOperationUnsupported {
         /// The registration that holds the entity without an update operation.
         registration: Identifier,
     },
+    /// A purge under an `idPattern` needs a query of the single source, whose registration
+    /// has a pattern of its own and advertises none.
+    #[error("registration {registration} has an idPattern beside the one of the request and advertises no query to tell the entities both match")]
+    PurgeQueryNotAdvertised {
+        /// The registration without a query operation.
+        registration: Identifier,
+    },
     /// The single registered source itself refused the operation with an HTTP 422.
     ///
     /// The answer carries the source's own problem document; clause 6.3.17

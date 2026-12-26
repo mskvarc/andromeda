@@ -24,11 +24,12 @@ use crate::{
     retrieval_answer::{document, settle, shape_of},
     silent_registrations::SilentRegistrations,
     source_reach::SourceReach,
+    source_read_warning::SourceReadWarning,
     split_entities::SplitEntities,
     term_resolver::TermResolver,
 };
 use andromeda_context_space::context_target::ContextTarget;
-use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
+use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode};
 use andromeda_telemetry::federation_ops::{self, FederationOperation};
 use std::sync::Arc;
@@ -46,10 +47,7 @@ pub(crate) fn mode_admitted(registration: &ContextSourceRegistration, mode_filte
 /// contributes: nothing is forwarded, and clause 6.3.17 names the loop with a
 /// 199 warning.
 pub(crate) fn own_loop_warning() -> NgsiLdWarning {
-    NgsiLdWarning::new(
-        WarnCode::MiscellaneousWarning,
-        "registration loop detected: the request's Via chain already names this context broker",
-    )
+    SourceReadWarning::CameBack.into_warning()
 }
 
 /// The outcome of a current-entity read whose request already looped back
@@ -351,7 +349,7 @@ const fn read_intent(delivery: QueryDelivery) -> ReadIntent {
 /// The forwarded read one registration receives for a query, through the
 /// binding it advertises (clauses 4.3.6.1, 6.23.1): a GET query, or a POST
 /// batch query, and none when the batch query selects no entity.
-fn query_read(registration: &ContextSourceRegistration, query: ForwardedQuery, binding: ReadBinding) -> Vec<ForwardedRead> {
+pub(crate) fn query_read(registration: &ContextSourceRegistration, query: ForwardedQuery, binding: ReadBinding) -> Vec<ForwardedRead> {
     let endpoint = registration.access.endpoint.url();
     match binding {
         ReadBinding::Query => get_reads(registration, query, build_query_url),

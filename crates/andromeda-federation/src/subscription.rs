@@ -183,7 +183,8 @@ impl ForwardedSubscription {
                 | ForwardedWriteOutcome::Transport(_)
                 | ForwardedWriteOutcome::LoopDetected
                 | ForwardedWriteOutcome::NotAdvertised
-                | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised,
+                | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised
+                | ForwardedWriteOutcome::PurgeQueryNotAdvertised,
             )
             | None => requested.clone(),
         }
@@ -200,9 +201,10 @@ impl ForwardedSubscription {
             })),
             Some(ForwardedWriteOutcome::Transport(failure)) => Some(SubscriptionForwardFailure::Transport(failure.clone())), // clone: the failure outlives the outcome it reports
             Some(ForwardedWriteOutcome::LoopDetected) => Some(SubscriptionForwardFailure::LoopDetected),
-            Some(ForwardedWriteOutcome::NotAdvertised | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised) | None => {
-                Some(SubscriptionForwardFailure::NotAdvertised)
-            }
+            Some(
+                ForwardedWriteOutcome::NotAdvertised | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised | ForwardedWriteOutcome::PurgeQueryNotAdvertised,
+            )
+            | None => Some(SubscriptionForwardFailure::NotAdvertised),
         }
     }
 }

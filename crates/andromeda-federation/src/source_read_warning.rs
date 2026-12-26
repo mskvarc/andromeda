@@ -5,6 +5,18 @@ use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use thiserror::Error;
 
+/// What the text of a warning about a loop begins with.
+///
+/// Table 6.3.17-1 gives a loop the code of a source that didn't answer, so the text alone
+/// tells them apart.
+const LOOP_DETECTED: &str = "registration loop detected";
+
+/// Whether `warning` reports a loop, in the words of this broker. A loop that another
+/// broker words otherwise isn't recognised, and passes for a source that didn't answer.
+pub(crate) fn reports_loop(warning: &NgsiLdWarning) -> bool {
+    warning.code() == WarnCode::MiscellaneousWarning && warning.text().as_str().starts_with(LOOP_DETECTED)
+}
+
 /// What a forwarded read of one registration reports as a warning.
 #[derive(Debug, Error)]
 pub(crate) enum SourceReadWarning<'a> {
@@ -32,11 +44,14 @@ pub(crate) enum SourceReadWarning<'a> {
         registration: &'a Identifier,
     },
     /// The registration's alias is already in the `Via` chain.
-    #[error("registration loop detected for {registration}")]
+    #[error("{} for {registration}", LOOP_DETECTED)]
     LoopDetected {
         /// The registration that loops.
         registration: &'a Identifier,
     },
+    /// The request itself came back to this broker, so no registration was contacted.
+    #[error("{}: the request's Via chain already names this context broker", LOOP_DETECTED)]
+    CameBack,
     /// A 206 answer carries no readable `Content-Range`.
     #[error("context source {registration} answered 206 without a readable Content-Range; its part of the history may be incomplete")]
     UnreadableContentRange {
@@ -63,10 +78,33 @@ impl SourceReadWarning<'_> {
         let code = match self {
             SourceReadWarning::ErrorStatus { .. } | SourceReadWarning::HopsNotServed { .. } => WarnCode::MiscellaneousPersistentWarning,
             SourceReadWarning::UnreadableContentRange { .. } => WarnCode::RevalidationFailed,
-            SourceReadWarning::Transport { .. } | SourceReadWarning::Unprepared { .. } | SourceReadWarning::LoopDetected { .. } => {
-                WarnCode::MiscellaneousWarning
-            }
+            SourceReadWarning::Transport { .. }
+            | SourceReadWarning::Unprepared { .. }
+            | SourceReadWarning::LoopDetected { .. }
+            | SourceReadWarning::CameBack => WarnCode::MiscellaneousWarning,
         };
         NgsiLdWarning::new(code, self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::source_read_warning::{SourceReadWarning, reports_loop};
+    use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
+
+    #[test]
+    fn a_loop_is_told_from_a_source_that_did_not_answer() {
+        let registration = "urn:ngsi-ld:ContextSourceRegistration:1".parse().expect("a valid identifier");
+        let looped = SourceReadWarning::LoopDetected { registration: &registration };
+        let unprepared = SourceReadWarning::Unprepared { registration: &registration };
+        for (warning, is_loop) in [
+            (looped.into_warning(), true),
+            (SourceReadWarning::CameBack.into_warning(), true),
+            (unprepared.into_warning(), false),
+            (NgsiLdWarning::new(WarnCode::MiscellaneousWarning, "loop"), false),
+            (NgsiLdWarning::new(WarnCode::ResponseIsStale, "registration loop detected"), false),
+        ] {
+            assert_eq!(reports_loop(&warning), is_loop, "{warning}");
+        }
     }
 }

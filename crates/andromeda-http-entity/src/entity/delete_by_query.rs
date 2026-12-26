@@ -412,5 +412,7 @@ mod tests {
             let failure = lone_source_failure(&forwarded);
             pretty_assertions::assert_eq!(matches!(failure, Some(FederationError::BadGateway { .. })), fails, "{failure:?}");
         }
+        let first = lone_source_failure(&[purge(one, 508), purge(one, 503)]);
+        assert!(matches!(first, Some(FederationError::LoopDetected { .. })), "{first:?}");
     }
 }

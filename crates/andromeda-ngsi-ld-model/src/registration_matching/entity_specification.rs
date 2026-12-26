@@ -108,7 +108,7 @@ impl<'spec> EntitySpecification<'spec> {
     /// Whether this specification matches one `EntityInfo` (clause 5.12): the
     /// type constraint holds on the registered type(s), and one of the five
     /// identifier conditions holds.
-    fn matches_entity_info(&self, info: &EntityInfo) -> bool {
+    pub(crate) fn matches_entity_info(&self, info: &EntityInfo) -> bool {
         self.types.admits(&info.type_) && self.identifier_axis_matches(info)
     }
 

@@ -1604,7 +1604,9 @@ split_entities = "complete"
 # and every context source together. An entity several sources answer counts
 # once, and one only an auxiliary source answers counts too. A query that would
 # gather more is refused with `403` `TooManyResults` rather than answered with a
-# truncated collection.
+# truncated collection. The same limit holds for the query a purge sends a
+# context source first when both the request and the registration have an
+# `idPattern`: nothing is purged at a source that answers with more.
 #
 # Must be above zero.
 max_entities = 10000
@@ -1612,7 +1614,8 @@ max_entities = 10000
 # The most entities the context sources of one federated query send together,
 # duplicates included: an entity three sources answer counts three times, and
 # auxiliary sources count too. A query whose sources send more is refused with
-# `403` `TooManyResults`.
+# `403` `TooManyResults`. It also limits the query a purge sends a context
+# source first, as `federation.query.max_entities` does.
 #
 # Must be above zero, and at least `federation.query.max_entities`.
 max_source_rows = 30000

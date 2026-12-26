@@ -39,6 +39,9 @@ pub fn single_source_failure(results: &[ForwardedWriteResult]) -> Option<Federat
         ForwardedWriteOutcome::UpsertFollowUpNotAdvertised => Some(FederationError::OperationNotSupported(
             FederationOperationUnsupported::UpsertFollowUpNotAdvertised { registration },
         )),
+        ForwardedWriteOutcome::PurgeQueryNotAdvertised => Some(FederationError::OperationNotSupported(
+            FederationOperationUnsupported::PurgeQueryNotAdvertised { registration },
+        )),
         // A source answering 508 found the request looping through the chain
         // this broker forwarded it along; relaying the same status keeps the
         // loop, not a bad gateway, as the operation's error.
@@ -99,7 +102,8 @@ fn transport_failure(registration: Identifier, failure: &TransportFailure) -> Fe
         | TransportFailure::Refused(_)
         | TransportFailure::Unreadable(_)
         | TransportFailure::PassedOver
-        | TransportFailure::HeldBack => {
+        | TransportFailure::HeldBack
+        | TransportFailure::Untold(_) => {
             FederationError::BadGateway {
                 registration,
                 cause: Box::new(GatewayFailure::Transport(failure.clone())), // clone: the error owns the failure the result keeps reporting
@@ -167,6 +171,7 @@ mod tests {
             ),
             (ForwardedWriteOutcome::NotAdvertised, "not advertised"),
             (ForwardedWriteOutcome::UpsertFollowUpNotAdvertised, "no follow-up"),
+            (ForwardedWriteOutcome::PurgeQueryNotAdvertised, "no query"),
             (
                 ForwardedWriteOutcome::RemoteHttpFailure {
                     status: 409,
@@ -204,7 +209,7 @@ mod tests {
                     ),
                     "not found" => assert!(matches!(escalated, Some(FederationError::RemoteNotFound { .. })), "{mode:?} {label}"),
                     "not advertised" => assert!(matches!(escalated, Some(FederationError::Conflict { .. })), "{mode:?} {label}"),
-                    "no follow-up" | "remote unsupported" => {
+                    "no follow-up" | "no query" | "remote unsupported" => {
                         assert!(matches!(escalated, Some(FederationError::OperationNotSupported(_))), "{mode:?} {label}");
                     }
                     "remote conflict" => assert!(
