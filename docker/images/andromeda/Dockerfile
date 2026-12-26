@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS chef
+FROM rust:1.100.1-trixie@sha256:d8efef4176c256ac3b3a94cb964ce570e37906df5a818b4e8a0993a886b5932f AS chef
 
 # cmake for aws-lc-sys.
 RUN apt-get update \
@@ -131,7 +131,7 @@ RUN mkdir -p /rootfs/etc/andromeda /rootfs/run/andromeda /rootfs/var/lib/androme
     && chmod 0700 /rootfs/run/andromeda
 
 # glibc and libgcc_s are all the broker links dynamically. No shell, no package manager.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:46bae1955087b0be4992274c775bbc94896c664fad4a45c0ab0cbbb6d4cf47ea AS runtime
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime
 
 COPY --from=builder --chown=10001:10001 /rootfs/ /
 COPY --from=builder /dist/andromeda /usr/local/bin/andromeda
