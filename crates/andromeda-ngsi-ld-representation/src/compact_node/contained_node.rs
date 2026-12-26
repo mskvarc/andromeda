@@ -193,7 +193,7 @@ pub struct ContainedMembers<'a, 'n, N: CompactNode<'n>> {
     /// The members still to be read of each object enclosing a `@nest` object
     /// being lifted, the innermost last. Two levels are held in place, so only
     /// a `@nest` object nested in a third enclosing one allocates.
-    enclosing: SmallVec<[N::Members; ENCLOSING_IN_PLACE]>,
+    enclosing: SmallVec<N::Members, ENCLOSING_IN_PLACE>,
     /// The terms whose container reshapes what is compacted under them.
     containers: &'a ContainerTerms,
 }

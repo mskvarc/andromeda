@@ -101,7 +101,7 @@ pub struct CoordinateTape {
     /// The double of every [`CoordinateStep::Ordinate`], in the same order.
     ordinates: Vec<f64>,
     /// The members of every list, in the order the lists open.
-    lists: SmallVec<[ListMembers; INLINE_LISTS]>,
+    lists: SmallVec<ListMembers, INLINE_LISTS>,
     /// The innermost list open at the current member, by its place in
     /// `lists`.
     open_list: Option<u32>,

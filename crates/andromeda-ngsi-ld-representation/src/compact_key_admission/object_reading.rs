@@ -18,7 +18,7 @@ const KEYS_IN_PLACE: usize = 16;
 #[derive(Debug)]
 pub(super) struct ObjectReading {
     /// What each key stands for when otherwise than a term, in member order.
-    keys: SmallVec<[Option<TermReading>; KEYS_IN_PLACE]>,
+    keys: SmallVec<Option<TermReading>, KEYS_IN_PLACE>,
     /// What expansion reads the object as.
     kind: ObjectKind,
 }
@@ -27,7 +27,7 @@ impl ObjectReading {
     /// The reading of the object holding `members`, each key read once
     /// through `terms`.
     pub(super) fn of<'n, N: CompactNode<'n>>(members: &NodeMembers<'n, N>, terms: &ExpansionKeyTerms) -> ObjectReading {
-        let keys: SmallVec<[Option<TermReading>; KEYS_IN_PLACE]> = members.iter().map(|(name, _)| terms.reading_of(name)).collect();
+        let keys: SmallVec<Option<TermReading>, KEYS_IN_PLACE> = members.iter().map(|(name, _)| terms.reading_of(name)).collect();
         let kind = keys.iter().map(|key| ObjectKind::called_for(*key)).min().unwrap_or(ObjectKind::Node);
         ObjectReading { keys, kind }
     }

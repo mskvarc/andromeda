@@ -21,7 +21,7 @@ pub(crate) struct Reach {
     /// against first; `None` when the reach has no box and meets nothing.
     covering: Option<AABB<[f64; 2]>>,
     /// The boxes of the reach.
-    boxes: SmallVec<[AABB<[f64; 2]>; 4]>,
+    boxes: SmallVec<AABB<[f64; 2]>, 4>,
     /// The cover the boxes were read from, which an entry's box meeting one
     /// of them must meet too; `None` when the boxes are the whole region.
     cover: Option<ReachCover>,
@@ -50,7 +50,7 @@ impl Reach {
 
     /// The reach of `boxes`.
     pub(crate) fn over(boxes: impl IntoIterator<Item = AABB<[f64; 2]>>) -> Reach {
-        let boxes: SmallVec<[AABB<[f64; 2]>; 4]> = boxes.into_iter().collect();
+        let boxes: SmallVec<AABB<[f64; 2]>, 4> = boxes.into_iter().collect();
         let covering = boxes.iter().copied().reduce(|covering, reached| covering.merged(&reached));
         Reach { covering, boxes, cover: None }
     }

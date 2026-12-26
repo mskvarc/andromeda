@@ -32,7 +32,7 @@ hashbrown = { version = "0.17.2", default-features = false }
 indexmap = "2.15.0"
 iri-rs = "4.1.1"
 serde = { version = "1.0.230", features = ["derive"] }
-smallvec = "1.16.6"
+smallvec = "2.0.0"
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.24"

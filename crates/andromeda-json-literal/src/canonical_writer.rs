@@ -135,7 +135,7 @@ pub(crate) struct CanonicalWriter<N: MemberNames> {
     /// The canonical text written so far.
     text: String,
     /// The containers the value being written stands in, outermost first.
-    open: SmallVec<[Open<N::Object>; OPEN_IN_PLACE]>,
+    open: SmallVec<Open<N::Object>, OPEN_IN_PLACE>,
     /// The member names of the objects still open.
     names: N,
     /// The refusal that stopped the writing, once there is one.
@@ -144,7 +144,7 @@ pub(crate) struct CanonicalWriter<N: MemberNames> {
 
 impl<N: MemberNames> CanonicalWriter<N> {
     /// A writer that has written nothing, keeping member names in `names`.
-    pub(crate) fn new(names: N) -> CanonicalWriter<N> {
+    pub(crate) const fn new(names: N) -> CanonicalWriter<N> {
         CanonicalWriter {
             text: String::new(),
             open: SmallVec::new(),
