@@ -19,6 +19,7 @@
 
 use crate::{
     acquire_deadline::AcquireDeadline,
+    connection_opening::acquire_or_open,
     connection_origin::{ConnectionOrigin, FailedStatement},
 };
 use sqlx::{PgPool, Postgres, pool::PoolConnection};
@@ -100,7 +101,7 @@ impl Rerun<'_> {
     /// within what is left of the acquire deadline, and the pool's error when
     /// one cannot be opened.
     pub(crate) async fn probed(self) -> Result<PoolConnection<Postgres>, sqlx::Error> {
-        timeout(self.deadline.left(), self.pool.acquire())
+        timeout(self.deadline.left(), acquire_or_open(self.pool))
             .await
             .unwrap_or(Err(sqlx::Error::PoolTimedOut))
     }

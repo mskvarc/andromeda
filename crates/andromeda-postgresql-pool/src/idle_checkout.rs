@@ -14,7 +14,7 @@
 //! A write sent outside a transaction keeps the probe: its outcome is unknown
 //! once its connection is lost, so it cannot be sent again.
 
-use crate::{connection_origin::ConnectionOrigin, rerun::Rerun};
+use crate::{connection_opening::acquire_or_open, connection_origin::ConnectionOrigin, rerun::Rerun};
 use andromeda_postgresql_seaquery::transaction::TransactionStart;
 use sqlx::{PgPool, Postgres, Transaction, pool::PoolConnection};
 use std::future::Future;
@@ -29,7 +29,7 @@ use std::future::Future;
 pub(crate) async fn idle_or_probed(pool: &PgPool) -> Result<(PoolConnection<Postgres>, ConnectionOrigin), sqlx::Error> {
     match pool.try_acquire() {
         Some(idle) => Ok((idle, ConnectionOrigin::IdlePool)),
-        None => Ok((pool.acquire().await?, ConnectionOrigin::Probed)),
+        None => Ok((acquire_or_open(pool).await?, ConnectionOrigin::Probed)),
     }
 }
 

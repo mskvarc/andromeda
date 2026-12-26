@@ -20,7 +20,7 @@
 //! one opens no planned sessions, and its statements set their planning in a
 //! transaction of their own.
 
-use crate::pool_options::configure_pool_options;
+use crate::{connection_opening::acquire_or_open, pool_options::configure_pool_options};
 use andromeda_postgresql_seaquery::statement_planning::StatementPlanning;
 use sqlx::{
     PgPool,
@@ -119,7 +119,7 @@ impl PlannedSessions {
         let pool = self.pool.clone();
         let opening = Arc::clone(&self.opening);
         tokio::spawn(async move {
-            if let Err(error) = pool.acquire().await {
+            if let Err(error) = acquire_or_open(&pool).await {
                 tracing::debug!(%error, "a planned session could not be opened");
             }
             opening.store(false, Ordering::Release);
@@ -205,12 +205,11 @@ mod tests {
         assert!(sessions.opening.load(Ordering::Acquire));
         sessions.open_another();
         timeout(Duration::from_secs(5), async {
-            while sessions.opening.load(Ordering::Acquire) {
+            while sessions.opening.load(Ordering::Acquire) || sessions.pool().size() > 0 {
                 yield_now().await;
             }
         })
         .await
-        .expect("the failed opening ends");
-        assert_eq!(sessions.pool().size(), 0);
+        .expect("the failed opening ends and gives its place in the pool back");
     }
 }

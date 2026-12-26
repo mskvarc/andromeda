@@ -21,7 +21,7 @@ andromeda-retry = { workspace = true, features = ["tokio"] }
 andromeda-tenancy.workspace = true
 async-stream = "0.3.6"
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "deref_mut"] }
-futures = "0.3.34"
+futures = { version = "0.3.34", features = ["thread-pool"] }
 sea-query = { version = "1.0.2", features = ["backend-postgres"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate"] }
 strum = { version = "0.28.0", features = ["derive"] }
@@ -36,4 +36,4 @@ test-support = []
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt", "rt-multi-thread", "time"] }

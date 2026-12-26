@@ -85,7 +85,7 @@ const SPAWN_OWNERS: &[SpawnOwner] = &[
     },
     SpawnOwner {
         location: "crates/andromeda-postgresql-pool/",
-        reason: "the PostgreSQL connection pool, whose planned-session opener holds its connection for as long as it runs",
+        reason: "the PostgreSQL connection pool, whose planned-session opener holds its connection for as long as it runs, and whose opening threads run acquires that each end when their caller stops waiting",
     },
 ];
 
@@ -93,7 +93,7 @@ const SPAWN_OWNERS: &[SpawnOwner] = &[
 /// free functions and the methods of its task sets, local sets, runtime
 /// handles and task builder, those of the task tracker and the pinned local
 /// pool, the standard library's threads, thread builders and thread scopes,
-/// and the executor extensions of `futures`.
+/// and the executor extensions and the thread pool of `futures`.
 const SPAWN_NAMES: &[&str] = &[
     "spawn",
     "spawn_blocking",
@@ -103,6 +103,8 @@ const SPAWN_NAMES: &[&str] = &[
     "spawn_local_on",
     "spawn_local_with_handle",
     "spawn_obj",
+    "spawn_obj_ok",
+    "spawn_ok",
     "spawn_on",
     "spawn_pinned",
     "spawn_pinned_by_idx",
@@ -298,6 +300,8 @@ mod tests {
             ("fn f() { Handle::current().spawn(work()); }", ".spawn"),
             ("fn f(set: &mut JoinSet<()>, handle: &Handle) { set.spawn_on(work(), handle); }", ".spawn_on"),
             ("fn f() { JoinSet::spawn(&mut set, work()); }", "JoinSet::spawn"),
+            ("fn f(threads: &ThreadPool) { threads.spawn_ok(work()); }", ".spawn_ok"),
+            ("fn f(threads: &ThreadPool) { threads.spawn_obj_ok(work()); }", ".spawn_obj_ok"),
         ] {
             assert_eq!(starts(source), [format!("1 {call}")], "{source}");
         }

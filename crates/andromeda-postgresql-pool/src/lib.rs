@@ -23,6 +23,9 @@
 
 /// The one acquire deadline a holder of a share waits within.
 mod acquire_deadline;
+/// Handing out a connection that may have to be opened first, away from the
+/// runtime's run queue.
+mod connection_opening;
 /// Where a holder's connection came from, and what a failure on it means.
 mod connection_origin;
 /// Returning a connection to its pool after its request let go of it.
