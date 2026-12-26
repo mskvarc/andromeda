@@ -23,6 +23,7 @@ use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::
 use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use std::{
+    collections::HashMap,
     num::NonZeroUsize,
     sync::{
         Arc,
@@ -247,6 +248,14 @@ impl LocalEntityTypeResolver for NoLocalEntities {
     ) -> BoxFuture<'resolver, Vec<EntityTypeName>> {
         Box::pin(async { Vec::new() })
     }
+
+    fn types_of_entities<'resolver>(
+        &'resolver self,
+        _target: &'resolver ContextTarget,
+        _ids: &'resolver [Identifier],
+    ) -> BoxFuture<'resolver, HashMap<Identifier, Vec<EntityTypeName>>> {
+        Box::pin(async { HashMap::new() })
+    }
 }
 
 /// A resolver for which every entity is held locally with the same types.
@@ -259,6 +268,15 @@ impl LocalEntityTypeResolver for LocalEntityOf {
         _id: &'resolver Identifier,
     ) -> BoxFuture<'resolver, Vec<EntityTypeName>> {
         let types = self.0.clone(); // clone: the answer owns the types the fixture holds
+        Box::pin(async { types })
+    }
+
+    fn types_of_entities<'resolver>(
+        &'resolver self,
+        _target: &'resolver ContextTarget,
+        ids: &'resolver [Identifier],
+    ) -> BoxFuture<'resolver, HashMap<Identifier, Vec<EntityTypeName>>> {
+        let types = ids.iter().map(|id| (id.clone(), self.0.clone())).collect();
         Box::pin(async { types })
     }
 }

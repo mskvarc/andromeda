@@ -23,6 +23,18 @@ impl CoveredAlternative {
     }
 }
 
+/// The types an entity a request selects carries, by their IRIs: all of one alternative,
+/// or any where there is none.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct SelectedTypes(pub(super) Vec<Vec<EntityTypeName>>);
+
+impl SelectedTypes {
+    /// Whether an entity that carries `types` is one of them.
+    pub(super) fn are_carried_by(&self, types: &[EntityTypeName]) -> bool {
+        self.0.is_empty() || self.0.iter().any(|together| together.iter().all(|iri| types.contains(iri)))
+    }
+}
+
 /// The types a request narrowed to one block names.
 #[derive(Debug, Clone)]
 pub(super) enum CoveredTypes {
@@ -129,12 +141,19 @@ impl CoveredTypes {
         }
     }
 
-    /// The types as one selector: the single type, or the alternation of the
-    /// several (clause 4.17). `None` for no type.
-    pub(super) fn into_selection(self) -> Option<TypeSelection<Written>> {
+    /// The types as one selector, the single type or the alternation of the several
+    /// (clause 4.17), `None` for no type, beside the IRIs of the types an entity it
+    /// selects carries.
+    pub(super) fn into_selection(self) -> (Option<TypeSelection<Written>>, SelectedTypes) {
         match self {
-            CoveredTypes::Whole { selection, .. } => Some(selection),
-            CoveredTypes::Each(alternatives) => TypeSelection::of_alternatives(alternatives.into_iter().map(|covered| covered.spelled).collect()),
+            CoveredTypes::Whole { selection, conjunction } => {
+                let selected = if conjunction.is_empty() { Vec::new() } else { vec![conjunction] };
+                (Some(selection), SelectedTypes(selected))
+            }
+            CoveredTypes::Each(alternatives) => {
+                let (iris, spelled) = alternatives.into_iter().map(|covered| (covered.iris, covered.spelled)).unzip();
+                (TypeSelection::of_alternatives(spelled), SelectedTypes(iris))
+            }
         }
     }
 }

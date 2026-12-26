@@ -1,35 +1,42 @@
 //! HTTP handling for Purge Entities (clause 5.6.21, bound to
 //! `DELETE /entities` by clause 6.4.3.3).
 
-use crate::entity::{
-    BatchOperationResult,
-    EntityResultExt,
-    EntityTenantState,
-    ForwardPurgeRequest,
-    ForwardedPurgeResult,
-    Identifier,
-    IntoResponse,
-    NgsiLdProtocolHeaders,
-    NgsiLdRequestEnvelope,
-    ProblemResponse,
-    PurgeMode,
-    Response,
-    StatusCode,
-    batch_operation_result,
-    classify_entity_error,
-    classify_forwarding_error,
-    forwarded_write_error,
-    multi_status,
-    purge_entity_map::resolve_purge_map,
-    query_admission::registration_filters,
-    single_source_failure,
+use crate::{
+    entity::{
+        BatchOperationResult,
+        EntityResultExt,
+        EntityTenantState,
+        ForwardPurgeRequest,
+        ForwardedPurgeResult,
+        Identifier,
+        IntoResponse,
+        NgsiLdProtocolHeaders,
+        NgsiLdRequestEnvelope,
+        ProblemResponse,
+        PurgeMode,
+        Response,
+        StatusCode,
+        batch_operation_result,
+        classify_entity_error,
+        classify_forwarding_error,
+        forwarded_write_error,
+        multi_status,
+        purge_entity_map::resolve_purge_map,
+        query_admission::registration_filters,
+        single_source_failure,
+    },
+    state::EntityRouteServices,
 };
+use andromeda_context_space::context_target::ContextTarget;
 use andromeda_entity::{error::EntityError, side_effect::SideEffectPlacement};
 use andromeda_extensions::enabled::EnabledExtensions;
 use andromeda_failure_classification::classified_report::ClassifiedReport;
 use andromeda_federation::{error::FederationError, request::TriggeringRequest};
 use andromeda_http_extraction::{context::ContextUrl, context_target, query::ValidatedQuery};
-use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
+use andromeda_jsonld::{
+    context_spec::ContextSpec,
+    user_context_admission::{SubmittedContext, admit_user_context},
+};
 use andromeda_ngsi_ld_problem_details::{batch_operation::BatchEntityError, error_type::NgsiLdErrorType};
 use andromeda_ngsi_ld_query::{entity_selection::ConsideredEntities, page_window::PageWindow, projection::purge::DatasetPurgeScope};
 use andromeda_ngsi_ld_request::query::entity::{
@@ -131,6 +138,31 @@ fn lone_source_failure(forwarded: &[ForwardedPurgeResult]) -> Option<FederationE
     single_source_failure(slice::from_ref(&first.result))
 }
 
+/// The local phase of clause 5.6.21.4: the deletion of the entities `ids` names on this
+/// broker, or of only the members of each that `mode` says. An entity another request
+/// deleted since it was selected is purged all the same, so it is no error.
+async fn purge_here(
+    state: &EntityRouteServices,
+    target: &ContextTarget,
+    mode: &PurgeMode,
+    ids: &[Identifier],
+    context: &ContextSpec,
+) -> Result<BatchOperationResult, EntityError> {
+    let complete = |success| BatchOperationResult { success, errors: Vec::new() };
+    match mode {
+        PurgeMode::Drop { .. } | PurgeMode::Keep { .. } => {
+            state.entities.purge_attrs(target, ids, mode, context).await?;
+            Ok(complete(ids.to_vec())) // clone: the result owns the identifiers it reports
+        }
+        PurgeMode::DeleteEntities if ids.is_empty() => Ok(complete(Vec::new())),
+        PurgeMode::DeleteEntities => {
+            let mut batch = state.entities.batch_delete(SideEffectPlacement::Inline(target), ids).await?;
+            batch.errors.retain(|(_, error)| !matches!(error, EntityError::NotFound { .. }));
+            Ok(batch_operation_result(batch.success, batch.errors, classify_entity_error))
+        }
+    }
+}
+
 /// Purge Entities (clause 5.6.21): 204 when every matched entity was purged,
 /// 207 with the clause 5.2.16 result otherwise. A purge that matched nothing
 /// here and failed at its single proxied source answers with that source's
@@ -196,48 +228,26 @@ pub(crate) async fn delete_by_query(
         .await
         .with_entity_instance(&uri)?;
 
-    // Clause 5.6.21.4: the local phase deletes the matched entities, or only
-    // the listed (or all but the listed) members of each.
-    let mut result = match purge_mode {
-        PurgeMode::Drop { .. } | PurgeMode::Keep { .. } => {
-            state
-                .entities
-                .purge_attrs(&target, &entity_ids, &purge_mode, &context)
-                .await
-                .with_entity_instance(&uri)?;
-            BatchOperationResult {
-                success: entity_ids.clone(), // clone: the result owns the identifiers it reports
-                errors: Vec::new(),
-            }
-        }
-        PurgeMode::DeleteEntities if entity_ids.is_empty() => BatchOperationResult {
-            success: Vec::new(),
-            errors: Vec::new(),
-        },
-        PurgeMode::DeleteEntities => {
-            let mut batch = state
-                .entities
-                .batch_delete(SideEffectPlacement::Inline(&target), &entity_ids)
-                .await
-                .with_entity_instance(&uri)?;
-            // An entity another request deleted since it was selected is purged all the same.
-            batch.errors.retain(|(_, error)| !matches!(error, EntityError::NotFound { .. }));
-            batch_operation_result(batch.success, batch.errors, classify_entity_error)
-        }
-    };
-
     // Clause 5.5.14: an EntityMap "fixes the Entities to be considered for
     // subsequent requests based on it", so a purge left considering none (its
     // identifiers and the map's do not intersect) has no entity for any
     // context source to purge, and forwarding could only widen what the map
     // fixed.
     let considers_nothing = matches!(ConsideredEntities::of_request(query.id.as_deref()), ConsideredEntities::NoEntity);
+    let is_forwarded = !is_local && !considers_nothing;
+    let selected = if is_forwarded {
+        state.forwarding.selected_entities(&target, &entity_ids).await
+    } else {
+        Vec::new()
+    };
+
+    let mut result = purge_here(&state, &target, &purge_mode, &entity_ids, &context)
+        .await
+        .with_entity_instance(&uri)?;
 
     // Clause 5.6.21.4: unless the request is local, the purge is forwarded to
     // every matching registration that supports it.
-    let forwarded = if is_local || considers_nothing {
-        Vec::new()
-    } else {
+    let forwarded = if is_forwarded {
         state
             .forwarding
             .forward_purge(
@@ -246,7 +256,7 @@ pub(crate) async fn delete_by_query(
                     query: &query,
                     filters: &filters,
                     mode: &purge_mode,
-                    local_ids: &entity_ids,
+                    selected: &selected,
                     query_string: uri.query().unwrap_or(""),
                     entity_map: entity_map.in_use(),
                     context: &context,
@@ -258,6 +268,8 @@ pub(crate) async fn delete_by_query(
             )
             .await
             .with_entity_instance(&uri)?
+    } else {
+        Vec::new()
     };
     let local_failed = !result.errors.is_empty();
     let remote_failed = forwarded.iter().any(ForwardedPurgeResult::is_incomplete);
