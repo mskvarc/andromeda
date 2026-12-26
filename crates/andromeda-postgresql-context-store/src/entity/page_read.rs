@@ -143,8 +143,8 @@ impl EntityRepository {
     ///
     /// The heads are read through `window` and the head past it; that head's
     /// rows are never read. The Entities come in the order the page presents
-    /// them, and the read holds its connection until the last of them has
-    /// been handed over; a stream dropped before that closes the connection.
+    /// them, and the read holds its connection until its last row has been
+    /// read; a stream dropped before that closes the connection.
     ///
     /// # Errors
     ///

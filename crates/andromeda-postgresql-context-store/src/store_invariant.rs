@@ -95,10 +95,11 @@ pub enum StoreInvariant {
     /// of heads where their reader reads them.
     #[error("page rows do not carry their head positions as they are read: {0}")]
     PositionColumns(#[from] ColumnDrift<ReadPositions>),
-    /// The rows of one head of a page assembled into no Entity, which a group
-    /// that holds a row always does.
-    #[error("the rows of one page head assembled into no entity")]
-    GroupWithoutHead,
+    /// The rows of a batch of page Entities assembled into another number of
+    /// Entities than they are of, when each head has rows of its own that
+    /// arrive together.
+    #[error("the rows of a batch of page entities assembled into another number of entities")]
+    BatchEntities,
     /// A page read more heads than a page window holds, which its statement's
     /// window never lets it.
     #[error("a page read more heads than a page window holds")]

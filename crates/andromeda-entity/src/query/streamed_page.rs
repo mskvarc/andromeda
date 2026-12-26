@@ -2,10 +2,10 @@
 //!
 //! The Entities of the page's kept heads arrive one at a time; each is
 //! compacted under the request context, given the names its representation
-//! uses, and handed to the caller's writer before the next is read, so the
-//! read holds one Entity at a time. The query is timed from its compilation to
-//! its last Entity; a page refused part way, or dropped, records its query as
-//! failed.
+//! uses, and handed to the caller's writer before the next is compacted, so one
+//! compacted Entity is held at a time. The query is timed from its compilation
+//! to its last Entity; a page refused part way, or dropped, records its query
+//! as failed.
 
 use crate::{
     error::EntityError,
@@ -104,7 +104,7 @@ impl EntityQueryService {
     }
 
     /// Hand every Entity `entries` reads for `query` to `write`, as `writing`
-    /// says, each before the next is read, and answer the identifiers of the
+    /// says, each before the next is compacted, and answer the identifiers of the
     /// matching Entities whose stored rows no longer read back.
     ///
     /// # Errors

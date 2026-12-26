@@ -44,6 +44,8 @@ pub mod read;
 pub mod removed_entity;
 /// The PostgreSQL entity store.
 pub mod repo;
+/// The rows of a page read into memory to be assembled together.
+mod row_batch;
 /// How a set-write stages one hoisted geometry of one entity row.
 pub mod staged_geometry;
 /// The Scopes one entity's search row is matched by and read back from.

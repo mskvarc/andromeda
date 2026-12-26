@@ -4,18 +4,18 @@
 //! clause 4.5.23 join to walk from it.
 //!
 //! Everything the page is written under, its renderer and the names its
-//! representation uses, is resolved before the read starts, since the read
-//! holds its connection until its last Entity is written. The store reads the
-//! page through its window and the element past it, in one statement where
-//! it can, and says how many heads it read: that settles whether the
-//! collection continues and how many Entities the page holds before the first
-//! is written, and the element past the page has none of its rows read. The
-//! service hands over the Entities of the kept heads one at a time, compacted
-//! and named, and each is written before the next is read. The page writer
-//! refuses the Entity that takes the page past its byte ceiling; the refusal
-//! drops the read, which closes its connection, so the rest of the page is
-//! neither fetched nor rendered, and the request records no Entity Map and
-//! holds no posted query.
+//! representation uses, is resolved before the read starts, since the read of a
+//! large page holds its connection while Entities are written. The store reads
+//! the page through its window and the element past it, in one statement where
+//! it can, and says how many heads it read: that settles whether the collection
+//! continues and how many Entities the page holds before the first is written,
+//! and the element past the page has none of its rows read. The service hands
+//! over the Entities of the kept heads one at a time, compacted and named, and
+//! each is written before the next is compacted. The page writer refuses the
+//! Entity that takes the page past its byte ceiling; the refusal drops the
+//! read, which closes a connection it still holds, so the Entities after it are
+//! not rendered and the rows the store has not read by then are not fetched,
+//! and the request records no Entity Map and holds no posted query.
 
 use crate::{
     entity::{

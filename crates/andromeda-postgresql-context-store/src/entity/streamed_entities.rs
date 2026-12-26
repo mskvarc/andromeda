@@ -1,20 +1,24 @@
-//! The Entities of a page's heads, read back one at a time in the order of
-//! the heads.
+//! The Entities of a page's heads, read back in the order of the heads and
+//! handed over one at a time.
 //!
 //! One statement reads each head again beside its `current_attributes` rows,
 //! the heads' keys bound as one array whose positions order the result, so an
 //! Entity's version and its rows come from one snapshot and the rows of one
-//! Entity arrive together. The rows are grouped as they arrive and each
-//! completed group is assembled on its own, so the read holds the rows of one
-//! Entity at a time; the dictionaries are asked for the names of each group's
-//! keys, which they mostly hold in memory already. A group whose names they
-//! do not hold, or whose names arrive while their check of the schema stamp
-//! is due, ends the read first: the rest of the page is read into memory and
-//! the connection goes back to its pool before the dictionaries read through
-//! it, so the read never waits for its own connection.
+//! Entity arrive together. The rows are gathered as they arrive into batches
+//! of whole Entities, each held to a number of bytes, and a batch is assembled
+//! on its own, so the read holds one batch and its Entities at a time, however
+//! large the page. A page within one batch has ended its read before its first
+//! Entity is handed over.
+//!
+//! The dictionaries are asked once for the names of a batch's keys, which
+//! they mostly hold in memory already. A batch whose names they do not hold,
+//! or whose names arrive while their check of the schema stamp is due, ends
+//! the read first: the rest of the page is read into memory and the
+//! connection goes back to its pool before the dictionaries read through it,
+//! so the read never waits for its own connection.
 //!
 //! The rows of a settled page read in one statement with its heads are
-//! grouped the same way, the head past the page passed over by the position
+//! batched the same way, the head past the page passed over by the position
 //! the statement numbers it with ([`KeptRows::Through`]).
 //!
 //! An Entity whose rows do not read back is handed over in its place as
@@ -27,6 +31,7 @@ use crate::{
         fused_page::ReadPositions,
         mapper::stored_entity_key,
         repo::EntityRepository,
+        row_batch::{RowBatch, row_bytes},
         stored_entities::GatheredEntities,
         unreadable_entity::stored_entry,
     },
@@ -59,10 +64,7 @@ use futures::{
 };
 use sea_query::{Expr, ExprTrait, Iden, JoinType, Order, Query, SelectStatement};
 use sqlx::postgres::PgRow;
-use std::{
-    mem::{replace, take},
-    sync::Arc,
-};
+use std::{collections::VecDeque, sync::Arc};
 
 /// The heads' keys a page statement unnests, with their positions.
 #[derive(Iden, Clone, Copy)]
@@ -135,7 +137,7 @@ fn page_entities_statement(
     (aliased, statement)
 }
 
-/// How each group of rows is assembled into its Entity.
+/// How each batch of rows is assembled into its Entities.
 struct EntityAssembly {
     /// The statement the rows were read by.
     statement: RowStatement,
@@ -146,18 +148,25 @@ struct EntityAssembly {
 }
 
 impl EntityAssembly {
-    /// The Entity `group`, the rows of one head, reads back as, or the
-    /// Entity named unreadable, its rows read through the stream's `readers`.
-    /// When the dictionaries' memory does not name every key of the group,
-    /// the `rest` of the page is read out before they read through their pool.
+    /// The Entities `batch`, the rows of whole Entities, reads back as, in the
+    /// order of their heads, one that does not read back named unreadable in
+    /// its place, the rows read through the stream's `readers`. When the
+    /// dictionaries' memory does not name every key of the batch, the `rest`
+    /// of the page is read out before they read through their pool.
     ///
     /// # Errors
     ///
     /// Returns [`ContextStoreError`] when the rows' columns are not those of
     /// the statement, a head's key or identifier does not read back, the rest
-    /// of the read fails, or a dictionary lookup fails.
-    async fn entity(&self, group: &[PgRow], readers: &mut StreamReaders, rest: &mut UnreadRows) -> Result<StoredEntry<RetrievedEntity>, ContextStoreError> {
-        let gathered = GatheredEntities::of_joined(group, self.statement.instance_times(), &mut readers.heads, &mut readers.attribute_rows)?;
+    /// of the read fails, a dictionary lookup fails, or the rows assemble into
+    /// another number of Entities than they are of.
+    async fn entities(
+        &self,
+        batch: &RowBatch<PgRow>,
+        readers: &mut StreamReaders,
+        rest: &mut UnreadRows,
+    ) -> Result<VecDeque<StoredEntry<RetrievedEntity>>, ContextStoreError> {
+        let gathered = GatheredEntities::of_joined(batch.rows(), self.statement.instance_times(), &mut readers.heads, &mut readers.attribute_rows)?;
         let names = names_releasing::<ContextStoreError, _>(
             &gathered.held_keys(),
             self.attribute_names.as_ref(),
@@ -165,15 +174,23 @@ impl EntityAssembly {
             rest.release(),
         )
         .await?;
-        let entity = gathered.assemble(&names).into_iter().next().ok_or(StoreInvariant::GroupWithoutHead)?;
-        Ok(stored_entry(entity.map(|versioned| versioned.retrieved)))
+        let entities: VecDeque<_> = gathered
+            .assemble(&names)
+            .into_iter()
+            .map(|entity| stored_entry(entity.map(|versioned| versioned.retrieved)))
+            .collect();
+        if entities.len() == batch.entities() {
+            Ok(entities)
+        } else {
+            Err(StoreInvariant::BatchEntities.into())
+        }
     }
 }
 
 /// The readers of a page statement's result, its columns checked at its first
-/// row and every later row read by position, whichever group the row is in.
+/// row and every later row read by position, whichever batch the row is in.
 struct StreamReaders {
-    /// The head columns, which the grouping reads each row's key from.
+    /// The head columns, which the batching reads each row's key from.
     heads: ContractReader<EntityHead>,
     /// The `current_attributes` columns.
     attribute_rows: ContractReader<RowColumn>,
@@ -183,7 +200,7 @@ struct StreamReaders {
 }
 
 impl StreamReaders {
-    /// The readers of one page statement's result, which the grouping that
+    /// The readers of one page statement's result, which the batching that
     /// owns the result holds.
     const fn for_one_result() -> StreamReaders {
         StreamReaders {
@@ -215,23 +232,23 @@ impl KeptRows {
     }
 }
 
-/// The rows of a page statement being grouped by the Entity they belong to.
-struct Grouping {
+/// The rows of a page statement being gathered into batches of whole Entities.
+struct Batching {
     /// The rows not yet read.
     rows: UnreadRows,
     /// Which of the rows the page keeps.
     kept: KeptRows,
     /// The readers of every row of the result.
     readers: StreamReaders,
-    /// How each group is assembled.
+    /// How each batch is assembled.
     assembly: EntityAssembly,
-    /// The rows of the Entity being read.
-    group: Vec<PgRow>,
-    /// The key of the Entity being read.
-    key: Option<EntityKey>,
+    /// The Entities of the last batch not yet handed over.
+    assembled: VecDeque<StoredEntry<RetrievedEntity>>,
+    /// The first row of the next batch, read to tell where the last one ends.
+    ahead: Option<(EntityKey, PgRow)>,
 }
 
-impl Grouping {
+impl Batching {
     /// Whether the page keeps the Entity `row` belongs to.
     ///
     /// # Errors
@@ -247,34 +264,62 @@ impl Grouping {
         })
     }
 
-    /// The next Entity of the page, with what is left of the grouping, or
+    /// The next row of an Entity the page keeps with the Entity's key, or
     /// `None` once every row has been read.
     ///
     /// # Errors
     ///
-    /// Returns [`ContextStoreError`] when the read fails or an Entity's rows
-    /// cannot be assembled.
-    async fn next(mut self) -> Result<Option<(StoredEntry<RetrievedEntity>, Grouping)>, ContextStoreError> {
+    /// Returns [`ContextStoreError`] when the read fails or the row does not
+    /// carry its head's key or position where its reader reads it.
+    async fn next_row(&mut self) -> Result<Option<(EntityKey, PgRow)>, ContextStoreError> {
         while let Some(row) = self.rows.next().await? {
-            if !self.keeps(&row)? {
-                continue;
+            if self.keeps(&row)? {
+                let key = stored_entity_key(self.readers.heads.cells(&row).map_err(StoreInvariant::from)?.entity_key()?)?;
+                return Ok(Some((key, row)));
             }
-            let key = stored_entity_key(self.readers.heads.cells(&row).map_err(StoreInvariant::from)?.entity_key()?)?;
-            if self.key.is_some_and(|current| current != key) {
-                let group = replace(&mut self.group, vec![row]);
-                self.key = Some(key);
-                let entity = self.assembly.entity(&group, &mut self.readers, &mut self.rows).await?;
-                return Ok(Some((entity, self)));
+        }
+        Ok(None)
+    }
+
+    /// The next batch of rows, without a row once every row has been read.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContextStoreError`] as [`Batching::next_row`] does, or when a
+    /// value of a row cannot be reached.
+    async fn next_batch(&mut self) -> Result<RowBatch<PgRow>, ContextStoreError> {
+        let mut batch = RowBatch::new();
+        if let Some((key, row)) = self.ahead.take() {
+            let bytes = row_bytes(&row)?;
+            batch.push(key, row, bytes);
+        }
+        while let Some((key, row)) = self.next_row().await? {
+            if !batch.admits(key) {
+                self.ahead = Some((key, row));
+                break;
             }
-            self.key = Some(key);
-            self.group.push(row);
+            let bytes = row_bytes(&row)?;
+            batch.push(key, row, bytes);
         }
-        if self.group.is_empty() {
-            return Ok(None);
+        Ok(batch)
+    }
+
+    /// The next Entity of the page, with what is left of the page, or `None`
+    /// once every Entity has been handed over.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ContextStoreError`] when the read fails or a batch cannot be
+    /// assembled.
+    async fn next(mut self) -> Result<Option<(StoredEntry<RetrievedEntity>, Batching)>, ContextStoreError> {
+        if self.assembled.is_empty() {
+            let batch = self.next_batch().await?;
+            if batch.entities() == 0 {
+                return Ok(None);
+            }
+            self.assembled = self.assembly.entities(&batch, &mut self.readers, &mut self.rows).await?;
         }
-        let group = take(&mut self.group);
-        let entity = self.assembly.entity(&group, &mut self.readers, &mut self.rows).await?;
-        Ok(Some((entity, self)))
+        Ok(self.assembled.pop_front().map(|entity| (entity, self)))
     }
 }
 
@@ -285,7 +330,8 @@ impl EntityRepository {
     /// system times read as `instance_times` asks. An Entity whose rows do
     /// not read back is named unreadable in its place.
     ///
-    /// The read holds its connection until its last row has been handed over;
+    /// The read holds its connection until its last row has been read, which
+    /// for a page within one batch is before its first Entity is handed over;
     /// a stream dropped before that closes the connection.
     ///
     /// # Errors
@@ -330,7 +376,7 @@ impl EntityRepository {
         statement: RowStatement,
         kept: KeptRows,
     ) -> impl Stream<Item = Result<StoredEntry<RetrievedEntity>, ContextStoreError>> + Send + 'static {
-        let grouping = Grouping {
+        let batching = Batching {
             rows: UnreadRows::Arriving(rows),
             kept,
             readers: StreamReaders::for_one_result(),
@@ -339,10 +385,10 @@ impl EntityRepository {
                 attribute_names: Arc::clone(&self.attribute_names),
                 entity_type_names: Arc::clone(&self.entity_type_names),
             },
-            group: Vec::new(),
-            key: None,
+            assembled: VecDeque::new(),
+            ahead: None,
         };
-        try_unfold(grouping, Grouping::next)
+        try_unfold(batching, Batching::next)
     }
 }
 

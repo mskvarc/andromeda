@@ -5,7 +5,8 @@
 //! count, and then the stored states of the heads its caller keeps, handed
 //! over one Entity at a time in the order of the heads. A caller that drops
 //! the lookahead head or a head another page already holds reads no row of
-//! it, and a caller that stops part way reads no row past where it stopped.
+//! it, and a caller that stops part way has no row read past those the store
+//! had read ahead by then.
 
 use crate::{
     error::EntityError,
