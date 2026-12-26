@@ -126,6 +126,7 @@ async fn read_then_write(source: &MockServer, registration: &ContextSourceRegist
     service
         .forward_write(ForwardWrite {
             registration,
+            beside: &[],
             url: Ok(read_url(source)),
             method: reqwest::Method::DELETE,
             payload: WritePayload::Empty(&context),

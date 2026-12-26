@@ -285,6 +285,7 @@ impl FederationService {
                 let outcome = self
                     .forward_write(ForwardWrite {
                         registration: csr,
+                        beside: &[],
                         url,
                         method: reqwest::Method::POST,
                         payload,

@@ -228,6 +228,7 @@ impl FederationService {
                     named: None,
                     answers: None,
                     silent: None,
+                    beside: &[],
                 },
             )
             .await;

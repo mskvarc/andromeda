@@ -192,7 +192,7 @@ pub(crate) fn created_remotely(forwarded: &[BatchForwardedResult]) -> impl Itera
         | ForwardedWriteOutcome::LoopDetected
         | ForwardedWriteOutcome::NotAdvertised
         | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised
-        | ForwardedWriteOutcome::PurgeQueryNotAdvertised => None,
+        | ForwardedWriteOutcome::PurgeNotSupported(_) => None,
     })
 }
 

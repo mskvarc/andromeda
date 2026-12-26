@@ -83,9 +83,12 @@ pub fn forwarded_write_problem(registration_id: &Identifier, outcome: &Forwarded
             ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
             ForwardedWriteFailure::UpsertFollowUpNotAdvertised { registration: registration_id },
         ),
-        ForwardedWriteOutcome::PurgeQueryNotAdvertised => (
+        ForwardedWriteOutcome::PurgeNotSupported(obstacle) => (
             ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
-            ForwardedWriteFailure::PurgeQueryNotAdvertised { registration: registration_id },
+            ForwardedWriteFailure::PurgeNotSupported {
+                registration: registration_id,
+                obstacle: *obstacle,
+            },
         ),
     };
     Some(BatchProblemDetail {
@@ -120,6 +123,7 @@ mod tests {
         answer_body::AnswerBody,
         federation_invariant::FederationInvariant,
         outcome::{ForwardedWriteOutcome, TransportFailure},
+        purge::obstacle::PurgeObstacle,
     };
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, uri::Uri};
     use andromeda_ngsi_ld_problem_details::{batch_operation::BatchErrorKind, error_type::NgsiLdErrorType, problem_detail::ProblemClassification};
@@ -234,7 +238,7 @@ mod tests {
                 ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
             ),
             (
-                ForwardedWriteOutcome::PurgeQueryNotAdvertised,
+                ForwardedWriteOutcome::PurgeNotSupported(PurgeObstacle::QueryNotAdvertised),
                 ProblemClassification::Category(NgsiLdErrorType::OperationNotSupported),
             ),
         ] {

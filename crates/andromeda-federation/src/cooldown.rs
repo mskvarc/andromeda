@@ -136,6 +136,32 @@ impl CooldownRegistry {
         self.remaining(registration).map(|remaining| TransportFailure::CoolingDown { remaining })
     }
 
+    /// The failure a request for `registration` and those of `beside` is answered with while
+    /// any of them is held back.
+    pub(crate) fn holding_back_any(&self, registration: &ContextSourceRegistration, beside: &[&ContextSourceRegistration]) -> Option<TransportFailure> {
+        let mut others = beside.iter().copied();
+        self.holding_back(registration).or_else(|| others.find_map(|other| self.holding_back(other)))
+    }
+
+    /// Those of `registration` and `beside` that aren't held back, for a request that would be
+    /// the same for each: it is made for these alone.
+    ///
+    /// # Errors
+    ///
+    /// Returns the failure `registration` is answered with where every one is held back.
+    pub(crate) fn contactable<'r>(
+        &self,
+        registration: &'r ContextSourceRegistration,
+        beside: &[&'r ContextSourceRegistration],
+    ) -> Result<(&'r ContextSourceRegistration, Vec<&'r ContextSourceRegistration>), TransportFailure> {
+        let mut others = beside.iter().copied().filter(|other| self.holding_back(other).is_none());
+        let first = match self.holding_back(registration) {
+            None => registration,
+            Some(failure) => others.next().ok_or(failure)?,
+        };
+        Ok((first, others.collect()))
+    }
+
     /// Open or advance the window of `key` for a failure of `registration`.
     fn arm<K: Eq + Hash + Clone>(&self, windows: &DashMap<K, FailureWindow>, key: &K, registration: &ContextSourceRegistration) {
         let now = Instant::now();

@@ -75,7 +75,7 @@ mod tests {
     use crate::{
         expanded_constraints::ExpandedConstraints,
         fixed_registration_store::{offline_service, service_holding_entity_of},
-        purge_report::{SelectedEntity, covered_entities, reported_ids},
+        purge::report::{SelectedEntity, covered_entities, reported_ids},
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_jsonld::context_spec::ContextSpec;

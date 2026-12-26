@@ -265,7 +265,7 @@ impl FederationService {
     /// 1.1: a node's context applies to that node), else under the context
     /// the answer is spelled in, its members read as the core terms that
     /// context says they stand for.
-    async fn received_state(&self, expansion: &EntityExpansion<'_>, contextual: &mut ContextualEntity) -> Result<ReceivedState, EntityReading> {
+    pub(crate) async fn received_state(&self, expansion: &EntityExpansion<'_>, contextual: &mut ContextualEntity) -> Result<ReceivedState, EntityReading> {
         match contextual.context.take() {
             None => {
                 let entity = contextual.entity(expansion.context().reading()).map_err(EntityReading::Undecodable)?;

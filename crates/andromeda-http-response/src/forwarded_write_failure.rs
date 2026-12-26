@@ -1,6 +1,6 @@
 //! The detail text of a forwarded write that failed without a problem document of its own (clause 6.3.17).
 
-use andromeda_federation::{outcome::TransportFailure, remote_answer::RemoteAnswer};
+use andromeda_federation::{outcome::TransportFailure, purge::obstacle::PurgeObstacle, remote_answer::RemoteAnswer};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use thiserror::Error;
 
@@ -31,10 +31,12 @@ pub(crate) enum ForwardedWriteFailure<'a> {
         /// The registration that lacks the update operation.
         registration: &'a Identifier,
     },
-    /// A purge needs a query to tell its entities by, and the registration advertises none.
-    #[error("registration {registration} has an idPattern beside the one of the request and advertises no query to tell the entities both match")]
-    PurgeQueryNotAdvertised {
-        /// The registration that lacks a query operation.
+    /// The purge a registration offers can't be carried out under it.
+    #[error("not purged under registration {registration}: {obstacle}")]
+    PurgeNotSupported {
+        /// The registration.
         registration: &'a Identifier,
+        /// What keeps the purge from being sent.
+        obstacle: PurgeObstacle,
     },
 }

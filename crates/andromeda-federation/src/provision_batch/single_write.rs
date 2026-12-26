@@ -78,6 +78,7 @@ impl FederationService {
         let outcome = self
             .forward_write(ForwardWrite {
                 registration: csr,
+                beside: &[],
                 url,
                 method,
                 payload: entity_payload(body.as_deref(), entity.context.spec(), request.operation),
@@ -99,6 +100,7 @@ impl FederationService {
         let SingleWriteRequest { url, method, body } = single_write_request(follow_up, csr.access.endpoint.url(), entity);
         self.forward_write(ForwardWrite {
             registration: csr,
+            beside: &[],
             url,
             method,
             payload: entity_payload(body.as_deref(), entity.context.spec(), request.operation),

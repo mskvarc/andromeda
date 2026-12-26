@@ -111,6 +111,7 @@ impl FederationService {
             named: None,
             answers: None,
             silent: None,
+            beside: &[],
         };
         let answers = self.fan_out_read(targets, discovery_answer, conditions).await;
         answers.into_iter().filter_map(|answer| answer.entry).collect()

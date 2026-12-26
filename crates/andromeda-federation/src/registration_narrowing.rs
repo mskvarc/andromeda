@@ -11,17 +11,9 @@ use crate::{
     FederationService,
     error::FederationError,
     forwarded_names::ForwardedNames,
-    forwarded_parameter::ForwardedParameter,
-    forwarded_query::{
-        ForwardedQuery,
-        block_queries::BlockQueries,
-        client_purge::ClientPurge,
-        client_query::ClientQuery,
-        dataset_ids::dataset_ids_parameter,
-        purge_selection::PurgeSelection,
-        registration_purges::RegistrationPurges,
-    },
+    forwarded_query::{ForwardedQuery, block_queries::BlockQueries, client_purge::ClientPurge, client_query::ClientQuery, purge_selection::PurgeSelection},
     forwarding_context::BodyPresence,
+    purge::{manner::PurgeManner, source_purge::SourcePurge},
     read_fan_out::{ForwardedRead, expand_registration_targets},
     registration_payload::forwarding_decision,
     source_paging::{SourcePage, TemporalAnswer},
@@ -29,9 +21,9 @@ use crate::{
     term_resolver::TermResolver,
 };
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, dataset_overlap::DatasetOverlap};
+use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use typed_builder::TypedBuilder;
-use url::{Url, form_urlencoded};
+use url::Url;
 
 /// What one forwarded read narrows for every registration it contacts.
 #[derive(TypedBuilder)]
@@ -180,33 +172,29 @@ impl FederationService {
     /// Returns the failure to decide the registration's forwarding context and the
     /// failures of [`PurgeSelection::of_registration`] and
     /// [`ForwardedNames::query_string`].
-    pub(crate) async fn purges(
+    pub(crate) async fn purges<'c>(
         &self,
-        registration: &ContextSourceRegistration,
+        registration: &'c ContextSourceRegistration,
         client: ClientQuery<'_>,
         purge: &ClientPurge<'_>,
         inbound: &ContextSpec,
         resolver: &TermResolver<'_>,
         rest: &str,
-    ) -> Result<RegistrationPurges, FederationError> {
+    ) -> Result<Vec<SourcePurge<'c>>, FederationError> {
         let datasets = registration.coverage.dataset_overlap(client.dataset_ids());
         // A purge without the `datasetId`s it was given deletes every instance.
         if !datasets.matches() || !registration.coverage.information.iter().any(|block| purge.takes_from(block)) {
-            return Ok(RegistrationPurges::default());
+            return Ok(Vec::new());
         }
         let decision = forwarding_decision(registration, inbound, BodyPresence::Absent)?;
         let naming = decision.context.naming(inbound);
         let names = ForwardedNames::prepare(&self.engine, resolver, &naming, decision.context.rewording()).await?;
         let selections = PurgeSelection::of_registration(client, purge, registration, &names).await?;
-        let mut rest = form_urlencoded::Serializer::new(names.query_string(rest).await?);
-        let dataset_ids = match datasets {
-            DatasetOverlap::Requested(_) | DatasetOverlap::Both { .. } => dataset_ids_parameter(datasets),
-            // A purge that names no `datasetId` deletes whole attributes (clause 5.6.21).
-            DatasetOverlap::Unnamed | DatasetOverlap::Listed(_) => None,
-        };
-        if let Some(dataset_ids) = dataset_ids {
-            rest.append_pair(&ForwardedParameter::DatasetId.to_string(), &dataset_ids);
-        }
-        Ok(RegistrationPurges::new(selections, rest.finish()))
+        let manner = PurgeManner::of(registration, names.query_string(rest).await?, datasets)?;
+        // clone: each purge writes the parameters itself
+        let purges = selections
+            .into_iter()
+            .map(|selection| SourcePurge::new(registration, selection, manner.clone()));
+        Ok(purges.collect())
     }
 }

@@ -172,6 +172,7 @@ impl FederationService {
             named: None,
             answers: None,
             silent: None,
+            beside: &[],
         };
         let asked = paging.temporal_answer().shape(client);
         let mut linked = LinkedPages::default();
@@ -340,5 +341,6 @@ pub(crate) const fn retrieve_conditions(request: ForwardRetrieveRequest<'_>, ref
         named: None,
         answers: None,
         silent: None,
+        beside: &[],
     }
 }

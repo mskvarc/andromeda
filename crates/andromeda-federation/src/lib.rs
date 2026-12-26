@@ -31,6 +31,9 @@ pub mod attribute_coverage;
 mod block_answer_forwarding_tests;
 /// Cached forwarded GET responses (clause 6.3.17).
 pub mod cache;
+/// Several purges at one source that delete what the client's filters read.
+#[cfg(test)]
+mod contended_purge_forwarding_tests;
 /// Cooldown windows after failed forwarded requests, by endpoint and by registration (Table 5.2.34-1).
 pub mod cooldown;
 /// A failed read's cooldown, seen by the write that follows it.
@@ -183,10 +186,8 @@ mod provision_plan_fence_tests;
 mod provision_plan_selector_tests;
 /// Purge forwarding.
 pub mod provision_purge;
-/// The order the purges of one client request are sent in.
-pub mod purge_query;
-pub mod purge_report;
-mod purge_turns;
+/// Which purges the sources of one client purge are sent, and in which order.
+pub mod purge;
 /// Why a forwarded entity query produced no answer.
 pub mod query_forwarding_error;
 /// Purge and EntityMap creation select their registrations as a read does.

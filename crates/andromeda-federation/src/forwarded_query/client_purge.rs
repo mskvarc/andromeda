@@ -10,6 +10,16 @@ use iri_rs::IriBuf;
 /// The member a Scope query reads (clause 4.19).
 const SCOPE: &str = "scope";
 
+/// What the filters ask of the attributes a purge deletes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum FilteredBy {
+    /// That one of them is there, as `attrs` does. An entity is found as long as it has one
+    /// another purge is to delete.
+    Presence,
+    /// More than that, so an entity isn't found without one of them.
+    Condition,
+}
+
 /// What a client's purge deletes of each entity it selects, and what its filters read to
 /// select them. Its names are expanded against the request context alone, so what it
 /// deletes at a source is known before the context of that source is.
@@ -20,6 +30,8 @@ pub(crate) struct ClientPurge<'a> {
     listed: Vec<IriBuf>,
     /// The IRIs of the attributes the filters read, each once.
     filtered: Vec<AttributeName>,
+    /// Those among them the filters ask more of than to be there.
+    conditions: Vec<AttributeName>,
 }
 
 impl<'a> ClientPurge<'a> {
@@ -38,7 +50,7 @@ impl<'a> ClientPurge<'a> {
         for name in named_by(mode) {
             listed.push(resolver.expand_attr(name.as_str()).await?);
         }
-        let mut terms: Vec<&str> = query.attrs.iter().flatten().map(AttributeName::as_str).collect();
+        let mut terms: Vec<&str> = Vec::new();
         terms.extend(query.q.iter().flat_map(referenced_attributes).map(AttributeName::as_str));
         terms.extend(
             query
@@ -48,19 +60,29 @@ impl<'a> ClientPurge<'a> {
                 .map(|geo| geo.geoproperty.as_ref().map_or(DEFAULT_GEOPROPERTY, AttributeName::as_str)),
         );
         terms.extend(query.scope_q.iter().map(|_| SCOPE));
-        let mut filtered = Vec::with_capacity(terms.len());
-        for term in terms.into_iter().filter(|term| !TimeProp::names(term)) {
-            let name = forwarded_name(resolver.expand_attr(term).await?.as_str())?;
+        let conditions = expanded(terms, resolver).await?;
+        let mut filtered = conditions.clone(); // clone: the names asked for by `attrs` are added to them
+        for name in expanded(query.attrs.iter().flatten().map(AttributeName::as_str), resolver).await? {
             if !filtered.contains(&name) {
                 filtered.push(name);
             }
         }
-        Ok(ClientPurge { mode, listed, filtered })
+        Ok(ClientPurge {
+            mode,
+            listed,
+            filtered,
+            conditions,
+        })
     }
 
     /// What the client asked for.
     pub(super) const fn mode(&self) -> &'a PurgeMode {
         self.mode
+    }
+
+    /// The attributes the mode lists, as the client wrote them, each beside its IRI.
+    pub(super) fn listed(&self) -> impl Iterator<Item = (&'a AttributeName, &IriBuf)> {
+        named_by(self.mode).iter().zip(&self.listed)
     }
 
     /// Whether the attribute `iri` goes by itself. None does where the entity goes whole.
@@ -87,14 +109,35 @@ impl<'a> ClientPurge<'a> {
         }
     }
 
+    /// What the filters ask of the attribute `name`, one they read.
+    pub(super) fn filters_by(&self, name: &AttributeName) -> FilteredBy {
+        if self.conditions.contains(name) {
+            FilteredBy::Condition
+        } else {
+            FilteredBy::Presence
+        }
+    }
+
     /// The attributes that go by themselves and that the filters read.
     pub(super) fn filtered(&self) -> impl Iterator<Item = &AttributeName> {
         self.filtered.iter().filter(|name| self.deletes(name.as_str()))
     }
 }
 
+/// The IRIs of `terms`, each once, without the system Attributes.
+async fn expanded<'t>(terms: impl IntoIterator<Item = &'t str>, resolver: &TermResolver<'_>) -> Result<Vec<AttributeName>, FederationError> {
+    let mut names = Vec::new();
+    for term in terms.into_iter().filter(|term| !TimeProp::names(term)) {
+        let name = forwarded_name(resolver.expand_attr(term).await?.as_str())?;
+        if !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
 /// The attributes `mode` lists.
-pub(super) fn named_by(mode: &PurgeMode) -> &[AttributeName] {
+fn named_by(mode: &PurgeMode) -> &[AttributeName] {
     match mode {
         PurgeMode::DeleteEntities => &[],
         PurgeMode::Drop { attributes, .. } | PurgeMode::Keep { attributes, .. } => attributes,
