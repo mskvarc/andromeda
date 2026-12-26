@@ -35,6 +35,7 @@ pub fn classify_parameter_error(error: &ParameterError) -> ClassifiedReport {
         | ParameterError::OrderGeometryCollection
         | ParameterError::DropKeepExclusive
         | ParameterError::DatasetIdWithDeleteAll
+        | ParameterError::DatasetScopeWithoutAttributes
         | ParameterError::GeometryPropertyWithoutGeoJson(_)
         | ParameterError::Projection(_)
         | ParameterError::LimitZeroWithoutCount

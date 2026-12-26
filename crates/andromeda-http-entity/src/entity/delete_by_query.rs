@@ -37,11 +37,15 @@ use andromeda_jsonld::{
     context_spec::ContextSpec,
     user_context_admission::{SubmittedContext, admit_user_context},
 };
+use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_problem_details::{batch_operation::BatchEntityError, error_type::NgsiLdErrorType};
 use andromeda_ngsi_ld_query::{entity_selection::ConsideredEntities, page_window::PageWindow, projection::purge::DatasetPurgeScope};
-use andromeda_ngsi_ld_request::query::entity::{
-    parameters::EntityQueryParameters,
-    purge::{PurgeEntitiesParameters, PurgeSelection},
+use andromeda_ngsi_ld_request::{
+    error::ParameterError,
+    query::entity::{
+        parameters::EntityQueryParameters,
+        purge::{PurgeEntitiesParameters, PurgeSelection},
+    },
 };
 use axum::{Extension, http::Uri as RequestUri};
 use std::{collections::HashSet, slice};
@@ -72,6 +76,23 @@ fn purge_dataset_scope(
         return Err(ProblemResponse::classified(report, uri.clone()));
     }
     Ok(scope)
+}
+
+/// What a purge removes of each entity it selects: the attributes `drop` names, all but
+/// those `keep` names, or the entity itself (clause 5.6.21.4).
+///
+/// # Errors
+///
+/// Returns [`ParameterError::DatasetScopeWithoutAttributes`] for a `dataset` scope with
+/// neither list. It narrows the purge of attributes, so deleting whole entities instead
+/// would remove more than the request names.
+fn purge_mode(drop: Option<Vec<AttributeName>>, keep: Option<Vec<AttributeName>>, dataset: DatasetPurgeScope) -> Result<PurgeMode, ParameterError> {
+    match (drop, keep) {
+        (Some(attributes), _) => Ok(PurgeMode::Drop { attributes, dataset }),
+        (None, Some(attributes)) => Ok(PurgeMode::Keep { attributes, dataset }),
+        (None, None) if dataset.is_unfiltered() => Ok(PurgeMode::DeleteEntities),
+        (None, None) => Err(ParameterError::DatasetScopeWithoutAttributes),
+    }
 }
 
 /// Fold the forwarded purges into the clause 5.2.16 result: every failed purge
@@ -210,12 +231,7 @@ pub(crate) async fn delete_by_query(
     // off, `datasetId`/`deleteAll` are refused and the standard whole-attribute
     // Purge (clause 5.6.21) is unchanged.
     let dataset = purge_dataset_scope(&query, delete_all, enabled, &uri)?;
-
-    let purge_mode = match (drop, keep) {
-        (Some(attributes), _) => PurgeMode::Drop { attributes, dataset },
-        (None, Some(attributes)) => PurgeMode::Keep { attributes, dataset },
-        (None, None) => PurgeMode::DeleteEntities,
-    };
+    let purge_mode = purge_mode(drop, keep, dataset).with_entity_instance(&uri)?;
 
     let compiled = state
         .entity_query
@@ -292,16 +308,40 @@ mod tests {
     use crate::entity::{
         BatchOperationResult,
         ForwardedPurgeResult,
-        delete_by_query::{lone_source_failure, merge_forwarded_purges},
+        PurgeMode,
+        delete_by_query::{lone_source_failure, merge_forwarded_purges, purge_mode},
     };
     use andromeda_federation::{
         answer_body::AnswerBody,
         error::FederationError,
         outcome::{ForwardedWriteOutcome, ForwardedWriteResult},
     };
-    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+    use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
     use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
     use andromeda_ngsi_ld_problem_details::{batch_operation::BatchEntityError, error_type::NgsiLdErrorType};
+    use andromeda_ngsi_ld_query::{dataset_selector::DatasetSelector, projection::purge::DatasetPurgeScope};
+    use andromeda_ngsi_ld_request::error::ParameterError;
+
+    /// A scope that names instances never deletes whole entities, which only a purge with
+    /// neither a list of attributes nor a scope does.
+    #[test]
+    fn a_dataset_scope_needs_the_attributes_it_narrows() {
+        let speed = || Some(vec!["speed".parse::<AttributeName>().expect("a valid attribute name")]);
+        let named = |selector: &str| DatasetPurgeScope::Named(vec![selector.parse::<DatasetSelector>().expect("a valid datasetId")]);
+        for dataset in [named("urn:ngsi-ld:Dataset:1"), named("@none"), DatasetPurgeScope::All] {
+            let refused = purge_mode(None, None, dataset.clone());
+            assert!(
+                matches!(refused, Err(ParameterError::DatasetScopeWithoutAttributes)),
+                "{dataset:?}: {refused:?}"
+            );
+            let dropped = purge_mode(speed(), None, dataset.clone()).expect("the attributes to drop are named");
+            assert!(matches!(&dropped, PurgeMode::Drop { dataset: scope, .. } if *scope == dataset), "{dropped:?}");
+            let kept = purge_mode(None, speed(), dataset.clone()).expect("the attributes to keep are named");
+            assert!(matches!(&kept, PurgeMode::Keep { dataset: scope, .. } if *scope == dataset), "{kept:?}");
+        }
+        let whole = purge_mode(None, None, DatasetPurgeScope::Unfiltered).expect("the standard purge");
+        assert!(matches!(whole, PurgeMode::DeleteEntities), "{whole:?}");
+    }
 
     fn purge(registration: &str, status: u16) -> ForwardedPurgeResult {
         let body = AnswerBody::Absent;

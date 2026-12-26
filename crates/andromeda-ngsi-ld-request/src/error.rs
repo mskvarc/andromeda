@@ -59,6 +59,14 @@ pub enum ParameterError {
     /// `BadRequestData`.
     #[error("datasetId and deleteAll parameters are mutually exclusive")]
     DatasetIdWithDeleteAll,
+    /// `datasetId` or `deleteAll` was provided on an entity purge with neither
+    /// `drop` nor `keep`.
+    ///
+    /// Both say which instances of the purged attributes go, and a purge of
+    /// whole entities purges no attribute by itself. Reported as
+    /// `BadRequestData`.
+    #[error("datasetId and deleteAll are only allowed together with drop or keep")]
+    DatasetScopeWithoutAttributes,
     /// The request combined clause 4.21 selectors that shape the same
     /// projection.
     #[error(transparent)]
