@@ -83,10 +83,11 @@ impl TemporalQueryParameters {
 mod tests {
     use crate::query::temporal::TemporalQueryParameters;
     use andromeda_ngsi_ld_query::temporal::emptied_entity::EmptiedEntity;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     fn query(raw: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(raw).expect("a valid temporal query")
+        form::from_str(raw).expect("a valid temporal query")
     }
 
     /// Clause 5.7.4.4: "If no values filter query is provided, then S5 is

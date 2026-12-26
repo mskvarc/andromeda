@@ -41,8 +41,8 @@ typed-builder = "0.24.1"
 [dev-dependencies]
 allocation-counter = "0.8.1"
 andromeda-architecture-checks.workspace = true
+pct = { version = "5.1.0", features = ["serde"] }
 pretty_assertions = "1.4.1"
-serde_urlencoded = "0.7.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
 tokio = { version = "1.55.0", features = ["macros", "rt"] }
 url = "2.5.9"

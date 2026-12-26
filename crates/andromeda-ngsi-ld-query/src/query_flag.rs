@@ -51,6 +51,7 @@ pub fn deserialize_flag<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bo
 #[cfg(test)]
 mod tests {
     use crate::query_flag::{NotAFlag, deserialize_flag, deserialize_optional_flag, parse_flag};
+    use pct::form;
     use serde::Deserialize;
 
     #[derive(Debug, Deserialize)]
@@ -68,7 +69,7 @@ mod tests {
             ("local=false", Some(false), false),
             ("", None, false),
         ] {
-            let read = serde_urlencoded::from_str::<Carrier>(query).expect(query);
+            let read = form::from_str::<Carrier>(query).expect(query);
             pretty_assertions::assert_eq!((read.local, read.details), (local, details), "{query}");
         }
     }
@@ -78,7 +79,7 @@ mod tests {
         for written in ["yes", "True", "1", ""] {
             pretty_assertions::assert_eq!(parse_flag(written), Err(NotAFlag), "{written}");
         }
-        let refusal = serde_urlencoded::from_str::<Carrier>("local=yes").expect_err("not a Boolean");
+        let refusal = form::from_str::<Carrier>("local=yes").expect_err("not a Boolean");
         pretty_assertions::assert_eq!(refusal.to_string(), "not true or false");
     }
 }

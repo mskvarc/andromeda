@@ -49,11 +49,12 @@ mod tests {
         registration_retrieval::RegistrationRetrieveParams,
     };
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     #[test]
     fn options_sys_attrs_is_read() {
-        let params: RegistrationRetrieveParams = serde_urlencoded::from_str("options=sysAttrs").expect("parses");
+        let params: RegistrationRetrieveParams = form::from_str("options=sysAttrs").expect("parses");
         assert_eq!(params.parse_options().expect("a supported options value").sys_attrs, SysAttrsInclusion::Include);
     }
 
@@ -63,9 +64,7 @@ mod tests {
     #[test]
     fn lang_is_unknown() {
         for query in ["lang=en", "lang=*", "options=sysAttrs&lang=en"] {
-            let message = serde_urlencoded::from_str::<RegistrationRetrieveParams>(query)
-                .expect_err("refused")
-                .to_string();
+            let message = form::from_str::<RegistrationRetrieveParams>(query).expect_err("refused").to_string();
             assert!(message.contains("unknown field"), "{query}: {message}");
         }
         assert!(!RegistrationRetrieveParams::defines(QueryParameter::Lang));
@@ -77,9 +76,7 @@ mod tests {
     #[test]
     fn pick_and_omit_are_unknown() {
         for query in ["pick=id", "omit=endpoint", "pick=id,endpoint&omit=type"] {
-            let message = serde_urlencoded::from_str::<RegistrationRetrieveParams>(query)
-                .expect_err("refused")
-                .to_string();
+            let message = form::from_str::<RegistrationRetrieveParams>(query).expect_err("refused").to_string();
             assert!(message.contains("unknown field"), "{query}: {message}");
         }
         assert!(!RegistrationRetrieveParams::defines(QueryParameter::Pick));
@@ -107,9 +104,7 @@ mod tests {
             "offset=1",
             "cursor=abc",
         ] {
-            let message = serde_urlencoded::from_str::<RegistrationRetrieveParams>(query)
-                .expect_err("refused")
-                .to_string();
+            let message = form::from_str::<RegistrationRetrieveParams>(query).expect_err("refused").to_string();
             assert!(message.contains("unknown field"), "{query}: {message}");
         }
     }
@@ -117,7 +112,7 @@ mod tests {
     /// `count` belongs to a listing (clause 6.3.13), not to one registration.
     #[test]
     fn options_count_is_refused() {
-        let params: RegistrationRetrieveParams = serde_urlencoded::from_str("options=count").expect("parses");
+        let params: RegistrationRetrieveParams = form::from_str("options=count").expect("parses");
         assert!(params.parse_options().is_err());
     }
 }

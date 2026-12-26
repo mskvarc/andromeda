@@ -7,7 +7,7 @@ use ngsi_ld::{
     client::{ClientError, ReqwestError},
     model::{Context, ContextEntry, ContextId},
 };
-use percent_encoding::percent_decode_str;
+use pct::decode_lenient;
 use url::Url;
 
 /// Why a context could not be stored or named.
@@ -97,7 +97,7 @@ impl HostedContext {
         let id = url
             .path_segments()
             .and_then(Iterator::last)
-            .and_then(|segment| percent_decode_str(segment).decode_utf8().ok())
+            .and_then(|segment| decode_lenient(segment).into_utf8().ok())
             .and_then(|segment| segment.parse::<ContextId>().ok())
             .ok_or_else(|| HostedContextError::NotStored(url.clone()))?;
         // The listing keeps its URLs; the stored context owns its own copy.

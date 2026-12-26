@@ -10,6 +10,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, instance_identity::InstanceIdentity};
 use andromeda_ngsi_ld_model::temporal::temporal_document::TemporalDocument;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
 use std::sync::Arc;
@@ -99,7 +100,7 @@ async fn versions_are_looked_for_where_the_part_here_may_lack_one() {
         ("lastN=2", speed(Some("urn:i:1"), 8), 0, true),
         ("", speed(Some("urn:i:1"), 8), 0, true),
     ] {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(raw).expect("a valid temporal query");
         let broker = Arc::new(StubBroker::new([]).holding_versions(vec![held(0, "urn:i:1", 20)]));
         let mut answer = part(vec![answer]).await;
         let service = service_over(Arc::clone(&broker), None);

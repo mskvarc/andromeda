@@ -7,8 +7,8 @@
 //! Every value is then held to the text the broker can hold, so a value no
 //! store statement could carry is refused by name as well, on every operation.
 //!
-//! A value that fails is named on the failure path alone. A decoding that
-//! tracks the member it is in names it directly. A parameter read inside a
+//! A value that fails is named on the failure path alone. The failure of a
+//! value read straight into its member carries the name. A parameter read inside a
 //! flattened group (the page, the geoquery, the ordering) is decoded from a
 //! buffer that hides its name, so the parameter whose value alone fails the
 //! same way the whole query did is named instead. A failure no single
@@ -16,11 +16,12 @@
 
 use crate::query_refusal::QueryRefusal;
 use andromeda_ngsi_ld_number::held_text::admit_held_text;
-use andromeda_ngsi_ld_request::query_parameter::{QueryParameter, QueryParameterSet};
-use form_urlencoded::Serializer as PairWriter;
+use andromeda_ngsi_ld_request::{
+    decoded_pairs::decoded_pairs,
+    query_parameter::{QueryParameter, QueryParameterSet},
+};
+use pct::form::{self, DeserializeError, Deserializer};
 use serde::de::DeserializeOwned;
-use serde_path_to_error::{Deserializer as PathTracker, Segment, Track};
-use serde_urlencoded::{Deserializer as PairReader, de::Error as UrlencodedError};
 
 /// Decode `query` into the parameter set `T`.
 ///
@@ -35,40 +36,30 @@ pub fn decode_query<T>(query: &str) -> Result<T, QueryRefusal>
 where
     T: DeserializeOwned + QueryParameterSet,
 {
-    for (name, value) in form_urlencoded::parse(query.as_bytes()) {
+    for (name, value) in decoded_pairs(query) {
         let parameter: QueryParameter = name.parse().map_err(|_undefined| QueryRefusal::Undefined)?;
         if !T::defines(parameter) {
             return Err(QueryRefusal::NotDefinedHere(parameter));
         }
         admit_held_text(&value).map_err(|source| QueryRefusal::Unholdable { parameter, source })?;
     }
-    serde_urlencoded::from_str(query).map_err(
-        |source| match tracked_parameter::<T>(query).or_else(|| isolated_parameter::<T>(query, &source)) {
-            Some(parameter) => QueryRefusal::Value { parameter, source },
-            None => QueryRefusal::Combination(source),
-        },
-    )
+    form::from_str(query).map_err(|source| match named_parameter(&source).or_else(|| isolated_parameter::<T>(query, &source)) {
+        Some(parameter) => QueryRefusal::Value { parameter, source },
+        None => QueryRefusal::Combination(source),
+    })
 }
 
-/// The parameter a member-tracking decoding of `query` fails in, when the
-/// failure is inside a member the decoding can see.
-fn tracked_parameter<T: DeserializeOwned>(query: &str) -> Option<QueryParameter> {
-    let mut track = Track::new();
-    T::deserialize(PathTracker::new(PairReader::new(form_urlencoded::parse(query.as_bytes())), &mut track)).err()?;
-    match track.path().iter().next()? {
-        Segment::Map { key } => key.parse().ok(),
-        Segment::Seq { .. } | Segment::Enum { .. } | Segment::Unknown => None,
-    }
+/// The parameter `failure` is about, when it knows one.
+fn named_parameter(failure: &DeserializeError) -> Option<QueryParameter> {
+    failure.name()?.parse().ok()
 }
 
 /// The first parameter of `query` whose pairs alone fail to decode with
 /// `failure`.
-fn isolated_parameter<T: DeserializeOwned>(query: &str, failure: &UrlencodedError) -> Option<QueryParameter> {
-    form_urlencoded::parse(query.as_bytes()).find_map(|(name, _value)| {
-        let alone = PairWriter::new(String::new())
-            .extend_pairs(form_urlencoded::parse(query.as_bytes()).filter(|(other, _value)| *other == name))
-            .finish();
-        serde_urlencoded::from_str::<T>(&alone)
+fn isolated_parameter<T: DeserializeOwned>(query: &str, failure: &DeserializeError) -> Option<QueryParameter> {
+    decoded_pairs(query).find_map(|(name, _value)| {
+        let alone = form::parse(query).filter(|(other, _value)| other.decode_utf8_lossy() == name);
+        T::deserialize(Deserializer::new(alone))
             .err()
             .filter(|error| error == failure)
             .and_then(|_alike| name.parse().ok())
@@ -137,6 +128,20 @@ mod tests {
             named(decode_query::<EntityQueryParameters>("type=Building&georel=near%3BmaxDistance%3D%3D10")),
             Some(QueryParameter::Georel)
         );
+    }
+
+    /// A parameter is written once, inside a flattened group and outside one, and a second
+    /// value is no list.
+    #[test]
+    fn a_repeated_parameter_is_refused_by_name() {
+        for (query, detail) in [
+            ("type=Vehicle&type=Building", "invalid query parameter type: duplicate field `type`"),
+            ("id=urn:x:1&type=Vehicle&id=urn:x:2", "invalid query parameter id: duplicate field `id`"),
+            ("type=Vehicle&limit=3&limit=3", "invalid query parameter limit: duplicate field `limit`"),
+            ("type=Vehicle&li%6Dit=3&limit=3", "invalid query parameter limit: duplicate field `limit`"),
+        ] {
+            pretty_assertions::assert_eq!(decode_query::<EntityQueryParameters>(query).expect_err(query).to_string(), detail, "{query}");
+        }
     }
 
     /// A Boolean or a number that does not decode is refused naming the rule

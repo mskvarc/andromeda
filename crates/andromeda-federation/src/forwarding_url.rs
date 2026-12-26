@@ -1,50 +1,60 @@
 //! Standards-safe construction of federated context-source URLs.
 
-use crate::{error::FederationError, federation_invariant::FederationInvariant};
+use crate::{endpoint_path::api_path, error::FederationError, federation_invariant::FederationInvariant};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use url::{Url, form_urlencoded};
+use andromeda_ngsi_ld_request::decoded_pairs::decoded_pairs;
+use pct::{Encoder, form, whatwg};
+use std::borrow::Cow;
+use strum::{Display, EnumString};
+use url::Url;
 
-/// The API base every NGSI-LD resource path hangs below (clause 6.2).
-const API_BASE: [&str; 2] = ["ngsi-ld", "v1"];
+/// Writes a text other than `.` and `..` as one segment of the path of an HTTP URL: what the
+/// WHATWG path set escapes, and the `/`, the `\` and the `%` that would split the segment or
+/// change it.
+const SEGMENT: Encoder = whatwg::PATH.set().remove(b'/').remove(b'\\').encoder();
 
-/// Whether a registration endpoint already ends in the API base.
-///
-/// Clause 5.2.9 describes `endpoint` as the URI "through which the Context
-/// Source exposes its NGSI-LD interface", which deployments spell both as the
-/// origin and as the origin plus `/ngsi-ld/v1`; appending the base to the
-/// latter would double it.
-fn ends_with_api_base(endpoint: &Url) -> bool {
-    let Some(segments) = endpoint.path_segments() else {
-        return false;
-    };
-    let segments = segments.filter(|segment| !segment.is_empty()).collect::<Vec<_>>();
-    segments.len() >= API_BASE.len() && segments[segments.len() - API_BASE.len()..] == API_BASE
+/// A segment a URL reads as a step within its path, and never as a name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Display, EnumString)]
+pub enum PathStep {
+    /// The path itself.
+    #[strum(serialize = ".")]
+    Current,
+    /// The path above it.
+    #[strum(serialize = "..")]
+    Parent,
 }
 
-/// Append API-relative path segments and decoded query pairs to a registration
-/// endpoint through [`Url`]'s encoder.
+/// Append API-relative path segments and the pairs of a query string to a registration
+/// endpoint.
 ///
 /// `path` is the resource path below the API base, so the caller never spells
 /// `ngsi-ld/v1` and an endpoint already carrying it is joined without doubling.
 /// `query_string` is absent for a request that carries no query; a present one
 /// holding no pair adds none either, so no URL ends in a bare `?`.
+///
+/// # Errors
+///
+/// Returns [`FederationInvariant::EndpointCannotBeBase`] for an endpoint without a path to
+/// append to, and [`FederationInvariant::PathStep`] for a segment that is `.` or `..`. A URL
+/// reads those as steps, escaped or not, so the request would reach another resource than the
+/// one named.
 pub(crate) fn forwarding_url(endpoint: &Url, path: &[&str], query_string: Option<&str>) -> Result<Url, FederationError> {
-    let mut url = endpoint.clone(); // clone: a forwarding target owns a mutated URL while the registration remains reusable
-    let has_base = ends_with_api_base(endpoint);
-    {
-        let mut segments = url.path_segments_mut().map_err(|()| {
-            FederationError::from(FederationInvariant::EndpointCannotBeBase {
-                endpoint: Box::new(endpoint.clone()), // clone: the error owns the endpoint it names
-            })
-        })?;
-        segments.pop_if_empty();
-        if !has_base {
-            segments.extend(API_BASE);
-        }
-        segments.extend(path.iter().copied());
+    if endpoint.cannot_be_a_base() {
+        let endpoint = Box::new(endpoint.clone()); // clone: the error owns the endpoint it names
+        return Err(FederationInvariant::EndpointCannotBeBase { endpoint }.into());
     }
-    if let Some(query_string) = query_string.filter(|query_string| !query_string.is_empty()) {
-        url.query_pairs_mut().extend_pairs(form_urlencoded::parse(query_string.as_bytes()));
+    let mut below = api_path(endpoint);
+    for segment in path {
+        if let Ok(step) = segment.parse::<PathStep>() {
+            return Err(FederationInvariant::PathStep(step).into());
+        }
+        below.push('/');
+        SEGMENT.encode_into(segment, &mut below);
+    }
+    let mut url = endpoint.clone(); // clone: a forwarding target owns a mutated URL while the registration remains reusable
+    url.set_path(&below);
+    if let Some(query_string) = query_string {
+        append_pairs(&mut url, decoded_pairs(query_string));
     }
     Ok(url)
 }
@@ -55,6 +65,35 @@ const LOCAL_PARAMETER: &str = "local";
 /// The name of the clause 6.3.10 page-start parameter.
 const OFFSET_PARAMETER: &str = "offset";
 
+/// The decoded query parameters of `url`, in the order written.
+pub(crate) fn parameters_of(url: &Url) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> {
+    decoded_pairs(url.query().unwrap_or_default())
+}
+
+/// The decoded value of the first query parameter of `url` named `parameter`.
+pub(crate) fn parameter_of<'u>(url: &'u Url, parameter: &str) -> Option<Cow<'u, str>> {
+    parameters_of(url).find(|(name, _)| name == parameter).map(|(_, value)| value)
+}
+
+/// `url` with `pairs` for its query.
+pub(crate) fn with_parameters<N: AsRef<str>, V: AsRef<str>>(url: &Url, pairs: impl IntoIterator<Item = (N, V)>) -> Url {
+    let mut query = String::new();
+    form::Serializer::new(&mut query).extend_pairs(pairs);
+    let mut asked = url.clone(); // clone: the request is sent beside the one it is made from
+    asked.set_query(Some(&query));
+    asked
+}
+
+/// Append `pairs` to the query of `url`, whose own text stays as written. A URL without a
+/// query keeps none when there is no pair.
+fn append_pairs<N: AsRef<str>, V: AsRef<str>>(url: &mut Url, pairs: impl IntoIterator<Item = (N, V)>) {
+    let mut query = url.query().unwrap_or_default().to_owned();
+    form::Serializer::new(&mut query).extend_pairs(pairs);
+    if !query.is_empty() {
+        url.set_query(Some(&query));
+    }
+}
+
 /// Append `local=true` (clause 6.3.18) to a forwarded URL, which is how clause
 /// 5.5.13's local scope binds in HTTP when a registration sets `localOnly`.
 ///
@@ -63,8 +102,8 @@ const OFFSET_PARAMETER: &str = "offset";
 /// request that produced it, and a second `local` would be a malformed
 /// repetition of a single-valued parameter.
 pub(crate) fn with_local_scope(mut url: Url) -> Url {
-    if !url.query_pairs().any(|(name, _)| name == LOCAL_PARAMETER) {
-        url.query_pairs_mut().append_pair(LOCAL_PARAMETER, "true");
+    if parameter_of(&url, LOCAL_PARAMETER).is_none() {
+        append_pairs(&mut url, [(LOCAL_PARAMETER, "true")]);
     }
     url
 }
@@ -72,25 +111,13 @@ pub(crate) fn with_local_scope(mut url: Url) -> Url {
 /// The same forwarded URL asking for the page that starts at `offset` (clause
 /// 6.3.10), replacing an `offset` it already carried.
 pub(crate) fn with_offset(url: &Url, offset: u64) -> Url {
-    let kept: Vec<(String, String)> = url
-        .query_pairs()
-        .filter(|(name, _)| name != OFFSET_PARAMETER)
-        .map(|(name, value)| (name.into_owned(), value.into_owned()))
-        .collect();
-    let mut paged = url.clone(); // clone: every page of a walk is its own URL, and the first one stays the walk's origin
-    paged
-        .query_pairs_mut()
-        .clear()
-        .extend_pairs(kept)
-        .append_pair(OFFSET_PARAMETER, &offset.to_string());
-    paged
+    let kept = parameters_of(url).filter(|(name, _)| name != OFFSET_PARAMETER);
+    with_parameters(url, kept.chain([(OFFSET_PARAMETER.into(), offset.to_string().into())]))
 }
 
 /// The `offset` a forwarded URL asks for, `None` where it names none.
 pub(crate) fn offset_of(url: &Url) -> Option<u64> {
-    let mut parameters = url.query_pairs();
-    let (_, offset) = parameters.find(|(name, _)| name == OFFSET_PARAMETER)?;
-    offset.parse().ok()
+    parameter_of(url, OFFSET_PARAMETER)?.parse().ok()
 }
 
 /// Build a forwarding URL for entity queries.
@@ -111,7 +138,7 @@ pub(crate) fn build_batch_query_url(endpoint: &Url, query_string: &str) -> Resul
 
 /// Build a forwarding URL for discovery queries (types, attributes), whose
 /// path is `segments`: the collection and, when one is addressed, the type
-/// or attribute name, which the URL encoder keeps one segment even when it is
+/// or attribute name, which stays one segment even when it is
 /// a full IRI.
 pub(crate) fn build_discovery_url(endpoint: &Url, segments: &[&str], query_string: &str) -> Result<Url, FederationError> {
     forwarding_url(endpoint, segments, Some(query_string))
@@ -141,7 +168,11 @@ pub(crate) fn build_temporal_entity_map_url(endpoint: &Url, query_string: &str) 
 
 #[cfg(test)]
 mod tests {
-    use crate::forwarding_url::{build_retrieve_url, forwarding_url, with_local_scope, with_offset};
+    use crate::{
+        error::FederationError,
+        federation_invariant::FederationInvariant,
+        forwarding_url::{PathStep, build_retrieve_url, forwarding_url, with_local_scope, with_offset, with_parameters},
+    };
     use url::Url;
 
     fn url(raw: &str) -> Url {
@@ -188,13 +219,69 @@ mod tests {
     /// path segment they would split it or be decoded at the peer, so both are
     /// escaped to keep the identifier one segment spelled as the client sent it.
     #[test]
-    fn entity_identifiers_and_query_pairs_are_encoded_by_the_url_encoder() {
+    fn an_entity_identifier_is_one_segment_and_the_query_pairs_are_encoded() {
         let id = "urn:ngsi-ld:Vehicle:A/1%20".parse().expect("valid URI");
         let built = build_retrieve_url(&url("http://peer"), &id, "attrs=speed&type=Vehicle").expect("joins");
         pretty_assertions::assert_eq!(
             built.as_str(),
             "http://peer/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:A%2F1%2520?attrs=speed&type=Vehicle"
         );
+    }
+
+    /// An Attribute named by an IRI is one segment of the path, whatever delimiters the IRI
+    /// holds, and a source tells one spelling from another.
+    #[test]
+    fn an_attribute_iri_is_one_segment_and_one_query_value() {
+        let attribute = "https://example.org/a?b=c#d";
+        let built = forwarding_url(
+            &url("http://peer/prefix"),
+            &["entities", "urn:ngsi-ld:Vehicle:\u{e9}[1]|~", "attrs", attribute],
+            Some("attrs=https%3A%2F%2Fexample.org%2Fa%3Fb%3Dc%23d&q=name==\"a+b~\"&local"),
+        );
+        pretty_assertions::assert_eq!(
+            built.expect("joins").as_str(),
+            concat!(
+                "http://peer/prefix/ngsi-ld/v1/entities/urn:ngsi-ld:Vehicle:%C3%A9[1]|~/attrs/https:%2F%2Fexample.org%2Fa%3Fb=c%23d",
+                "?attrs=https%3A%2F%2Fexample.org%2Fa%3Fb%3Dc%23d&q=name%3D%3D%22a+b%7E%22&local="
+            )
+        );
+    }
+
+    #[test]
+    fn a_step_in_place_of_a_name_is_refused() {
+        for (segment, step) in [(".", PathStep::Current), ("..", PathStep::Parent)] {
+            let refused = forwarding_url(&url("http://peer"), &["entities", "urn:ngsi-ld:Vehicle:1", segment], None);
+            assert!(
+                matches!(&refused, Err(FederationError::Internal(invariant)) if matches!(&**invariant, FederationInvariant::PathStep(named) if *named == step)),
+                "{refused:?}"
+            );
+        }
+        // An HTTP URL reads a `\` as a `/`.
+        let kept = forwarding_url(&url("http://peer"), &["entities", "urn:x:/../..", "x:\\..\\..", "%2e%2e", "..."], None).expect("joins");
+        pretty_assertions::assert_eq!(kept.as_str(), "http://peer/ngsi-ld/v1/entities/urn:x:%2F..%2F../x:%5C..%5C../%252e%252e/...");
+    }
+
+    #[test]
+    fn the_query_of_an_endpoint_stays_before_the_forwarded_one() {
+        let built = forwarding_url(&url("http://peer/?key=a%20b'c"), &["types"], Some("details=true"));
+        pretty_assertions::assert_eq!(built.expect("joins").as_str(), "http://peer/ngsi-ld/v1/types?key=a%20b%27c&details=true");
+    }
+
+    /// The WHATWG form encoding: a space is a `+`, and only letters, digits and `*-._` stay.
+    #[test]
+    fn a_value_is_written_in_form_encoding() {
+        for (value, written) in [
+            ("a b", "a+b"),
+            ("a+b", "a%2Bb"),
+            ("\u{e9}", "%C3%A9"),
+            ("~", "%7E"),
+            ("*-._", "*-._"),
+            ("50%", "50%25"),
+            ("", ""),
+        ] {
+            let asked = with_parameters(&url("http://peer/ngsi-ld/v1/entities?type=Vehicle"), [("q", value)]);
+            pretty_assertions::assert_eq!(asked.as_str(), format!("http://peer/ngsi-ld/v1/entities?q={written}"), "{value:?}");
+        }
     }
 
     #[test]

@@ -54,6 +54,7 @@ impl DatasetKeeping {
 mod tests {
     use crate::{dataset_keeping::DatasetKeeping, split_entities::SplitEntities};
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
     use pretty_assertions::assert_eq;
     use std::borrow::Cow;
 
@@ -74,7 +75,7 @@ mod tests {
             ("format=aggregatedValues&attrs=speed&datasetId=@none&scopeQ=/Madrid", DatasetKeeping::Merge),
             ("format=aggregatedValues&datasetId=@none", DatasetKeeping::Sources),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(raw).expect("a valid temporal query");
             assert_eq!(DatasetKeeping::of(&params, SplitEntities::Split), split, "{raw}");
             assert_eq!(DatasetKeeping::of(&params, SplitEntities::Complete), DatasetKeeping::Sources, "{raw}");
         }
@@ -82,7 +83,7 @@ mod tests {
 
     #[test]
     fn a_source_that_keeps_the_datasets_is_asked_without_the_list() {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=speed&datasetId=@none&lastN=2").expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str("attrs=speed&datasetId=@none&lastN=2").expect("a valid temporal query");
         for (keeping, told) in [
             (DatasetKeeping::Sources, true),
             (DatasetKeeping::Merge, true),

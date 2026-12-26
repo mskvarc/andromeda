@@ -13,6 +13,7 @@ use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, info::RegistrationInfo};
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
+use pct::form;
 use sonic_rs::json;
 use std::num::NonZeroU32;
 use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
@@ -58,7 +59,7 @@ async fn an_answer_names_the_blocks_its_request_was_narrowed_to() {
     }))
     .expect("a valid registration");
     let service = offline_service(vec![registration]);
-    let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle,Building&id=urn:ngsi-ld:Vehicle:1").expect("a valid query");
+    let query: EntityQueryParameters = form::from_str("type=Vehicle,Building&id=urn:ngsi-ld:Vehicle:1").expect("a valid query");
     let context = ContextSpec::none();
     let limit = NonZeroU32::new(100).expect("a positive limit");
     let budget = ResultBudget::new(ResultLimits {

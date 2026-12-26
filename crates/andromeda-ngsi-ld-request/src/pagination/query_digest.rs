@@ -19,7 +19,7 @@
 //! read off its normal form, so `q=a==1;b==2` and `q=b==2;a==1` are one walk,
 //! and the parameters it does not carry stay as written.
 
-use crate::query_parameter::QueryParameter;
+use crate::{decoded_pairs::decoded_pairs, query_parameter::QueryParameter};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use sha2::{Digest, Sha256};
 use std::{borrow::Cow, str::FromStr};
@@ -134,7 +134,7 @@ impl QueryDigest {
 
 /// The decoded pairs of `query` whose role `admits`, sorted.
 fn selected_pairs(query: Option<&str>, admits: impl Fn(ParameterRole) -> bool) -> Vec<(Cow<'_, str>, Cow<'_, str>)> {
-    let mut pairs: Vec<_> = form_urlencoded::parse(query.unwrap_or_default().as_bytes())
+    let mut pairs: Vec<_> = decoded_pairs(query.unwrap_or_default())
         .filter(|(name, _)| admits(QueryParameter::from_str(name).map_or(ParameterRole::Selection, role)))
         .collect();
     pairs.sort_unstable();
@@ -282,6 +282,19 @@ mod tests {
     #[test]
     fn parameter_order_and_percent_encoding_leave_the_digest_unchanged() {
         assert_eq!(of("q=speed%3E10&type=Vehicle"), of("type=Vehicle&q=speed>10"));
+    }
+
+    /// A pointer outlives the broker that emitted it: a client may follow it after an
+    /// upgrade, so what a query string digests to never changes.
+    #[test]
+    fn a_query_string_digests_to_the_same_token_in_every_release() {
+        let tokens = [
+            "type=Vehicle&q=name%3D%3D%22a+b%22%3Bspeed%3E10&limit=3",
+            "id=urn:ngsi-ld:Vehicle:%C3%A9,urn:ngsi-ld:Vehicle:%2B&attrs=https%3A%2F%2Fexample.org%2Fa%3Fb%3Dc%23d",
+            "q=%zz%FF&&type=a=b=c&local",
+        ]
+        .map(|query| of(query).encode());
+        assert_eq!(tokens, ["jRRSPtgBDx1Ozs3U0EoopQ", "6DXIXErT90djeyL00gNoQQ", "OGs8NnjTjKW5hNU5UpaWnQ"]);
     }
 
     #[test]

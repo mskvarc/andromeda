@@ -57,6 +57,8 @@ impl DependencyKind {
 /// (`bytes`), the configuration and CLI front ends (`figment2`, `clap`), the
 /// JSON library other than the workspace's own (every JSON path runs on `sonic-rs`; the gate `json_library` names
 /// the other one),
+/// the crates that encode and decode percent-encoding beside `pct` (`form_urlencoded`, `percent-encoding`,
+/// `serde_urlencoded`, `urlencoding`),
 /// the type-erased error crate (`anyhow`, whose `Error` the workspace bans in favour of typed enums) and the global
 /// allocators (`mimalloc`, `tikv-jemallocator`) are all things a specification or storage-neutral
 /// crate has no business shipping. The retry, backoff and jitter crates
@@ -77,20 +79,24 @@ pub const FORBIDDEN_PRODUCTION_DEPENDENCIES: &[&str] = &[
     "exponential-backoff",
     "fastrand",
     "figment2",
+    "form_urlencoded",
     "geozero",
     "mimalloc",
+    "percent-encoding",
     "reqwest",
     "retry",
     "rumqttc",
     "sea-query",
     "sea-query-sqlx",
     FORBIDDEN_LIBRARY,
+    "serde_urlencoded",
     "sqlx",
     "sqlx-core",
     "tikv-jemallocator",
     "tokio",
     "tokio-retry",
     "tokio-retry2",
+    "urlencoding",
 ];
 
 /// [`FORBIDDEN_PRODUCTION_DEPENDENCIES`] without the dependencies a particular

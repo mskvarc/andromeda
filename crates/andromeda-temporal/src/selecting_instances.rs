@@ -61,6 +61,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
     use pretty_assertions::assert_eq;
     use sonic_rs::{Value, json};
 
@@ -77,7 +78,7 @@ mod tests {
         if let Some(speed) = speed {
             vehicle["speed"] = speed;
         }
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
         let mut histories = [TemporalHistory::Instances(answered(&vehicle).await), aggregates(&["velocity"])];
         let taken = service(StubBroker::new([]))
             .take_selecting_instances(&mut histories, &params, &context())

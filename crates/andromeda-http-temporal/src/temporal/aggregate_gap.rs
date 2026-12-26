@@ -49,6 +49,7 @@ mod tests {
     use crate::temporal::aggregate_gap::AggregateGap;
     use andromeda_federation::split_entities::SplitEntities;
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+    use pct::form;
 
     #[test]
     fn the_gap_follows_what_the_sources_are_told_of_the_attributes() {
@@ -60,7 +61,7 @@ mod tests {
             ("pick=id,speed", AggregateGap::Closed, AggregateGap::Closed),
             ("format=temporalValues&attrs=speed", AggregateGap::Closed, AggregateGap::Closed),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
             pretty_assertions::assert_eq!(AggregateGap::of(&params, SplitEntities::Complete), complete, "{query}");
             pretty_assertions::assert_eq!(AggregateGap::of(&params, SplitEntities::Split), split, "{query}");
         }

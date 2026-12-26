@@ -5,6 +5,7 @@ use crate::{
     follow_up_inputs::{ContextReference, FollowUpInputs},
     query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters},
 };
+use pct::form;
 use pretty_assertions::assert_eq;
 
 const CONTEXT: &str = r#"["https://example.org/context.jsonld","https://uri.etsi.org/ngsi-ld/v1/ngsi-ld-core-context-v1.9.jsonld"]"#;
@@ -15,7 +16,7 @@ fn text(record: Vec<u8>) -> String {
 
 #[test]
 fn golden_follow_up_inputs_of_an_entity_query() {
-    let params = serde_urlencoded::from_str::<EntityQueryParameters>(
+    let params = form::from_str::<EntityQueryParameters>(
         "type=Vehicle&lang=fr,en&datasetId=urn:ngsi-ld:Dataset:b,urn:ngsi-ld:Dataset:a&expandValues=b,a&jsonKeys=c&pick=id,brand&omit=speed&join=inline&joinLevel=2&containedBy=urn:x:2,urn:x:1&splitEntities=true&geometryProperty=location&orderBy=brand",
     )
     .expect("a valid test fixture");
@@ -31,9 +32,9 @@ fn golden_follow_up_inputs_of_an_entity_query() {
 
 #[test]
 fn golden_follow_up_inputs_of_a_temporal_query_and_a_retrieval() {
-    let temporal = serde_urlencoded::from_str::<TemporalQueryParameters>("type=Vehicle&timerel=before&timeAt=2030-01-01T00:00:00Z&lastN=2&lang=de")
-        .expect("a valid test fixture");
-    let retrieval = serde_urlencoded::from_str::<GetEntityParams>("").expect("a valid test fixture");
+    let temporal =
+        form::from_str::<TemporalQueryParameters>("type=Vehicle&timerel=before&timeAt=2030-01-01T00:00:00Z&lastN=2&lang=de").expect("a valid test fixture");
+    let retrieval = form::from_str::<GetEntityParams>("").expect("a valid test fixture");
     assert_eq!(
         [
             text(

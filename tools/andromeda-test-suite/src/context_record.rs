@@ -18,11 +18,8 @@ use ngsi_ld::{
     client::{ClientError, ReqwestError},
     model::{ContextMetadata, ErrorType, StoredContextKind},
 };
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+use pct::rfc3986::UNRESERVED;
 use url::Url;
-
-/// The characters of an identifier that stay unescaped in a path segment.
-const SEGMENT: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
 /// Why a record could not be read.
 #[derive(Debug, thiserror::Error)]
@@ -41,10 +38,11 @@ pub enum ContextRecordError {
     Metadata(#[from] context_details::ContextDetailsError),
 }
 
-/// The path segment naming the context downloaded from `url`: the whole URL, percent-encoded.
+/// The path segment naming the context downloaded from `url`: the whole URL, with all but its unreserved
+/// characters percent-encoded.
 #[must_use]
 pub fn segment_of(url: &Url) -> String {
-    utf8_percent_encode(url.as_str(), SEGMENT).to_string()
+    UNRESERVED.encoder().encode(url.as_str()).to_string()
 }
 
 /// The path segment of the stored context a `location` names (clause 5.13.2.4): what follows `jsonldContexts/`.

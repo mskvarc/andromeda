@@ -6,12 +6,13 @@
 //! parameter, so a write forwards the selector the client sent unchanged: its
 //! text as written, which the typed parameter has already validated.
 
-use url::form_urlencoded::{Serializer, parse};
+use andromeda_ngsi_ld_request::decoded_pairs::decoded_pairs;
+use pct::form::Serializer;
 
 /// The `type` parameter of a forwarded write, as the client wrote it in
 /// `request_query`, when it sent one.
 pub(crate) fn forwarded_type_parameter(request_query: Option<&str>) -> Option<(&'static str, String)> {
-    parse(request_query?.as_bytes())
+    decoded_pairs(request_query?)
         .find(|(name, _)| name == "type")
         .map(|(_, selector)| ("type", selector.into_owned()))
 }
@@ -19,9 +20,8 @@ pub(crate) fn forwarded_type_parameter(request_query: Option<&str>) -> Option<(&
 /// The form-encoded query string of the `parameters` a write is forwarded
 /// with, or `None` when it is forwarded with none.
 pub(crate) fn forwarded_write_query<const N: usize>(parameters: [Option<(&'static str, String)>; N]) -> Option<String> {
-    let mut serializer = Serializer::new(String::new());
-    serializer.extend_pairs(parameters.into_iter().flatten());
-    let query = serializer.finish();
+    let mut query = String::new();
+    Serializer::new(&mut query).extend_pairs(parameters.into_iter().flatten());
     (!query.is_empty()).then_some(query)
 }
 

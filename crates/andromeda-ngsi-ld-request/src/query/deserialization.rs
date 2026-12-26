@@ -322,6 +322,7 @@ mod tests {
         deserialize_optional_join_level,
         deserialize_optional_positive_integer,
     };
+    use pct::form;
     use serde::Deserialize;
     use std::num::NonZeroU32;
 
@@ -332,7 +333,7 @@ mod tests {
     }
 
     fn rejection(query: &str) -> String {
-        serde_urlencoded::from_str::<Carrier>(query).err().expect("rejected").to_string()
+        form::from_str::<Carrier>(query).err().expect("rejected").to_string()
     }
 
     /// Clause 6.3.20: a relation alone is a parameter the operation cannot use.
@@ -358,7 +359,7 @@ mod tests {
     }
 
     fn join_level(query: &str) -> Result<Option<NonZeroU32>, String> {
-        serde_urlencoded::from_str::<JoinLevelCarrier>(query)
+        form::from_str::<JoinLevelCarrier>(query)
             .map(|carrier| carrier.join_level)
             .map_err(|error| error.to_string())
     }
@@ -390,18 +391,18 @@ mod tests {
     #[test]
     fn a_count_that_is_no_positive_integer_says_so() {
         for refused in ["lastN=0", "lastN=-1", "lastN=abc", "lastN=1.5", "lastN=4294967296", "lastN="] {
-            let error = serde_urlencoded::from_str::<LastNCarrier>(refused).err().expect(refused).to_string();
+            let error = form::from_str::<LastNCarrier>(refused).err().expect(refused).to_string();
             pretty_assertions::assert_eq!(error, "not a positive integer", "{refused}");
         }
-        let read = serde_urlencoded::from_str::<LastNCarrier>("lastN=3").expect("a positive integer").last_n;
+        let read = form::from_str::<LastNCarrier>("lastN=3").expect("a positive integer").last_n;
         pretty_assertions::assert_eq!(read, NonZeroU32::new(3));
     }
 
     #[test]
     fn no_geo_member_is_no_geoquery_and_the_full_triple_decodes() {
-        let none: Carrier = serde_urlencoded::from_str("").expect("parses");
+        let none: Carrier = form::from_str("").expect("parses");
         assert!(none.geo.0.is_none());
-        let full: Carrier = serde_urlencoded::from_str("georel=within&geometry=Point&coordinates=%5B1%2C2%5D").expect("parses");
+        let full: Carrier = form::from_str("georel=within&geometry=Point&coordinates=%5B1%2C2%5D").expect("parses");
         assert!(full.geo.0.is_some());
     }
 }

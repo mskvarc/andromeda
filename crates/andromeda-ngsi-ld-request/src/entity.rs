@@ -320,25 +320,26 @@ mod tests {
         type_selection::TypeSelection,
     };
     use andromeda_ngsi_ld_representation::{merge_representation::MergeRepresentation, response_format::ResponseFormat};
+    use pct::form;
 
     /// Clause 6.3.18 gives Append Attributes, Partial Attribute Update and
     /// Replace Attribute `local` beside their own parameters.
     #[test]
     fn the_attribute_writes_read_the_local_flag() {
-        let append: AppendParams = serde_urlencoded::from_str("options=noOverwrite&type=Vehicle&local=true").expect("parses");
+        let append: AppendParams = form::from_str("options=noOverwrite&type=Vehicle&local=true").expect("parses");
         pretty_assertions::assert_eq!(append.local, Some(true));
-        let write: AttributeWriteParams = serde_urlencoded::from_str("type=Vehicle&local=true").expect("parses");
+        let write: AttributeWriteParams = form::from_str("type=Vehicle&local=true").expect("parses");
         pretty_assertions::assert_eq!(write.local, Some(true));
     }
 
     #[test]
     fn a_retrieve_accepts_the_entity_map_flag_and_lifetime() {
-        let params: GetEntityParams = serde_urlencoded::from_str("entityMap=true&entityMapLifetime=PT5M").expect("parses");
+        let params: GetEntityParams = form::from_str("entityMap=true&entityMapLifetime=PT5M").expect("parses");
         pretty_assertions::assert_eq!(params.entity_map, Some(true));
         assert!(params.entity_map_lifetime.is_some());
-        assert!(serde_urlencoded::from_str::<GetEntityParams>("entityMapLifetime=5m").is_err());
-        assert!(serde_urlencoded::from_str::<GetEntityParams>("entityMap=TRUE").is_err());
-        let bare: GetEntityParams = serde_urlencoded::from_str("").expect("parses");
+        assert!(form::from_str::<GetEntityParams>("entityMapLifetime=5m").is_err());
+        assert!(form::from_str::<GetEntityParams>("entityMap=TRUE").is_err());
+        let bare: GetEntityParams = form::from_str("").expect("parses");
         assert!(bare.entity_map.is_none() && bare.entity_map_lifetime.is_none());
     }
 
@@ -346,11 +347,11 @@ mod tests {
     /// clause 4.17 selector, and a malformed selector is a client error.
     #[test]
     fn a_retrieve_accepts_a_clause_4_17_type_selector() {
-        let params: GetEntityParams = serde_urlencoded::from_str("type=Vehicle%7CBuilding").expect("a valid type selector");
+        let params: GetEntityParams = form::from_str("type=Vehicle%7CBuilding").expect("a valid type selector");
         pretty_assertions::assert_eq!(params.entity_type.map(|selector| selector.to_string()), Some("Vehicle,Building".to_string()));
-        let bare: GetEntityParams = serde_urlencoded::from_str("").expect("parses");
+        let bare: GetEntityParams = form::from_str("").expect("parses");
         assert!(bare.entity_type.is_none());
-        assert!(serde_urlencoded::from_str::<GetEntityParams>("type=Vehicle%7C").is_err());
+        assert!(form::from_str::<GetEntityParams>("type=Vehicle%7C").is_err());
     }
 
     /// Tables 6.7.3.1-1 and 6.7.3.3-1 define the `type` parameter, a clause 4.17
@@ -358,23 +359,23 @@ mod tests {
     /// no selector applies.
     #[test]
     fn an_attribute_write_reads_a_clause_4_17_type_selector() {
-        let params: AttributeWriteParams = serde_urlencoded::from_str("type=Vehicle%7CBuilding").expect("a valid type selector");
+        let params: AttributeWriteParams = form::from_str("type=Vehicle%7CBuilding").expect("a valid type selector");
         pretty_assertions::assert_eq!(params.entity_type.map(|selector| selector.to_string()), Some("Vehicle,Building".to_string()));
-        assert!(serde_urlencoded::from_str::<AttributeWriteParams>("type=Vehicle%7C").is_err());
+        assert!(form::from_str::<AttributeWriteParams>("type=Vehicle%7C").is_err());
         // Clause 4.17's grammar has no empty selector: `type=` names no type, so
         // it is refused rather than read as no selector.
-        assert!(serde_urlencoded::from_str::<AttributeWriteParams>("type=").is_err());
-        let bare: AttributeWriteParams = serde_urlencoded::from_str("").expect("parses");
+        assert!(form::from_str::<AttributeWriteParams>("type=").is_err());
+        let bare: AttributeWriteParams = form::from_str("").expect("parses");
         assert!(bare.entity_type.is_none());
     }
 
     /// Table 6.6.3.1-1: Append Attributes takes `type` beside `options`.
     #[test]
     fn an_append_reads_a_type_selector_beside_its_options() {
-        let params: AppendParams = serde_urlencoded::from_str("type=Vehicle&options=noOverwrite").expect("both parameters parse");
+        let params: AppendParams = form::from_str("type=Vehicle&options=noOverwrite").expect("both parameters parse");
         pretty_assertions::assert_eq!(params.entity_type.map(|selector| selector.to_string()), Some("Vehicle".to_string()));
         assert!(params.options.is_some());
-        let bare: AppendParams = serde_urlencoded::from_str("").expect("parses");
+        let bare: AppendParams = form::from_str("").expect("parses");
         assert!(bare.entity_type.is_none() && bare.options.is_none());
     }
 
@@ -420,7 +421,7 @@ mod tests {
 
     #[test]
     fn resolve_render_mode_options_concise() {
-        let params: GetEntityParams = serde_urlencoded::from_str("options=concise").expect("valid options");
+        let params: GetEntityParams = form::from_str("options=concise").expect("valid options");
         pretty_assertions::assert_eq!(params.resolve_render_mode().expect("a supported rendering"), ResponseFormat::Concise);
     }
 
@@ -433,7 +434,7 @@ mod tests {
 
     #[test]
     fn resolve_render_mode_options_key_values() {
-        let params: GetEntityParams = serde_urlencoded::from_str("options=keyValues").expect("valid options");
+        let params: GetEntityParams = form::from_str("options=keyValues").expect("valid options");
         pretty_assertions::assert_eq!(params.resolve_render_mode().expect("a supported rendering"), ResponseFormat::Simplified);
     }
 
@@ -444,10 +445,10 @@ mod tests {
         // conflicting `options`. The revealing case is one where the two
         // disagree: `format=normalized` with `options=keyValues` must render
         // normalized, not simplified.
-        let params: GetEntityParams = serde_urlencoded::from_str("format=normalized&options=keyValues").expect("valid options");
+        let params: GetEntityParams = form::from_str("format=normalized&options=keyValues").expect("valid options");
         pretty_assertions::assert_eq!(params.resolve_render_mode().expect("a supported rendering"), ResponseFormat::Normalized);
 
-        let params: GetEntityParams = serde_urlencoded::from_str("format=concise&options=keyValues").expect("valid options");
+        let params: GetEntityParams = form::from_str("format=concise&options=keyValues").expect("valid options");
         pretty_assertions::assert_eq!(params.resolve_render_mode().expect("a supported rendering"), ResponseFormat::Concise);
     }
 
@@ -457,7 +458,7 @@ mod tests {
     #[test]
     fn validate_rejects_a_representation_the_table_does_not_define() {
         for query in ["format=bananas", "options=keyValues%2Cbogus"] {
-            let params: GetEntityParams = serde_urlencoded::from_str(query).expect("the parameter set decodes");
+            let params: GetEntityParams = form::from_str(query).expect("the parameter set decodes");
             let refused = params.validate().expect_err("the grammar refuses it");
             assert!(
                 matches!(refused, ParameterError::FormatInvalid(_) | ParameterError::OptionsInvalid(_)),
@@ -471,7 +472,7 @@ mod tests {
     /// not the attribute name `linkedTo{category}`.
     #[test]
     fn get_pick_parses_through_the_projection_grammar() {
-        let params: GetEntityParams = serde_urlencoded::from_str("pick=linkedTo%7Bcategory%7D,id").expect("valid pick");
+        let params: GetEntityParams = form::from_str("pick=linkedTo%7Bcategory%7D,id").expect("valid pick");
         let terms = params.pick.as_deref().expect("pick present");
         pretty_assertions::assert_eq!(terms.len(), 2);
         pretty_assertions::assert_eq!(terms[0].name.as_str(), "linkedTo");
@@ -484,14 +485,14 @@ mod tests {
     /// side by side.
     #[test]
     fn get_validate_admits_pick_and_omit_together() {
-        let params: GetEntityParams = serde_urlencoded::from_str("pick=speed&omit=scope").expect("valid projection terms");
+        let params: GetEntityParams = form::from_str("pick=speed&omit=scope").expect("valid projection terms");
         assert!(params.validate().is_ok());
     }
 
     #[test]
     fn get_validate_rejects_pick_or_omit_with_attrs() {
         for query in ["pick=speed&attrs=fuelLevel", "omit=speed&attrs=fuelLevel"] {
-            let params: GetEntityParams = serde_urlencoded::from_str(query).expect("valid selectors");
+            let params: GetEntityParams = form::from_str(query).expect("valid selectors");
             let error = params.validate().expect_err("projection and attrs are mutually exclusive");
             assert!(matches!(error, ParameterError::Projection(ProjectionConflict::ProjectionWithAttrs)));
         }
@@ -501,7 +502,7 @@ mod tests {
     /// without asking for a join names members the response cannot carry.
     #[test]
     fn get_validate_rejects_a_nested_pick_without_a_join() {
-        let params: GetEntityParams = serde_urlencoded::from_str("pick=linkedTo%7Bcategory%7D").expect("valid projection terms");
+        let params: GetEntityParams = form::from_str("pick=linkedTo%7Bcategory%7D").expect("valid projection terms");
         let error = params.validate().expect_err("expected a projection/join consistency error");
         assert!(matches!(error, ParameterError::ProjectionLinkedTermsWithoutJoin), "got {error:?}");
     }
@@ -510,14 +511,14 @@ mod tests {
     /// becomes valid as soon as `joinLevel` covers it.
     #[test]
     fn get_validate_measures_the_nesting_against_the_join_level() {
-        let too_deep: GetEntityParams = serde_urlencoded::from_str("join=flat&joinLevel=1&pick=a%7Bb%7Bc%7D%7D").expect("valid projection terms");
+        let too_deep: GetEntityParams = form::from_str("join=flat&joinLevel=1&pick=a%7Bb%7Bc%7D%7D").expect("valid projection terms");
         let error = too_deep.validate().expect_err("expected a projection/join consistency error");
         assert!(
             matches!(error, ParameterError::ProjectionDepthExceedsJoinLevel { depth: 2, join_level: 1 }),
             "got {error:?}"
         );
 
-        let deep_enough: GetEntityParams = serde_urlencoded::from_str("join=flat&joinLevel=2&pick=a%7Bb%7Bc%7D%7D").expect("valid projection terms");
+        let deep_enough: GetEntityParams = form::from_str("join=flat&joinLevel=2&pick=a%7Bb%7Bc%7D%7D").expect("valid projection terms");
         assert!(deep_enough.validate().is_ok());
     }
 
@@ -526,12 +527,12 @@ mod tests {
     #[test]
     fn get_validate_refuses_a_join_level_without_a_retrieving_join() {
         for query in ["joinLevel=2", "join=%40none&joinLevel=2"] {
-            let params: GetEntityParams = serde_urlencoded::from_str(query).expect("valid parameters");
+            let params: GetEntityParams = form::from_str(query).expect("valid parameters");
             let error = params.validate().expect_err(query);
             assert!(matches!(error, ParameterError::JoinLevelWithoutJoin), "{query}: {error:?}");
         }
         for query in ["join=flat&joinLevel=2", "join=inline&joinLevel=2"] {
-            let params: GetEntityParams = serde_urlencoded::from_str(query).expect("valid parameters");
+            let params: GetEntityParams = form::from_str(query).expect("valid parameters");
             assert!(params.validate().is_ok(), "{query}");
         }
     }
@@ -540,10 +541,10 @@ mod tests {
     /// present".
     #[test]
     fn get_validate_refuses_a_contained_by_without_a_join_level() {
-        let params: GetEntityParams = serde_urlencoded::from_str("join=flat&containedBy=urn:ngsi-ld:Person:1").expect("valid parameters");
+        let params: GetEntityParams = form::from_str("join=flat&containedBy=urn:ngsi-ld:Person:1").expect("valid parameters");
         let error = params.validate().expect_err("containedBy without joinLevel");
         assert!(matches!(error, ParameterError::ContainedByWithoutJoinLevel), "{error:?}");
-        let params: GetEntityParams = serde_urlencoded::from_str("join=flat&joinLevel=1&containedBy=urn:ngsi-ld:Person:1").expect("valid parameters");
+        let params: GetEntityParams = form::from_str("join=flat&joinLevel=1&containedBy=urn:ngsi-ld:Person:1").expect("valid parameters");
         assert!(params.validate().is_ok());
     }
 
@@ -552,31 +553,31 @@ mod tests {
     #[test]
     fn get_validate_refuses_an_entity_map_lifetime_without_entity_map_true() {
         for query in ["entityMapLifetime=PT1H", "entityMap=false&entityMapLifetime=PT1H"] {
-            let params: GetEntityParams = serde_urlencoded::from_str(query).expect("valid parameters");
+            let params: GetEntityParams = form::from_str(query).expect("valid parameters");
             let error = params.validate().expect_err(query);
             assert!(matches!(error, ParameterError::EntityMapLifetimeWithoutEntityMap), "{query}: {error:?}");
         }
-        let params: GetEntityParams = serde_urlencoded::from_str("entityMap=true&entityMapLifetime=PT1H").expect("valid parameters");
+        let params: GetEntityParams = form::from_str("entityMap=true&entityMapLifetime=PT1H").expect("valid parameters");
         assert!(params.validate().is_ok());
     }
 
     #[test]
     fn validate_accepts_defined_values() {
-        let params: GetEntityParams = serde_urlencoded::from_str("format=concise&options=sysAttrs").expect("valid options");
+        let params: GetEntityParams = form::from_str("format=concise&options=sysAttrs").expect("valid options");
         assert!(params.validate().is_ok());
     }
 
     /// Tables 6.7.3.1-1 and 6.7.3.3-1 define no `datasetId` parameter.
     #[test]
     fn an_attribute_write_refuses_a_dataset_id_parameter() {
-        let error = serde_urlencoded::from_str::<AttributeWriteParams>("datasetId=urn:ngsi-ld:Dataset:test").expect_err("datasetId is not defined");
+        let error = form::from_str::<AttributeWriteParams>("datasetId=urn:ngsi-ld:Dataset:test").expect_err("datasetId is not defined");
         assert!(error.to_string().contains("unknown field"), "got {error}");
     }
 
     /// Clause 4.6.3: a comma fraction separator is accepted in a request.
     #[test]
     fn a_merge_observed_at_with_a_comma_fraction_is_accepted() {
-        let params: MergeParams = serde_urlencoded::from_str("observedAt=2024-01-01T00:00:00,5Z").expect("parses");
+        let params: MergeParams = form::from_str("observedAt=2024-01-01T00:00:00,5Z").expect("parses");
         pretty_assertions::assert_eq!(
             params.observed_at.map(|observed| observed.to_string()).as_deref(),
             Some("2024-01-01T00:00:00.500Z")
@@ -585,8 +586,7 @@ mod tests {
 
     #[test]
     fn merge_parameters_read_every_table_6_5_3_4_1_member() {
-        let params: MergeParams =
-            serde_urlencoded::from_str("format=simplified&lang=de&observedAt=2024-01-01T00:00:00Z&type=Vehicle&local=true").expect("parses");
+        let params: MergeParams = form::from_str("format=simplified&lang=de&observedAt=2024-01-01T00:00:00Z&type=Vehicle&local=true").expect("parses");
         pretty_assertions::assert_eq!(params.representation().expect("simplified is a merge input"), MergeRepresentation::Simplified);
         pretty_assertions::assert_eq!(params.lang.as_ref().map(ToString::to_string).as_deref(), Some("de"));
         pretty_assertions::assert_eq!(params.observed_at.map(|observed| observed.to_string()).as_deref(), Some("2024-01-01T00:00:00Z"));
@@ -602,22 +602,22 @@ mod tests {
 
     #[test]
     fn merge_representation_defaults_to_normalized_prefers_format_and_rejects_concise() {
-        let bare: MergeParams = serde_urlencoded::from_str("").expect("parses");
+        let bare: MergeParams = form::from_str("").expect("parses");
         pretty_assertions::assert_eq!(bare.representation().expect("normalized"), MergeRepresentation::Normalized);
-        let options: MergeParams = serde_urlencoded::from_str("options=keyValues").expect("parses");
+        let options: MergeParams = form::from_str("options=keyValues").expect("parses");
         pretty_assertions::assert_eq!(options.representation().expect("simplified"), MergeRepresentation::Simplified);
-        let both: MergeParams = serde_urlencoded::from_str("format=normalized&options=keyValues").expect("parses");
+        let both: MergeParams = form::from_str("format=normalized&options=keyValues").expect("parses");
         pretty_assertions::assert_eq!(both.representation().expect("format wins"), MergeRepresentation::Normalized);
-        let concise: MergeParams = serde_urlencoded::from_str("format=concise").expect("parses");
+        let concise: MergeParams = form::from_str("format=concise").expect("parses");
         assert!(matches!(concise.representation(), Err(ParameterError::MergeFormatInvalid(_))));
-        assert!(serde_urlencoded::from_str::<MergeParams>("observedAt=yesterday").is_err());
-        assert!(serde_urlencoded::from_str::<MergeParams>("unknown=1").is_err());
+        assert!(form::from_str::<MergeParams>("observedAt=yesterday").is_err());
+        assert!(form::from_str::<MergeParams>("unknown=1").is_err());
     }
 
     #[test]
     fn entity_map_lifetime_is_typed_at_deserialization() {
-        let params: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle&entityMapLifetime=P1M").expect("valid duration");
+        let params: EntityQueryParameters = form::from_str("type=Vehicle&entityMapLifetime=P1M").expect("valid duration");
         pretty_assertions::assert_eq!(params.entity_map_lifetime.as_ref().map(ToString::to_string).as_deref(), Some("P1M"));
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle&entityMapLifetime=bad").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("type=Vehicle&entityMapLifetime=bad").is_err());
     }
 }

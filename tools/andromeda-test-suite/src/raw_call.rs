@@ -12,10 +12,7 @@ use crate::{
 use bytes::Bytes;
 use http::{Method, Response, header::CONTENT_TYPE};
 use ngsi_ld::http::UncheckedRequest;
-use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
-
-/// The characters of a query name or value that go out as they are: the unreserved set of IETF RFC 3986 section 2.3.
-const UNRESERVED: &AsciiSet = &NON_ALPHANUMERIC.remove(b'-').remove(b'.').remove(b'_').remove(b'~');
+use pct::rfc3986::UNRESERVED;
 
 /// Why a raw call could not be made.
 #[derive(Debug, thiserror::Error)]
@@ -38,9 +35,11 @@ pub fn target(path: &str, parameters: &[(&str, &str)]) -> String {
     if parameters.is_empty() {
         return path.to_owned();
     }
+    // Only the unreserved characters of a name or a value go out as they are.
+    let escaping = UNRESERVED.encoder();
     let query = parameters
         .iter()
-        .map(|(name, value)| format!("{}={}", utf8_percent_encode(name, UNRESERVED), utf8_percent_encode(value, UNRESERVED)))
+        .map(|(name, value)| format!("{}={}", escaping.encode(name), escaping.encode(value)))
         .collect::<Vec<_>>()
         .join("&");
     format!("{path}?{query}")

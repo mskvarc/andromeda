@@ -183,6 +183,7 @@ mod tests {
         subscription_listing::SubscriptionListParams,
         sys_attrs_parameters::SysAttrsParams,
     };
+    use pct::form;
     use serde::de::DeserializeOwned;
     use std::{any::type_name, str::FromStr};
     use strum::IntoEnumIterator;
@@ -194,7 +195,7 @@ mod tests {
     /// deserialization reads by name.
     fn assert_set_matches_deserialization<T: QueryParameterSet + DeserializeOwned>() {
         for parameter in QueryParameter::iter() {
-            let unknown = serde_urlencoded::from_str::<T>(&format!("{parameter}="))
+            let unknown = form::from_str::<T>(&format!("{parameter}="))
                 .err()
                 .is_some_and(|error| error.to_string().contains(UNKNOWN_PARAMETER));
             pretty_assertions::assert_eq!(unknown, !T::defines(parameter), "{parameter} for {}", type_name::<T>());

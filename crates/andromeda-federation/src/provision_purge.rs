@@ -26,11 +26,11 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_problem_details::batch_operation::BatchOperationResult;
 use andromeda_ngsi_ld_query::projection::purge::PurgeMode;
-use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
+use andromeda_ngsi_ld_request::{decoded_pairs::decoded_pairs, query::entity::parameters::EntityQueryParameters};
 use futures::StreamExt;
+use pct::form;
 use std::collections::HashSet;
 use tracing::debug;
-use url::form_urlencoded;
 
 /// Parameters for forwarding a purge.
 pub struct ForwardPurgeRequest<'a> {
@@ -130,9 +130,9 @@ impl ForwardedPurgeResult {
 /// the `id`, `idPattern`, `type`, `drop`, `keep` and `datasetId` its registration narrows.
 fn unnarrowed_parameters(query_string: &str) -> String {
     let is_kept = |name: &str| !matches!(name, "local" | "id" | "idPattern" | "type" | "drop" | "keep" | "datasetId");
-    let mut serializer = form_urlencoded::Serializer::new(String::new());
-    serializer.extend_pairs(form_urlencoded::parse(query_string.as_bytes()).filter(|(name, _)| is_kept(name)));
-    serializer.finish()
+    let mut kept = String::new();
+    form::Serializer::new(&mut kept).extend_pairs(decoded_pairs(query_string).filter(|(name, _)| is_kept(name)));
+    kept
 }
 
 impl FederationService {

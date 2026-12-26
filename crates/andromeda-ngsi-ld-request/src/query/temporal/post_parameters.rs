@@ -86,12 +86,13 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::temporal_format::TemporalFormat;
     use andromeda_ngsi_ld_query::count_policy::CountPolicy;
     use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
+    use pct::form;
 
     /// Clause 6.3.10 with clause 6.3.13: the POST binding reads its page and
     /// its count off the URL, because Table 5.2.23-1 defines neither member.
     #[test]
     fn the_post_binding_reads_its_page_and_count_from_the_url() {
-        let params = serde_urlencoded::from_str::<TemporalPostQueryParams>("limit=5&offset=10&count=true").expect("query parses");
+        let params = form::from_str::<TemporalPostQueryParams>("limit=5&offset=10&count=true").expect("query parses");
         pretty_assertions::assert_eq!(params.page.limit, Some(5));
         pretty_assertions::assert_eq!(params.page.offset, Some(10));
         pretty_assertions::assert_eq!(params.count, CountPolicy::Emit);
@@ -101,7 +102,7 @@ mod tests {
     /// among the POST operations that shall support `format` and `options`.
     #[test]
     fn the_post_binding_reads_its_representation_from_the_url() {
-        let params = serde_urlencoded::from_str::<TemporalPostQueryParams>("format=temporalValues&options=sysAttrs").expect("query parses");
+        let params = form::from_str::<TemporalPostQueryParams>("format=temporalValues&options=sysAttrs").expect("query parses");
         pretty_assertions::assert_eq!(params.format, Some(WrittenValue::Supported(TemporalFormat::TemporalValues)));
         pretty_assertions::assert_eq!(
             params.options,
@@ -116,14 +117,14 @@ mod tests {
     /// request, so the binding refuses it instead of dropping it silently.
     #[test]
     fn a_parameter_the_post_binding_does_not_define_is_refused() {
-        assert!(serde_urlencoded::from_str::<TemporalPostQueryParams>("timerel=after").is_err());
+        assert!(form::from_str::<TemporalPostQueryParams>("timerel=after").is_err());
     }
 
     /// The URL fills exactly the members Table 5.2.23-1 leaves the body unable
     /// to express, and the page it names is the one clause 5.5.9 cuts.
     #[test]
     fn applying_the_url_parameters_fills_the_members_the_body_cannot_carry() {
-        let url = serde_urlencoded::from_str::<TemporalPostQueryParams>("limit=3&offset=6&count=true&local=true").expect("query parses");
+        let url = form::from_str::<TemporalPostQueryParams>("limit=3&offset=6&count=true&local=true").expect("query parses");
         let mut params = TemporalQueryParameters::default();
 
         url.apply_to(&mut params);
@@ -146,7 +147,7 @@ mod tests {
     /// clause 5.5.9 defaults decide the page.
     #[test]
     fn an_empty_query_string_leaves_the_body_query_untouched() {
-        let url = serde_urlencoded::from_str::<TemporalPostQueryParams>("").expect("query parses");
+        let url = form::from_str::<TemporalPostQueryParams>("").expect("query parses");
         let mut params = TemporalQueryParameters::default();
 
         url.apply_to(&mut params);

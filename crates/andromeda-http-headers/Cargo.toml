@@ -24,6 +24,7 @@ httpdate = "1.0.4"
 indexmap = "2.15.0"
 iri-rs = "4.1.1"
 mediatype = "0.23.0"
+pct = "5.1.0"
 serde_with = "3.25.0"
 strum = { version = "0.28.0", features = ["derive"] }
 thiserror = "2.0.24"

@@ -45,8 +45,8 @@ andromeda_ngsi_ld_lexicon::impl_try_from_parsed_text!(CountPolicy);
 #[cfg(test)]
 mod tests {
     use crate::count_policy::CountPolicy;
+    use pct::form::{self, DeserializeError};
     use serde::Deserialize;
-    use serde_urlencoded::de::Error as UrlencodedError;
 
     /// A parameter set reading the clause 6.3.13 `count` the way every paged
     /// operation does.
@@ -57,8 +57,8 @@ mod tests {
         count: CountPolicy,
     }
 
-    fn read(query: &str) -> Result<CountPolicy, UrlencodedError> {
-        serde_urlencoded::from_str::<Counted>(query).map(|counted| counted.count)
+    fn read(query: &str) -> Result<CountPolicy, DeserializeError> {
+        form::from_str::<Counted>(query).map(|counted| counted.count)
     }
 
     /// Under Table 6.3.13-1 `count=true` asks for the total, and `count=false`

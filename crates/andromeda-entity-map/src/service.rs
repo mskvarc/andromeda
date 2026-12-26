@@ -280,6 +280,7 @@ mod tests {
         query::entity::parameters::EntityQueryParameters,
     };
     use chrono::{DateTime, Utc};
+    use pct::form;
     use std::sync::{Arc, Mutex};
 
     /// A store over a vector, deciding liveness by `expiresAt` like the durable one.
@@ -394,7 +395,7 @@ mod tests {
     /// The fingerprint of the query [`selection`] describes, whose other
     /// inputs are those the query string `inputs` writes.
     fn query_with(entity_type: &str, ids: &[&str], q: Option<&str>, inputs: &str) -> Result<RequestFingerprint, EntityMapError> {
-        let params = serde_urlencoded::from_str::<EntityQueryParameters>(inputs).expect("a valid test fixture");
+        let params = form::from_str::<EntityQueryParameters>(inputs).expect("a valid test fixture");
         let inputs = FollowUpInputs::of_entity_query(&params, ContextReference::new(CONTEXT));
         fingerprint_of(FingerprintedRequest::QueryEntities {
             selection: &selection(entity_type, ids, q),

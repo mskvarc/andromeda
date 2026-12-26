@@ -19,6 +19,7 @@ impl TemporalQueryParameters {
 mod tests {
     use crate::query::temporal::TemporalQueryParameters;
     use andromeda_ngsi_ld_lexicon::aggr_method::AggrMethod;
+    use pct::form;
 
     #[test]
     fn the_added_methods_follow_the_ones_of_the_client() {
@@ -26,7 +27,7 @@ mod tests {
             ("aggrMethods=avg,max", vec![AggrMethod::Avg, AggrMethod::Max, AggrMethod::TotalCount]),
             ("type=Room", vec![AggrMethod::TotalCount]),
         ] {
-            let client: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+            let client: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
             pretty_assertions::assert_eq!(client.asking_also(&[AggrMethod::TotalCount]).aggr_methods, Some(methods), "{query}");
         }
     }

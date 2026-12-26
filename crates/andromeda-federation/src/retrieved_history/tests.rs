@@ -12,6 +12,7 @@ use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, temporal::temporal_history::TemporalHistory};
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
 use http::StatusCode;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::json;
 use std::{num::NonZeroU32, sync::Arc};
@@ -58,7 +59,7 @@ async fn gathered(pages: [ResponseTemplate; 3], maximum: u32) -> (usize, Vec<Str
     .expect("a valid registration");
     let service = offline_service_over(Arc::new(FixedRegistrationStore::new(vec![registration])));
     let id: Identifier = VEHICLE.parse().expect("a valid identifier");
-    let params: TemporalQueryParameters = serde_urlencoded::from_str("timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str("timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
     let request = ForwardRetrieveRequest {
         entity_id: &id,
         reach: SourceReach::Every,

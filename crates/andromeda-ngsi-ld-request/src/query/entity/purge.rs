@@ -241,6 +241,7 @@ mod tests {
             permissive_admission::PERMISSIVE,
         },
     };
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     fn admitted(query: &str) -> Result<PurgeSelection, ParameterError> {
@@ -248,7 +249,7 @@ mod tests {
     }
 
     fn params(query: &str) -> PurgeEntitiesParameters {
-        serde_urlencoded::from_str(query).expect("a decodable purge")
+        form::from_str(query).expect("a decodable purge")
     }
 
     /// Table 6.4.3.3-1 with `attrs`, `local` and the dataset-scope extension.
@@ -289,7 +290,7 @@ mod tests {
             "entityMapLifetime=PT1H",
             "splitEntities=true",
         ] {
-            let message = serde_urlencoded::from_str::<PurgeEntitiesParameters>(&format!("type=Vehicle&{parameter}"))
+            let message = form::from_str::<PurgeEntitiesParameters>(&format!("type=Vehicle&{parameter}"))
                 .expect_err(parameter)
                 .to_string();
             assert!(message.contains("unknown field"), "{parameter}: {message}");

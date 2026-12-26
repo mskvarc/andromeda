@@ -142,6 +142,7 @@ mod tests {
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_model::query::body::Query;
     use andromeda_ngsi_ld_query::count_policy::CountPolicy;
+    use pct::form;
     use sonic_rs::json;
 
     fn body_query() -> Query {
@@ -152,7 +153,7 @@ mod tests {
     /// place it can name one.
     #[test]
     fn apply_url_parameters_moves_the_page() {
-        let url: PostQueryParams = serde_urlencoded::from_str("limit=3&offset=6&count=true").expect("valid URL parameters");
+        let url: PostQueryParams = form::from_str("limit=3&offset=6&count=true").expect("valid URL parameters");
         let query = url.parameters_of(body_query()).expect("an entity query");
         pretty_assertions::assert_eq!(
             query.page,
@@ -171,8 +172,7 @@ mod tests {
     /// `local` to the POST binding, and the body has no member for them.
     #[test]
     fn the_granted_url_parameters_reach_the_query() {
-        let url: PostQueryParams =
-            serde_urlencoded::from_str("format=keyValues&options=sysAttrs&geometryProperty=position&local=true").expect("valid URL parameters");
+        let url: PostQueryParams = form::from_str("format=keyValues&options=sysAttrs&geometryProperty=position&local=true").expect("valid URL parameters");
         let query = url.parameters_of(body_query()).expect("an entity query");
         assert!(query.format.is_some() && query.options.is_some());
         pretty_assertions::assert_eq!(query.geometry_property.as_ref().map(AttributeName::as_str), Some("position"));
@@ -194,7 +194,7 @@ mod tests {
             "type=Vehicle",
             "attrs=speed",
         ] {
-            let message = serde_urlencoded::from_str::<PostQueryParams>(parameter).expect_err(parameter).to_string();
+            let message = form::from_str::<PostQueryParams>(parameter).expect_err(parameter).to_string();
             assert!(message.contains("unknown field"), "{parameter}: {message}");
         }
     }
@@ -202,9 +202,9 @@ mod tests {
     /// Clause 6.3.18 gives every `/entityOperations/` operation `local`.
     #[test]
     fn the_batch_upsert_and_update_read_local() {
-        let upsert: UpsertParams = serde_urlencoded::from_str("options=update&local=true").expect("parses");
+        let upsert: UpsertParams = form::from_str("options=update&local=true").expect("parses");
         pretty_assertions::assert_eq!(upsert.local, Some(true));
-        let update: UpdateParams = serde_urlencoded::from_str("options=noOverwrite&local=true").expect("parses");
+        let update: UpdateParams = form::from_str("options=noOverwrite&local=true").expect("parses");
         pretty_assertions::assert_eq!(update.local, Some(true));
     }
 }

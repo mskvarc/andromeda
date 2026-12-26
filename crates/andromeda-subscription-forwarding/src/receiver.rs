@@ -1,18 +1,16 @@
 //! The notification endpoint this broker advertises to context sources.
 
+use andromeda_federation::endpoint_path::path_above_api_base;
 use andromeda_ngsi_ld_lexicon::dereferenceable_uri::DereferenceableUri;
 use andromeda_ngsi_ld_model::{notification_media_type::NotificationMediaType, subscription::Endpoint};
 use url::Url;
 
-/// The NGSI-LD API base an advertised origin may already be spelled with.
-const API_BASE: [&str; 2] = ["ngsi-ld", "v1"];
-
 /// The path of the inbound notification resource below the advertised origin:
 /// a route no NGSI-LD clause defines, so it lives in Andromeda's own namespace.
-const NOTIFICATIONS_PATH: [&str; 4] = ["ngsi-ld", "andromeda", "v1", "notifications"];
+const NOTIFICATIONS_PATH: &str = "/ngsi-ld/andromeda/v1/notifications";
 
 /// The path a peer of release 1.0.0 takes notifications at.
-const RELEASE_1_0_0_NOTIFICATIONS_PATH: [&str; 3] = ["ngsi-ld", "v1", "notifications"];
+const RELEASE_1_0_0_NOTIFICATIONS_PATH: &str = "/ngsi-ld/v1/notifications";
 
 /// The URL a context source notifies this broker at (clauses 5.8.1.4 and 5.8.6).
 ///
@@ -25,7 +23,7 @@ impl ReceiverEndpoint {
     /// The receiver below the advertised origin.
     #[must_use]
     pub fn from_advertised(advertised: &Url) -> Option<ReceiverEndpoint> {
-        ReceiverEndpoint::below(advertised, &NOTIFICATIONS_PATH)
+        ReceiverEndpoint::below(advertised, NOTIFICATIONS_PATH)
     }
 
     /// Whether `endpoint` is where the broker reached at `peer` takes the
@@ -33,27 +31,20 @@ impl ReceiverEndpoint {
     /// subscription notifying there is a copy that broker placed here.
     #[must_use]
     pub fn is_receiver_of(peer: &Url, endpoint: &Url) -> bool {
-        [NOTIFICATIONS_PATH.as_slice(), RELEASE_1_0_0_NOTIFICATIONS_PATH.as_slice()]
+        [NOTIFICATIONS_PATH, RELEASE_1_0_0_NOTIFICATIONS_PATH]
             .into_iter()
             .any(|path| ReceiverEndpoint::below(peer, path).is_some_and(|receiver| receiver.0 == *endpoint))
     }
 
     /// The receiver at `path` below the origin `advertised`.
-    fn below(advertised: &Url, path: &[&str]) -> Option<ReceiverEndpoint> {
+    fn below(advertised: &Url, path: &str) -> Option<ReceiverEndpoint> {
+        if advertised.cannot_be_a_base() {
+            return None;
+        }
+        let mut url = advertised.clone();
         // An origin spelled with the NGSI-LD API base names the same broker, so
         // the base gives way to the receiver's own path rather than prefixing it.
-        let spelled_with_api_base = advertised
-            .path_segments()
-            .is_some_and(|segments| segments.filter(|segment| !segment.is_empty()).collect::<Vec<_>>().ends_with(&API_BASE));
-        let mut url = advertised.clone();
-        {
-            let mut segments = url.path_segments_mut().ok()?;
-            segments.pop_if_empty();
-            if spelled_with_api_base {
-                segments.pop().pop();
-            }
-            segments.extend(path);
-        }
+        url.set_path(&format!("{}{path}", path_above_api_base(advertised)));
         url.set_query(None);
         url.set_fragment(None);
         Some(ReceiverEndpoint(url))

@@ -187,13 +187,14 @@ fn whole_history(interval: TimeInterval, timeproperty: TimeProp) -> TemporalQuer
 mod tests {
     use crate::query::temporal::{TemporalQueryParameters, group_keys::ScopeDating};
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time::rendering::instant_text, time_prop::TimeProp, time_rel::TimeRel};
+    use pct::form;
     use pretty_assertions::assert_eq;
     use std::num::NonZeroU32;
 
     const WINDOW: &str = "timerel=between&timeAt=2026-11-06T08:00:00Z&endTimeAt=2026-11-06T12:00:00Z";
 
     fn query(raw: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(raw).expect("a valid temporal query")
+        form::from_str(raw).expect("a valid temporal query")
     }
 
     fn truck() -> Identifier {

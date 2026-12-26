@@ -56,6 +56,7 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use futures::{StreamExt, TryStreamExt, stream};
 use iri_rs::IriBuf;
+use pct::form;
 use sonic_rs::json;
 use std::{
     collections::HashMap,
@@ -426,7 +427,7 @@ async fn gathered(parameters: &str) -> Vec<Entity> {
 /// `filters`, compacted as a query response writes it.
 async fn read_page(parameters: &str, filters: CandidateFilters) -> Vec<Entity> {
     let service = service();
-    let parameters = serde_urlencoded::from_str::<EntityQueryParameters>(parameters)
+    let parameters = form::from_str::<EntityQueryParameters>(parameters)
         .expect("valid query parameters")
         .admit(EntityQueryOperation::Query, service.filter_admission())
         .expect("a query validation admits");
@@ -471,7 +472,7 @@ async fn a_query_page_with_sys_attrs_carries_the_times_read_with_each_state() {
 async fn the_page_entries_of_the_kept_heads_are_narrowed_one_by_one() {
     let store = store_holding(&vehicle());
     let service = service_over(&store);
-    let parameters = serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle&attrs=speed")
+    let parameters = form::from_str::<EntityQueryParameters>("type=Vehicle&attrs=speed")
         .expect("valid query parameters")
         .admit(EntityQueryOperation::Query, service.filter_admission())
         .expect("a query validation admits");
@@ -518,7 +519,7 @@ async fn the_page_entries_of_the_kept_heads_are_narrowed_one_by_one() {
 #[tokio::test]
 async fn a_part_an_auxiliary_source_is_added_to_is_selected_over_every_dataset() {
     let service = service();
-    let parameters = serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle&pick=speed&datasetId=urn:ngsi-ld:Dataset:b")
+    let parameters = form::from_str::<EntityQueryParameters>("type=Vehicle&pick=speed&datasetId=urn:ngsi-ld:Dataset:b")
         .expect("valid query parameters")
         .admit(EntityQueryOperation::Query, service.filter_admission())
         .expect("a query validation admits");
@@ -583,7 +584,7 @@ async fn a_retrieval_and_a_query_page_read_instance_times_as_the_caller_chose() 
             .read_held(&ContextTarget::Live, &id(VEHICLE), &retrieval, &context)
             .await
             .expect("the store holds the Vehicle");
-        let parameters = serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle")
+        let parameters = form::from_str::<EntityQueryParameters>("type=Vehicle")
             .expect("valid query parameters")
             .admit(EntityQueryOperation::Query, service.filter_admission())
             .expect("a query validation admits");

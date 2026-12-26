@@ -278,6 +278,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
     use iri_rs::IriBuf;
+    use pct::form;
     use sonic_rs::{Value, json};
     use std::{
         num::NonZeroUsize,
@@ -542,7 +543,7 @@ mod tests {
     /// past the position limit of the request is refused as too complex.
     #[test]
     fn an_ordering_reference_read_past_the_limit_of_the_request_is_too_complex() {
-        let mut params = serde_urlencoded::from_str::<EntityQueryParameters>("type=Vehicle").expect("valid query parameters");
+        let mut params = form::from_str::<EntityQueryParameters>("type=Vehicle").expect("valid query parameters");
         params.ordering.geometry = Some(OrderingReference::PastLimit(GeometryPositionLimit::new(
             NonZeroUsize::new(3).expect("a positive limit"),
         )));

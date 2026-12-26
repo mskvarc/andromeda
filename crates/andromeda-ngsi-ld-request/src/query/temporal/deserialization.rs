@@ -64,6 +64,7 @@ fn aggregation_methods(raw: &str) -> Result<Vec<AggrMethod>, AggrMethodsError> {
 mod tests {
     use crate::{params_from_query, query::temporal::TemporalQueryParameters, representation_parameter::WrittenValue};
     use andromeda_ngsi_ld_lexicon::{aggr_method::AggrMethod, temporal_format::TemporalFormat, time_prop::TimeProp, time_rel::TimeRel};
+    use pct::form;
 
     fn params_from_query(query: &str) -> TemporalQueryParameters {
         params_from_query!(query, TemporalQueryParameters)
@@ -80,7 +81,7 @@ mod tests {
     /// while the query deserialises, naming the value and the relationships.
     #[test]
     fn timerel_invalid_is_rejected_at_the_boundary() {
-        let error = serde_urlencoded::from_str::<TemporalQueryParameters>("timerel=invalid").expect_err("an unknown timerel is refused");
+        let error = form::from_str::<TemporalQueryParameters>("timerel=invalid").expect_err("an unknown timerel is refused");
         pretty_assertions::assert_eq!(error.to_string(), "'invalid' is not one of before, after, between");
     }
 
@@ -94,7 +95,7 @@ mod tests {
     /// client's typo must not quietly query a different axis.
     #[test]
     fn timeproperty_rejects_unrecognized_value_at_the_boundary() {
-        let error = serde_urlencoded::from_str::<TemporalQueryParameters>("timeproperty=bogus").expect_err("an unknown timeproperty is refused");
+        let error = form::from_str::<TemporalQueryParameters>("timeproperty=bogus").expect_err("an unknown timeproperty is refused");
         pretty_assertions::assert_eq!(error.to_string(), "'bogus' is not one of observedAt, createdAt, modifiedAt, deletedAt");
     }
 
@@ -110,7 +111,7 @@ mod tests {
         );
         // Clause 6.3.20: the value survives decoding so the refusal can name
         // its error type, and Table 6.3.12-1's grammar refuses it.
-        let normalized: TemporalQueryParameters = serde_urlencoded::from_str("format=normalized").expect("the parameter set decodes");
+        let normalized: TemporalQueryParameters = form::from_str("format=normalized").expect("the parameter set decodes");
         assert!(normalized.parse_format().is_err());
     }
 
@@ -127,12 +128,12 @@ mod tests {
 
     #[test]
     fn an_unknown_aggr_method_is_rejected_at_the_boundary_naming_it_and_the_methods() {
-        let error = serde_urlencoded::from_str::<TemporalQueryParameters>("aggrMethods=avg,median").expect_err("an unknown method is refused");
+        let error = form::from_str::<TemporalQueryParameters>("aggrMethods=avg,median").expect_err("an unknown method is refused");
         pretty_assertions::assert_eq!(
             error.to_string(),
             "'median' is not one of avg, min, max, sum, sumsq, stddev, totalCount, distinctCount"
         );
-        let empty = serde_urlencoded::from_str::<TemporalQueryParameters>("aggrMethods=avg,,min").expect_err("an empty member is refused");
+        let empty = form::from_str::<TemporalQueryParameters>("aggrMethods=avg,,min").expect_err("an empty member is refused");
         pretty_assertions::assert_eq!(empty.to_string(), "aggregation method list contains an empty member");
     }
 }

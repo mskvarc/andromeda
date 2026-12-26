@@ -7,7 +7,7 @@ use ngsi_ld::{
     http::{ContextDelivery, CreateOutcome, headers::Accept},
     model::NgsiLdMediaType,
 };
-use percent_encoding::percent_decode_str;
+use pct::decode_lenient;
 
 /// Pins: Create Entity under a body @context `[{"@base": <base>}, core]` whose `id`, `object`, `datasetId` and
 /// `objectList` entries are absolute URIs answers 201 with a `Location` naming the Entity, and Retrieve Entity under
@@ -25,7 +25,7 @@ async fn n_ctx_exp_9082_absolute_identifiers_under_a_body_base_are_stored_as_wri
     let location = match &created.outcome {
         CreateOutcome::Created { location } | CreateOutcome::PartiallyCreated { location, .. } => location
             .valid()
-            .map(|location| percent_decode_str(location.as_str()).decode_utf8_lossy().into_owned()),
+            .map(|location| decode_lenient(location.as_str()).into_utf8_lossy().into_owned()),
     };
     expect_that!(location, some(ends_with(ids.e1.as_str())));
     let retrieved = broker

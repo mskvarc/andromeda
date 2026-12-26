@@ -244,6 +244,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
     use andromeda_ngsi_ld_query::{filter::Filter, geo::geo_constraint::GeoConstraint, name_stage::Written, type_selection::TypeSelection};
+    use pct::form;
 
     fn attrs(names: &[&str]) -> Vec<AttributeName> {
         names.iter().map(|name| name.parse().expect("a valid Attribute name")).collect()
@@ -258,7 +259,7 @@ mod tests {
     }
 
     fn geo() -> GeoConstraint<Written> {
-        serde_urlencoded::from_str::<OptionalGeoQuery>("georel=near%3BmaxDistance==100&geometry=Point&coordinates=[1,2]")
+        form::from_str::<OptionalGeoQuery>("georel=near%3BmaxDistance==100&geometry=Point&coordinates=[1,2]")
             .expect("a valid geoquery")
             .0
             .expect("present")

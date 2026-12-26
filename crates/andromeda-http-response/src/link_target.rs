@@ -14,14 +14,16 @@ use andromeda_http_headers::{
     link::{header::Link, relation_type::RelationType, value::LinkValue},
     media_type::ResponseMediaType,
 };
+use andromeda_ngsi_ld_request::decoded_pairs::decoded_pairs;
 use axum::{
     http::{Uri, header::LINK},
     response::Response,
 };
 use iri_rs::IriRefBuf;
 use mediatype::MediaTypeBuf;
+use pct::form;
 use thiserror::Error;
-use url::{Url, form_urlencoded};
+use url::Url;
 
 /// The request a response's pointers rebuild, as a client reaches it through
 /// the `apiRoot`.
@@ -99,15 +101,9 @@ pub struct NotAPostedQuery;
 /// removed from its query string and `set` appended in order; every other
 /// parameter keeps its place and value.
 pub(crate) fn rebuilt_target(request: &PointedRequest, replaced: &[&str], set: &[(&str, &str)]) -> String {
-    let kept = request.query().map_or_default(|query| {
-        form_urlencoded::parse(query.as_bytes())
-            .filter(|(key, _)| !replaced.contains(&key.as_ref()))
-            .collect::<Vec<_>>()
-    });
-    let query = form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(kept)
-        .extend_pairs(set.iter().copied())
-        .finish();
+    let kept = decoded_pairs(request.query().unwrap_or_default()).filter(|(key, _)| !replaced.contains(&key.as_ref()));
+    let mut query = String::new();
+    form::Serializer::new(&mut query).extend_pairs(kept).extend_pairs(set.iter().copied());
     let path = request.path();
     if query.is_empty() { path } else { format!("{path}?{query}") }
 }

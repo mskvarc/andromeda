@@ -34,6 +34,7 @@ pub enum LanguageTagParameterError {
 mod tests {
     use crate::language_tag::deserialize_optional_language_tag;
     use endonym::tag::LanguageTag;
+    use pct::form;
     use serde::Deserialize;
 
     #[derive(Deserialize)]
@@ -44,14 +45,14 @@ mod tests {
 
     #[test]
     fn a_valid_tag_is_read_and_absence_is_none() {
-        let parameters: Parameters = serde_urlencoded::from_str("lang=fr-CH").expect("valid tag");
+        let parameters: Parameters = form::from_str("lang=fr-CH").expect("valid tag");
         pretty_assertions::assert_eq!(parameters.lang.as_ref().map(ToString::to_string).as_deref(), Some("fr-CH"));
-        let absent: Parameters = serde_urlencoded::from_str("").expect("parses");
+        let absent: Parameters = form::from_str("").expect("parses");
         assert!(absent.lang.is_none());
     }
 
     #[test]
     fn a_malformed_tag_is_rejected() {
-        assert!(serde_urlencoded::from_str::<Parameters>("lang=not_a_language").is_err());
+        assert!(form::from_str::<Parameters>("lang=not_a_language").is_err());
     }
 }

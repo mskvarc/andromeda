@@ -6,6 +6,7 @@ use andromeda_ngsi_ld_lexicon::{identifier::Identifier, time_prop::TimeProp};
 use andromeda_ngsi_ld_model::temporal::temporal_history::TemporalHistory;
 use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+use pct::form;
 use pretty_assertions::assert_eq;
 use std::{collections::HashSet, slice};
 
@@ -17,7 +18,7 @@ async fn selected(histories: Vec<TemporalHistory>, query: &str) -> Vec<Vec<Strin
 
 /// [`selected`], the store having selected the entities `here` names.
 async fn selected_beside(mut histories: Vec<TemporalHistory>, query: &str, here: &HashSet<Identifier>) -> Vec<Vec<String>> {
-    let params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
     service(StubBroker::new([]))
         .select_by_attributes(&mut histories, &params, &context(), here)
         .await
@@ -79,7 +80,7 @@ async fn a_read_keeps_the_scope_unless_a_list_leaves_it_out() {
         ("omit=velocity", ScopeStanding::Kept),
         ("omit=scope", ScopeStanding::LeftOut),
     ] {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(lists).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(lists).expect("a valid temporal query");
         let read = service(StubBroker::new([])).scope_standing(&params, &context()).await;
         assert_eq!(read.expect("every name expands"), standing, "{lists}");
     }
@@ -97,7 +98,7 @@ async fn a_gathered_read_has_a_use_for_the_scope_it_answers_or_filters_by() {
         ("scopeQ=/a&attrs=velocity&pick=id", ScopeStanding::Kept),
         ("scopeQ=/a&format=aggregatedValues&aggrMethods=max", ScopeStanding::Kept),
     ] {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(query).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(query).expect("a valid temporal query");
         let read = service(StubBroker::new([])).gathered_scope(&params, &context()).await;
         assert_eq!(read.expect("every name expands"), standing, "{query}");
     }
@@ -107,7 +108,7 @@ async fn a_gathered_read_has_a_use_for_the_scope_it_answers_or_filters_by() {
 /// attribute, whatever the `datasetId`s step S8 keeps afterwards.
 #[tokio::test]
 async fn a_part_holding_a_named_attribute_selects_its_entity() {
-    let params: TemporalQueryParameters = serde_urlencoded::from_str("attrs=velocity&datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str("attrs=velocity&datasetId=urn:ngsi-ld:Dataset:a").expect("a valid temporal query");
     let vehicle = HashSet::from([uri("urn:ngsi-ld:Vehicle:1")]);
     for (part, expected) in [
         (instances().await, vehicle.clone()),
@@ -135,7 +136,7 @@ async fn a_part_selects_its_entity_by_an_instance_in_the_window_alone() {
         (&held, "timerel=before&timeAt=2020-01-01T00:00:00Z", false),
         (&cut, "timerel=after&timeAt=2020-01-01T00:00:00Z", true),
     ] {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(&format!("attrs=velocity&{window}")).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(&format!("attrs=velocity&{window}")).expect("a valid temporal query");
         let selected = service(StubBroker::new([]))
             .selected_by_a_part([part], &params, &context())
             .await

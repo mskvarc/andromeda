@@ -208,6 +208,7 @@ mod tests {
         query_digest::QueryDigest,
     };
     use andromeda_ngsi_ld_query::cursor::PageCursor;
+    use pct::form;
     use pretty_assertions::assert_eq;
     use serde::Deserialize;
 
@@ -228,11 +229,11 @@ mod tests {
     }
 
     fn parsed(query: &str) -> PageParameters {
-        serde_urlencoded::from_str::<Carrier>(query).expect("parses").page
+        form::from_str::<Carrier>(query).expect("parses").page
     }
 
     fn rejection(query: &str) -> String {
-        serde_urlencoded::from_str::<Carrier>(query).expect_err("rejected").to_string()
+        form::from_str::<Carrier>(query).expect_err("rejected").to_string()
     }
 
     /// Under `flatten` the numbers arrive as text and are read from it.
@@ -293,7 +294,7 @@ mod tests {
     #[test]
     fn the_post_binding_declares_no_context_or_query_digest() {
         for parameter in ["pageContext=x", "pageQuery=x"] {
-            let message = serde_urlencoded::from_str::<PostedCarrier>(parameter).expect_err("rejected").to_string();
+            let message = form::from_str::<PostedCarrier>(parameter).expect_err("rejected").to_string();
             assert!(message.contains("unknown field"), "{message}");
         }
     }
@@ -302,7 +303,7 @@ mod tests {
     /// binding does.
     #[test]
     fn the_post_binding_reads_limit_offset_and_cursor() {
-        let page = serde_urlencoded::from_str::<PostedCarrier>("limit=3&offset=6&cursor=").expect("parses").page;
+        let page = form::from_str::<PostedCarrier>("limit=3&offset=6&cursor=").expect("parses").page;
         assert_eq!(
             PageParameters::from(page),
             PageParameters {

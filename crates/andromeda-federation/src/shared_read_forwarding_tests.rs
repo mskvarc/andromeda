@@ -39,6 +39,7 @@ use andromeda_ngsi_ld_model::{
 use andromeda_ngsi_ld_query::temporal::scope_standing::ScopeStanding;
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
 use http::StatusCode;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::{JsonContainerTrait, Value, json};
 use std::{sync::Arc, time::Duration};
@@ -85,7 +86,7 @@ fn vehicle() -> Value {
 /// What the temporal retrieval of the vehicle is answered with.
 async fn retrieved(service: &FederationService) -> Vec<ForwardedTemporalEntities> {
     let id: Identifier = VEHICLE.parse().expect("a valid identifier");
-    let params: TemporalQueryParameters = serde_urlencoded::from_str("timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
+    let params: TemporalQueryParameters = form::from_str("timerel=after&timeAt=2019-01-01T00:00:00Z").expect("a valid temporal query");
     let request = ForwardRetrieveRequest {
         entity_id: &id,
         reach: SourceReach::Every,
@@ -110,7 +111,7 @@ async fn retrieved(service: &FederationService) -> Vec<ForwardedTemporalEntities
 
 /// What the query of every vehicle is answered with.
 async fn queried(service: &FederationService, delivery: QueryDelivery) -> ForwardReadOutcome<ForwardedEntities> {
-    let params: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle").expect("a valid query");
+    let params: EntityQueryParameters = form::from_str("type=Vehicle").expect("a valid query");
     let budget = ResultBudget::new(service.result_limits());
     let context = ContextSpec::none();
     let request = || ForwardQueryRequest {
@@ -307,8 +308,7 @@ async fn the_pages_of_an_answer_are_each_asked_for_once() {
 /// What the walk of every vehicle's history over an open window is answered with.
 async fn walked(service: &FederationService) -> ForwardReadOutcome<ForwardedTemporalEntities> {
     let query: TemporalQueryParameters =
-        serde_urlencoded::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=max")
-            .expect("a valid temporal query");
+        form::from_str("type=Vehicle&timerel=after&timeAt=2019-01-01T00:00:00Z&format=aggregatedValues&aggrMethods=max").expect("a valid temporal query");
     let budget = ResultBudget::new(service.result_limits());
     let instances = InstanceBudget::new(service.max_query_instances());
     service

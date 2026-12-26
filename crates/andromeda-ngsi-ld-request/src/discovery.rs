@@ -25,17 +25,18 @@ query_parameter_set!(DiscoveryListParams { Details, Local });
 #[cfg(test)]
 mod tests {
     use crate::discovery::DiscoveryListParams;
+    use pct::form;
 
     #[test]
     fn both_parameters_default_to_absent() {
-        let params: DiscoveryListParams = serde_urlencoded::from_str("").expect("parses");
+        let params: DiscoveryListParams = form::from_str("").expect("parses");
         assert!(!params.details);
         pretty_assertions::assert_eq!(params.local, None);
     }
 
     #[test]
     fn both_parameters_are_read_when_present() {
-        let params: DiscoveryListParams = serde_urlencoded::from_str("details=true&local=false").expect("parses");
+        let params: DiscoveryListParams = form::from_str("details=true&local=false").expect("parses");
         assert!(params.details);
         pretty_assertions::assert_eq!(params.local, Some(false));
     }

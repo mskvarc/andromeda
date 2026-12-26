@@ -229,6 +229,7 @@ mod tests {
         projection::exclusivity::ProjectionConflict,
     };
     use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
+    use pct::form;
 
     fn params_from_query(query: &str) -> EntityQueryParameters {
         params_from_query!(query, EntityQueryParameters)
@@ -278,8 +279,8 @@ mod tests {
     /// Clause 4.23.3 has no `!` prefix; a descending term is `name;desc`.
     #[test]
     fn parse_order_by_refuses_bang_prefix() {
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("orderBy=!temperature").is_err());
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("orderBy=speed,!temperature").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("orderBy=!temperature").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("orderBy=speed,!temperature").is_err());
     }
 
     #[test]
@@ -344,7 +345,7 @@ mod tests {
         // Clause 4.23 defines exactly asc/desc/dist-asc/dist-desc. An
         // unrecognised direction is a malformed request, not a term to silently
         // drop: dropping it would quietly discard the client's ordering.
-        let parsed = serde_urlencoded::from_str::<EntityQueryParameters>("orderBy=name;invalid");
+        let parsed = form::from_str::<EntityQueryParameters>("orderBy=name;invalid");
         assert!(parsed.is_err());
     }
 
@@ -559,12 +560,12 @@ mod tests {
 
     #[test]
     fn deserialization_rejects_invalid_id() {
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("id=thisisaninvaliduri").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("id=thisisaninvaliduri").is_err());
     }
 
     #[test]
     fn deserialization_rejects_empty_id_pattern() {
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("idPattern=%20").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("idPattern=%20").is_err());
     }
 
     #[test]
@@ -595,17 +596,17 @@ mod tests {
 
     #[test]
     fn validate_rejects_geometry_collection() {
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("orderFrom=%5B8%2C40%5D&orderGeometry=GeometryCollection").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("orderFrom=%5B8%2C40%5D&orderGeometry=GeometryCollection").is_err());
     }
 
     #[test]
     fn validate_rejects_invalid_order_geometry() {
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("orderFrom=%5B8%2C40%5D&orderGeometry=Hexagon").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("orderFrom=%5B8%2C40%5D&orderGeometry=Hexagon").is_err());
     }
 
     #[test]
     fn validate_rejects_invalid_order_from_json() {
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("orderFrom=notjson").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("orderFrom=notjson").is_err());
     }
 
     /// Clause 5.7.2.4 lists the type selector, the attribute list, the `q`
@@ -644,7 +645,7 @@ mod tests {
 
     #[test]
     fn deserialization_rejects_an_empty_q_expression() {
-        let parsed = serde_urlencoded::from_str::<EntityQueryParameters>("q=%20");
+        let parsed = form::from_str::<EntityQueryParameters>("q=%20");
         assert!(parsed.is_err());
     }
 
@@ -729,15 +730,14 @@ mod tests {
     #[test]
     fn url_geo_query_is_decoded_as_one_typed_value() {
         let params: EntityQueryParameters =
-            serde_urlencoded::from_str("georel=near%3BmaxDistance%3D%3D2000&geometry=Point&coordinates=%5B13.4%2C52.5%5D&geoproperty=location")
-                .expect("valid geo query");
+            form::from_str("georel=near%3BmaxDistance%3D%3D2000&geometry=Point&coordinates=%5B13.4%2C52.5%5D&geoproperty=location").expect("valid geo query");
         let geo = params.geo.0.expect("decoded geo query");
         pretty_assertions::assert_eq!(geo.geoproperty.as_ref().map(AsRef::<str>::as_ref), Some("location"));
     }
 
     #[test]
     fn url_geo_query_rejects_an_incomplete_triple_at_extraction() {
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("georel=within&geometry=Point").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("georel=within&geometry=Point").is_err());
     }
 
     #[test]
@@ -757,8 +757,8 @@ mod tests {
     fn validate_rejects_a_malformed_selection_expression_at_the_boundary() {
         // Clause 5.7.2: malformed language values are a 400 at the request
         // boundary, never a failure once the query reaches compilation.
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("type=(Building").is_err());
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("scopeQ=(/A;/B").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("type=(Building").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("scopeQ=(/A;/B").is_err());
         assert!(
             params_from_query("type=Vehicle&scopeQ=(/A;/B)&q=speed%3E50")
                 .admit(EntityQueryOperation::Query, PERMISSIVE)
@@ -772,7 +772,7 @@ mod tests {
     #[test]
     fn the_purge_members_are_unknown_to_a_query() {
         for query in ["type=Vehicle&drop=speed", "type=Vehicle&keep=speed", "type=Vehicle&deleteAll=true"] {
-            let message = serde_urlencoded::from_str::<EntityQueryParameters>(query).expect_err(query).to_string();
+            let message = form::from_str::<EntityQueryParameters>(query).expect_err(query).to_string();
             assert!(message.contains("unknown field"), "{query}: {message}");
         }
     }

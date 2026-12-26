@@ -1,6 +1,6 @@
 //! None of these is the client's doing: each is a property of a registration the broker admitted or of the broker's own configuration, so a broken one is answered `InternalError`.
 
-use crate::forwarded_parameter::ForwardedParameter;
+use crate::{forwarded_parameter::ForwardedParameter, forwarding_url::PathStep};
 use andromeda_http_headers::received_protocol::ReceivedProtocolError;
 use andromeda_ngsi_ld_lexicon::{
     identifier::{Identifier, IdentifierParseError},
@@ -39,6 +39,10 @@ pub enum FederationInvariant {
     /// identifier, although the narrowing took it from a parsed query.
     #[error("an identifier of a forwarded batch query is not an NGSI-LD identifier: {0}")]
     ForwardedIdentifier(#[source] IdentifierParseError),
+    /// A segment of the path of a forwarded request is `.` or `..`, although it is a
+    /// name of the specification or an IRI, which neither is.
+    #[error("`{0}` in the path of a forwarded request names no resource")]
+    PathStep(PathStep),
     /// The clause 4.10 members a forwarded query writes do not read back as a
     /// geo-query, although the narrowing wrote them from an admitted one.
     #[error("the geo-query members of a forwarded query do not read back as a geo-query: {0}")]

@@ -415,6 +415,7 @@ mod tests {
     };
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use andromeda_temporal::{local_in_effect::LocalInEffect, split_settlement::SplitSettlement};
+    use pct::form;
     use sonic_rs::json;
 
     fn id(raw: &str) -> Identifier {
@@ -506,7 +507,7 @@ mod tests {
 
     /// The query `raw` writes.
     fn query(raw: &str) -> TemporalQueryParameters {
-        serde_urlencoded::from_str(raw).expect("a valid temporal query")
+        form::from_str(raw).expect("a valid temporal query")
     }
 
     /// Clause 5.7.4.4: a representation that is no aggregate, of a query

@@ -73,9 +73,10 @@ macro_rules! impl_shared_query_params {
 #[cfg(test)]
 #[macro_export]
 macro_rules! params_from_query {
-    ($query:expr, $ty:ty) => {
-        serde_urlencoded::from_str::<$ty>($query).expect("query parses")
-    };
+    ($query:expr, $ty:ty) => {{
+        use pct::form;
+        form::from_str::<$ty>($query).expect("query parses")
+    }};
 }
 
 #[cfg(test)]

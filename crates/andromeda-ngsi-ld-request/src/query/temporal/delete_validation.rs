@@ -58,6 +58,7 @@ impl TemporalDeleteParameters {
 mod tests {
     use crate::{error::ParameterError, params_from_query, query::temporal::delete_parameters::TemporalDeleteParameters};
     use andromeda_ngsi_ld_query::{query_error::QueryError, temporal::time_interval_error::TimeIntervalError};
+    use pct::form;
 
     fn params(query: &str) -> TemporalDeleteParameters {
         params_from_query!(query, TemporalDeleteParameters)
@@ -146,7 +147,7 @@ mod tests {
     /// query string is decoded (clause 6.3.20 pattern).
     #[test]
     fn a_read_only_parameter_is_refused_at_decode() {
-        assert!(serde_urlencoded::from_str::<TemporalDeleteParameters>("type=Vehicle&lastN=5").is_err());
-        assert!(serde_urlencoded::from_str::<TemporalDeleteParameters>("type=Vehicle&format=temporalValues").is_err());
+        assert!(form::from_str::<TemporalDeleteParameters>("type=Vehicle&lastN=5").is_err());
+        assert!(form::from_str::<TemporalDeleteParameters>("type=Vehicle&format=temporalValues").is_err());
     }
 }

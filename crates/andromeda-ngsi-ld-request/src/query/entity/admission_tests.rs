@@ -13,6 +13,7 @@ use andromeda_ngsi_ld_query::{
     filter::{compilation::FilterAdmission, complexity::FilterComplexityLimits, filter_error::FilterError, language_targeting::LanguageTargeting},
     query_error::QueryError,
 };
+use pct::form;
 use std::num::NonZeroUsize;
 
 /// The broker's default complexity limits (1000 comparisons, 16 levels) at the
@@ -28,15 +29,13 @@ fn broker(language_targeting: LanguageTargeting) -> FilterAdmission {
 }
 
 fn admitted(operation: EntityQueryOperation, query: &str, admission: FilterAdmission) -> Result<AdmittedEntityQuery, ParameterError> {
-    serde_urlencoded::from_str::<EntityQueryParameters>(query)
+    form::from_str::<EntityQueryParameters>(query)
         .expect("a decodable query")
         .admit(operation, admission)
 }
 
 fn purged(query: &str, admission: FilterAdmission) -> Result<PurgeSelection, ParameterError> {
-    serde_urlencoded::from_str::<PurgeEntitiesParameters>(query)
-        .expect("a decodable purge")
-        .admit(admission)
+    form::from_str::<PurgeEntitiesParameters>(query).expect("a decodable purge").admit(admission)
 }
 
 const BOTH_OPERATIONS: [EntityQueryOperation; 2] = [EntityQueryOperation::Query, EntityQueryOperation::EntityMap];

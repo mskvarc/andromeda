@@ -75,6 +75,7 @@ mod tests {
         pagination::page_size::PageSizeExceeded,
     };
     use andromeda_ngsi_ld_model::jsonld_context::ContextKind;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     /// List @contexts answers with 100 by default, serves 1000 and refuses
@@ -88,15 +89,15 @@ mod tests {
 
     #[test]
     fn serve_reads_the_detail_level() {
-        let params: ServeParams = serde_urlencoded::from_str("details=true").expect("valid parameters");
+        let params: ServeParams = form::from_str("details=true").expect("valid parameters");
         pretty_assertions::assert_eq!(params.details, Some(true));
-        assert!(serde_urlencoded::from_str::<ServeParams>("details=TRUE").is_err());
-        assert!(serde_urlencoded::from_str::<DeleteParams>("reload=True").is_err());
+        assert!(form::from_str::<ServeParams>("details=TRUE").is_err());
+        assert!(form::from_str::<DeleteParams>("reload=True").is_err());
     }
 
     #[test]
     fn serve_without_parameters_names_no_detail_level() {
-        let params: ServeParams = serde_urlencoded::from_str("").expect("valid parameters");
+        let params: ServeParams = form::from_str("").expect("valid parameters");
         pretty_assertions::assert_eq!(params.details, None);
     }
 
@@ -104,17 +105,17 @@ mod tests {
     /// not define, alone or beside one it does.
     #[test]
     fn every_operation_refuses_an_undefined_parameter() {
-        assert!(serde_urlencoded::from_str::<ServeParams>("bogus=1").is_err());
-        assert!(serde_urlencoded::from_str::<ServeParams>("details=true&bogus=1").is_err());
-        assert!(serde_urlencoded::from_str::<ContextListParams>("bogus=1").is_err());
-        assert!(serde_urlencoded::from_str::<DeleteParams>("bogus=1").is_err());
-        assert!(serde_urlencoded::from_str::<DeleteParams>("reload=true&bogus=1").is_err());
+        assert!(form::from_str::<ServeParams>("bogus=1").is_err());
+        assert!(form::from_str::<ServeParams>("details=true&bogus=1").is_err());
+        assert!(form::from_str::<ContextListParams>("bogus=1").is_err());
+        assert!(form::from_str::<DeleteParams>("bogus=1").is_err());
+        assert!(form::from_str::<DeleteParams>("reload=true&bogus=1").is_err());
     }
 
     /// The listing reads its filter, its detail level and the page together.
     #[test]
     fn list_reads_the_filter_the_detail_level_and_the_page() {
-        let params: ContextListParams = serde_urlencoded::from_str("kind=Hosted&details=true&limit=3&offset=6").expect("valid parameters");
+        let params: ContextListParams = form::from_str("kind=Hosted&details=true&limit=3&offset=6").expect("valid parameters");
         assert_eq!(params.kind, Some(ContextKind::Hosted));
         assert_eq!(params.details, Some(true));
         assert_eq!(params.page.limit, Some(3));
@@ -124,9 +125,7 @@ mod tests {
     /// A parameter the listing does not define stays unknown beside the page.
     #[test]
     fn list_refuses_an_undefined_parameter_beside_the_page() {
-        let message = serde_urlencoded::from_str::<ContextListParams>("limit=3&page=2")
-            .expect_err("rejected")
-            .to_string();
+        let message = form::from_str::<ContextListParams>("limit=3&page=2").expect_err("rejected").to_string();
         assert!(message.contains("unknown field"), "{message}");
     }
 }

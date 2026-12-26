@@ -22,7 +22,7 @@ use crate::api_root::{ApiRoot, ConfiguredApiRoot};
 use andromeda_http_headers::location::Location;
 use andromeda_http_response::{api_root_path::api_root_path, headers::with_location};
 use axum::{extract::FromRequestParts, http::request::Parts, response::Response};
-use pct::{PctString, UriReserved};
+use pct::rfc3986::SEGMENT;
 use std::{
     convert::Infallible,
     fmt::Display,
@@ -88,7 +88,8 @@ impl ResourceLocator {
     pub fn location(&self, collection: ResourceCollection, identifier: &impl Display) -> Option<Location> {
         let prefix = api_root_path(self.0.as_ref());
         let collection: &'static str = collection.into();
-        let segment = PctString::encode_bytes(&identifier.to_string(), UriReserved::Path);
+        let segment = identifier.to_string();
+        let segment = SEGMENT.encoder().encode(&segment);
         Location::new(format!("{prefix}/ngsi-ld/v1/{collection}/{segment}"))
     }
 
@@ -131,7 +132,7 @@ mod tests {
         http::{Request, StatusCode},
         response::IntoResponse,
     };
-    use pct::PctStr;
+    use pct::Pct;
     use std::error::Error;
     use url::Url;
 
@@ -238,7 +239,13 @@ mod tests {
                     segment.is_some_and(|segment| !segment.contains(['/', '?', '#'])),
                     "{text:?} keeps {id} in one segment"
                 );
-                pretty_assertions::assert_eq!(segment.and_then(|segment| PctStr::new(segment).ok()).map(PctStr::decode), Some(id.to_owned()));
+                pretty_assertions::assert_eq!(
+                    segment
+                        .and_then(|segment| Pct::new(segment).ok())
+                        .and_then(|segment| segment.decode_utf8().ok())
+                        .as_deref(),
+                    Some(id)
+                );
             }
         }
     }

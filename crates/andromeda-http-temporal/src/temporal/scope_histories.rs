@@ -107,6 +107,7 @@ mod tests {
     use andromeda_ngsi_ld_model::{registration::forwarding_mode::ForwardingMode, temporal::temporal_history::TemporalHistory};
     use andromeda_temporal::key_placement::placed_on;
     use futures::FutureExt;
+    use pct::form;
     use sonic_rs::{Value, json};
     use std::{collections::HashSet, sync::Mutex};
 
@@ -154,8 +155,7 @@ mod tests {
     /// the sources answer the queries with `answers` in turn.
     async fn gathered(answers: Vec<Vec<ForwardedTemporalEntities>>) -> (Vec<(String, String, Vec<Option<String>>)>, Vec<(TimeProp, Vec<Identifier>)>) {
         let params: TemporalQueryParameters =
-            serde_urlencoded::from_str("type=Van&timerel=after&timeAt=2026-11-06T07:00:00Z&format=groupedValues&aggrGroupBy=scope")
-                .expect("a valid temporal query");
+            form::from_str("type=Van&timerel=after&timeAt=2026-11-06T07:00:00Z&format=groupedValues&aggrGroupBy=scope").expect("a valid temporal query");
         let (answers, asked) = (Mutex::new(answers.into_iter()), Mutex::new(Vec::new()));
         let ask = |query: TemporalQueryParameters| {
             let axis = query.timeproperty_or_default();

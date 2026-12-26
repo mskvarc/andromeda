@@ -10,9 +10,11 @@
 //! `BadRequestData`.
 
 use crate::{
+    decoded_pairs::decoded_pairs,
     pagination::query_digest::QueryDigest,
     query_parameter::{QueryParameter, QueryParameterSet},
 };
+use pct::form;
 use std::str::FromStr;
 use thiserror::Error;
 
@@ -42,7 +44,7 @@ impl<P: QueryParameterSet> PostedQueryReference<P> {
     /// Whether the raw query string `query` names a posted query.
     #[must_use]
     pub fn is_named_in(query: &str) -> bool {
-        form_urlencoded::parse(query.as_bytes()).any(|(name, _value)| name == POSTED_QUERY_PARAMETER)
+        decoded_pairs(query).any(|(name, _value)| name == POSTED_QUERY_PARAMETER)
     }
 
     /// Refuse a parameter of the raw query string `query` that a pointer
@@ -56,7 +58,7 @@ impl<P: QueryParameterSet> PostedQueryReference<P> {
     /// [`ReselectedParameter`] naming the first parameter of the vocabulary
     /// the set does not define.
     pub fn refuse_reselection(query: &str) -> Result<(), ReselectedParameter> {
-        form_urlencoded::parse(query.as_bytes())
+        decoded_pairs(query)
             .filter_map(|(name, _value)| QueryParameter::from_str(&name).ok())
             .find(|parameter| !Self::defines(*parameter))
             .map_or(Ok(()), |parameter| Err(ReselectedParameter { parameter }))
@@ -89,12 +91,14 @@ pub struct PostedQueryDigestError;
 /// [`PostedQueryDigestError`] for a query string naming no digest, more than one, or
 /// one that is not a digest the broker emits.
 pub fn split_posted_query(query: &str) -> Result<(QueryDigest, String), PostedQueryDigestError> {
-    let (named, rest): (Vec<_>, Vec<_>) = form_urlencoded::parse(query.as_bytes()).partition(|(name, _value)| name == POSTED_QUERY_PARAMETER);
+    let (named, rest): (Vec<_>, Vec<_>) = decoded_pairs(query).partition(|(name, _value)| name == POSTED_QUERY_PARAMETER);
     let [(_name, token)] = named.as_slice() else {
         return Err(PostedQueryDigestError);
     };
     let digest = QueryDigest::try_from(token.as_ref()).map_err(|_| PostedQueryDigestError)?;
-    Ok((digest, form_urlencoded::Serializer::new(String::new()).extend_pairs(rest).finish()))
+    let mut parameters = String::new();
+    form::Serializer::new(&mut parameters).extend_pairs(rest);
+    Ok((digest, parameters))
 }
 
 #[cfg(test)]
@@ -109,6 +113,7 @@ mod tests {
         query_parameter::QueryParameter,
     };
     use andromeda_ngsi_ld_query::count_policy::CountPolicy;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     type EntityReference = PostedQueryReference<PostQueryParams>;
@@ -121,7 +126,7 @@ mod tests {
     fn a_pointer_splits_into_its_digest_and_the_post_parameters_it_carries() {
         let (named, rest) = split_posted_query(&format!("limit=2&cursor=&postedQuery={}&count=true", digest().encode())).expect("splits");
         assert_eq!(named, digest());
-        let url: PostQueryParams = serde_urlencoded::from_str(&rest).expect("decodes");
+        let url: PostQueryParams = form::from_str(&rest).expect("decodes");
         assert_eq!(url.page.limit, Some(2));
         assert_eq!(url.page.cursor, Some(CursorRequest::Start));
         assert_eq!(url.count, CountPolicy::Emit);

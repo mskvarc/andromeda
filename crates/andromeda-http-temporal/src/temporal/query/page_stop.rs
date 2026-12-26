@@ -90,6 +90,7 @@ mod tests {
     };
     use andromeda_federation::{outcome::ForwardedTemporalEntities, partial_page::PartialPage};
     use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
+    use pct::form;
     use sonic_rs::json;
 
     /// Clause 6.3.10 leaves an instance past the end of a page to the next one,
@@ -108,7 +109,7 @@ mod tests {
             ("2024-01-02T00:00:00Z", "lastN=2", true),
             ("2023-12-31T00:00:00Z", "lastN=2", false),
         ] {
-            let params: TemporalQueryParameters = serde_urlencoded::from_str(params).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(params).expect("a valid temporal query");
             let range = format!("DateTime 2023-01-01T00:00:00Z-{end}/*").parse().expect("a content range");
             let cut = ForwardedTemporalEntities {
                 registration_id: None,

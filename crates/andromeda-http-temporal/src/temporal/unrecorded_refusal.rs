@@ -276,6 +276,7 @@ mod tests {
     use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
     use andromeda_temporal::unrecorded_attributes::UnrecordedAttributes;
     use axum::http::Uri;
+    use pct::form;
     use pretty_assertions::assert_eq;
     use std::{future::ready, sync::Mutex};
 
@@ -308,8 +309,7 @@ mod tests {
             ("attrs=level", SplitEntities::Split, HistoryReach::AsAnswered, NamesTold::Not),
             ("pick=id,level", SplitEntities::Complete, HistoryReach::AsAnswered, NamesTold::Not),
         ] {
-            let params: TemporalQueryParameters =
-                serde_urlencoded::from_str(&format!("format=aggregatedValues&aggrMethods=max&{query}")).expect("a valid temporal query");
+            let params: TemporalQueryParameters = form::from_str(&format!("format=aggregatedValues&aggrMethods=max&{query}")).expect("a valid temporal query");
             assert_eq!(NamesTold::of(&params, split, reach), told, "{query} {split:?} {reach:?}");
         }
     }

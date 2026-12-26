@@ -54,6 +54,8 @@ mod discovery_answer_failure;
 pub mod discovery_result;
 /// The entities of one source's answer that are left out, reported once for the source.
 mod dropped_entities;
+/// The path of an endpoint, which resource paths are appended to.
+pub mod endpoint_path;
 /// EntityMap creation forwarding (clauses 5.14.4 and 5.14.5).
 pub mod entity_map;
 /// A forwarded EntityMap creation names only what each registration covers.

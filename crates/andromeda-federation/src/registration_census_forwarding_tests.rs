@@ -29,6 +29,7 @@ use andromeda_ngsi_ld_request::{entity::GetEntityParams, query::entity::paramete
 use andromeda_registration::{registration_census::RegistrationCensus, store::registration_directory::RegistrationDirectory};
 use andromeda_tenancy::{context_source_alias::ContextSourceAliases, tenant_ref::TenantRef};
 use futures::future::BoxFuture;
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::json;
 use std::{
@@ -162,7 +163,7 @@ impl Tenant {
 
     /// How many registrations a query of Vehicles matches.
     async fn query_matches(&self) -> usize {
-        let query: EntityQueryParameters = serde_urlencoded::from_str("type=Vehicle").expect("a valid query");
+        let query: EntityQueryParameters = form::from_str("type=Vehicle").expect("a valid query");
         let context = ContextSpec::none();
         let budget = ResultBudget::new(ResultLimits {
             distinct_entities: NonZeroU32::new(100).expect("a positive limit"),

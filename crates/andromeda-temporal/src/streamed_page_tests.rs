@@ -32,6 +32,7 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_ngsi_ld_request::query::temporal::{TemporalQueryParameters, admitted::AdmittedTemporalRequest};
+use pct::form;
 use std::{num::NonZeroU32, sync::Arc};
 
 fn vehicle(number: u32) -> Identifier {
@@ -175,7 +176,7 @@ async fn an_entity_a_filter_leaves_no_instance_is_answered_in_its_place() {
         ("scopeQ=/Madrid".to_owned(), vec![1, 3]),
         (aggregated.to_owned(), vec![]),
     ] {
-        let params = serde_urlencoded::from_str(&format!("{query}&timerel=after&timeAt=2020-01-01T00:00:00Z")).expect("a valid temporal query");
+        let params = form::from_str(&format!("{query}&timerel=after&timeAt=2020-01-01T00:00:00Z")).expect("a valid temporal query");
         let broker = StubBroker::new([])
             .paging(vehicle(1), three_speeds(1))
             .paging(vehicle(2), Vec::new())

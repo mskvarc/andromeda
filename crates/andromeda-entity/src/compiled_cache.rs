@@ -300,11 +300,12 @@ mod tests {
     };
     use andromeda_ngsi_ld_query::filter::language_targeting::LanguageTargeting;
     use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
+    use pct::form;
     use pretty_assertions::{assert_eq, assert_ne};
     use sonic_rs::json;
 
     fn params(query: &str) -> EntityQueryParameters {
-        serde_urlencoded::from_str(query).expect("valid query string")
+        form::from_str(query).expect("valid query string")
     }
 
     /// The identity `context` processes to on an engine that fetches nothing.
@@ -353,7 +354,7 @@ mod tests {
 
     #[test]
     fn an_empty_filter_is_rejected_before_cache_key_construction() {
-        assert!(serde_urlencoded::from_str::<EntityQueryParameters>("q=").is_err());
+        assert!(form::from_str::<EntityQueryParameters>("q=").is_err());
     }
 
     /// Clause 4.9: a bare `time` and a quoted `quotedStr` in the same form are

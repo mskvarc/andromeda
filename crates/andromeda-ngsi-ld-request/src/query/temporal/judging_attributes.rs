@@ -30,13 +30,14 @@ impl TemporalQueryParameters {
 mod tests {
     use crate::query::temporal::TemporalQueryParameters;
     use andromeda_ngsi_ld_lexicon::aggr_method::AggrMethod;
+    use pct::form;
     use pretty_assertions::assert_eq;
 
     /// What decides whether a holder recorded them is neither how the client's
     /// aggregates are divided nor which of them it asks for.
     #[test]
     fn the_attributes_are_judged_by_one_period_of_one_method() {
-        let client: TemporalQueryParameters = serde_urlencoded::from_str(
+        let client: TemporalQueryParameters = form::from_str(
             "type=Room&pick=id,level&q=level%3E2&datasetId=@none&timerel=before&timeAt=2026-11-06T00:00:00Z&format=groupedValues&aggrMethods=totalCount,max&aggrPeriodDuration=PT1H&aggrGroupBy=kind",
         )
         .expect("a valid temporal query");

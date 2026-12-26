@@ -17,6 +17,7 @@ use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode};
 use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
+use pct::form;
 use sonic_rs::{Value, json};
 use wiremock::{MockServer, ResponseTemplate};
 
@@ -102,7 +103,7 @@ fn contributed(outcome: &ForwardReadOutcome<ForwardedEntityMap>) -> Vec<(Vec<&st
 }
 
 fn entity_query(raw: &str) -> EntityQueryParameters {
-    serde_urlencoded::from_str(raw).expect("a valid entity query")
+    form::from_str(raw).expect("a valid entity query")
 }
 
 /// Clause 4.3.6.1: the source is asked for the one type and the one Attribute
@@ -204,7 +205,7 @@ async fn a_temporal_creation_keeps_its_window_and_names_only_what_the_registrati
         "createEntityMapQueryTemporal",
         &json!([{"entities": [{"type": VEHICLE}], "propertyNames": [SPEED]}]),
     )]);
-    let query: TemporalQueryParameters = serde_urlencoded::from_str(
+    let query: TemporalQueryParameters = form::from_str(
         "type=Vehicle,Building&attrs=speed,fuel&timerel=before&timeAt=2022-01-01T00:00:00Z&lastN=2&format=aggregatedValues&aggrMethods=avg&aggrPeriodDuration=PT1H&join=flat&joinLevel=2&splitEntities=false",
     )
     .expect("a valid temporal query");

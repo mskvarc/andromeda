@@ -15,6 +15,7 @@ use andromeda_ngsi_ld_model::{
     registration::forwarding_mode::ForwardingMode,
     temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
 };
+use pct::form;
 use pretty_assertions::assert_eq;
 use sonic_rs::json;
 use std::{collections::HashSet, slice};
@@ -192,7 +193,7 @@ fn a_refused_part_beside_one_without_a_listed_attribute_is_judged_here() {
 /// latest instance of each Attribute, or counted the last n of its own part.
 #[tokio::test]
 async fn a_source_that_answered_every_instance_is_not_asked_for_them() {
-    let params = |raw: &str| -> TemporalQueryParameters { serde_urlencoded::from_str(raw).expect("a valid temporal query") };
+    let params = |raw: &str| -> TemporalQueryParameters { form::from_str(raw).expect("a valid temporal query") };
     let whole = answered("a", vec![instances(1, &[1, 2]).await]);
     let and_another = answered("a", vec![instances(1, &[1, 2]).await, instances(2, &[1]).await]);
     let stopped = cut(answered("a", vec![instances(1, &[1, 2]).await]));
@@ -305,7 +306,7 @@ fn the_list_is_all_that_is_read_unless_the_periods_start_with_the_entity() {
         ("timerel=after&timeAt=2024-01-01T00:00:00Z&attrs=speed&q=load%3E1", AttributesRead::AsAsked),
         ("timerel=after&timeAt=2024-01-01T00:00:00Z&attrs=speed&scopeQ=/a", AttributesRead::AsAsked),
     ] {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(raw).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(raw).expect("a valid temporal query");
         assert_eq!(AttributesRead::of(&params, SplitEntities::Split), read, "{raw}");
         assert_eq!(AttributesRead::of(&params, SplitEntities::Complete), AttributesRead::AsAsked, "{raw}");
     }
@@ -323,7 +324,7 @@ fn the_sources_are_told_the_list_where_nothing_else_is_read() {
         (format!("{before}&attrs=speed"), SplitEntities::Split, true),
         (format!("{before}&attrs=speed&datasetId=@none"), SplitEntities::Split, false),
     ] {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str(&raw).expect("a valid temporal query");
+        let params: TemporalQueryParameters = form::from_str(&raw).expect("a valid temporal query");
         let (asked, split) = second_query(&params, SplitEntities::Split);
         assert_eq!((split, asked.attrs.is_some()), (asked_under, told), "{raw}");
         assert_eq!(asked.names_datasets(), params.names_datasets(), "{raw}");

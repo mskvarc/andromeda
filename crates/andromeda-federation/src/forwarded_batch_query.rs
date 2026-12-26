@@ -30,8 +30,8 @@ use andromeda_ngsi_ld_query::{
     type_selection::TypeSelection,
 };
 use andromeda_ngsi_ld_representation::join_mode::JoinMode;
+use pct::form;
 use std::num::NonZeroU32;
-use url::form_urlencoded;
 
 /// A forwarded query as the batch binding sends it (clause 6.23.3.1).
 #[derive(Debug)]
@@ -163,10 +163,8 @@ impl<'q> Gathered<'q> {
             return Ok(None);
         };
         let geo_q = self.geo.into_geo_query()?;
-        let mut parameters = form_urlencoded::Serializer::new(String::new());
-        for (parameter, value) in self.uri {
-            parameters.append_pair(&parameter.to_string(), value);
-        }
+        let mut parameters = String::new();
+        form::Serializer::new(&mut parameters).extend_pairs(self.uri.into_iter().map(|(parameter, value)| (parameter.to_string(), value)));
         let body = Query::builder()
             .entities(Some(entities))
             .attrs(self.attrs)
@@ -180,10 +178,7 @@ impl<'q> Gathered<'q> {
             .join_level(self.join_level)
             .contained_by(self.contained_by)
             .build();
-        Ok(Some(BatchQuery {
-            body,
-            parameters: parameters.finish(),
-        }))
+        Ok(Some(BatchQuery { body, parameters }))
     }
 }
 
@@ -307,6 +302,7 @@ mod tests {
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
     use andromeda_ngsi_ld_query::entity_constraint::EntityConstraint;
     use andromeda_ngsi_ld_request::query::{entity::parameters::EntityQueryParameters, temporal::TemporalQueryParameters};
+    use pct::form;
     use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
 
     /// The information of a registration covering every Vehicle.
@@ -354,7 +350,7 @@ mod tests {
     /// The batch binding's form of the entity query `query_string` narrowed
     /// by `by` under `split`.
     async fn batched(by: &ContextSourceRegistration, query_string: &str, split: SplitEntities, source_page: Option<SourcePage>) -> Option<BatchQuery> {
-        let params: EntityQueryParameters = serde_urlencoded::from_str(query_string).expect("valid query");
+        let params: EntityQueryParameters = form::from_str(query_string).expect("valid query");
         let forwarded = narrowed(ClientQuery::EntityQuery(&params), by, split, source_page).await;
         batch_query(forwarded.first().expect("covered")).expect("the query builds")
     }
@@ -406,7 +402,7 @@ mod tests {
     #[tokio::test]
     async fn a_union_query_writes_only_the_selector_the_block_covers() {
         let by_type = registration(&json!([{"entities": [{"type": "https://uri.etsi.org/ngsi-ld/default-context/Beta"}]}]));
-        let mut params: EntityQueryParameters = serde_urlencoded::from_str("").expect("valid query");
+        let mut params: EntityQueryParameters = form::from_str("").expect("valid query");
         params.entity_selectors = ["Alpha", "Beta"]
             .into_iter()
             .map(|raw| EntityConstraint {
@@ -532,7 +528,7 @@ mod tests {
     #[tokio::test]
     async fn a_query_for_a_linked_entity_is_posted_with_its_traversal() {
         let written = "id=urn:ngsi-ld:Vehicle:1&type=Vehicle&join=inline&joinLevel=2&containedBy=urn:ngsi-ld:Building:1";
-        let params: EntityQueryParameters = serde_urlencoded::from_str(written).expect("valid query");
+        let params: EntityQueryParameters = form::from_str(written).expect("valid query");
         let forwarded = narrowed(
             ClientQuery::LinkedEntityQuery(&params),
             &registration(&vehicles()),
@@ -624,7 +620,7 @@ mod tests {
     /// parameter left out.
     #[tokio::test]
     async fn a_parameter_the_batch_binding_has_no_place_for_is_refused() {
-        let params: TemporalQueryParameters = serde_urlencoded::from_str("type=Vehicle&timerel=before&timeAt=2024-01-01T00:00:00Z").expect("valid query");
+        let params: TemporalQueryParameters = form::from_str("type=Vehicle&timerel=before&timeAt=2024-01-01T00:00:00Z").expect("valid query");
         let forwarded = narrowed(ClientQuery::TemporalQuery(&params), &registration(&vehicles()), SplitEntities::Complete, None).await;
         let refused = batch_query(forwarded.first().expect("covered")).expect_err("a temporal parameter has no place");
         assert!(

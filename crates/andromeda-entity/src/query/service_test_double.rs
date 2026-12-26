@@ -35,12 +35,13 @@ use andromeda_ngsi_ld_query::{
 use andromeda_ngsi_ld_request::query::entity::{admitted::AdmittedEntityQuery, operation::EntityQueryOperation, parameters::EntityQueryParameters};
 use andromeda_tenancy::tenant_ref::TenantRef;
 use async_trait::async_trait;
+use pct::form;
 use std::{collections::HashMap, sync::Arc};
 
 /// The query `parameters` write, validated for Query Entities under the
 /// admission of the default test service.
 pub(crate) fn admitted_query(parameters: &str) -> AdmittedEntityQuery {
-    serde_urlencoded::from_str::<EntityQueryParameters>(parameters)
+    form::from_str::<EntityQueryParameters>(parameters)
         .expect("valid query parameters")
         .admit(
             EntityQueryOperation::Query,
