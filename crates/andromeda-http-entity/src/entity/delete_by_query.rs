@@ -24,13 +24,13 @@ use crate::entity::{
     query_admission::registration_filters,
     single_source_failure,
 };
-use andromeda_entity::side_effect::SideEffectPlacement;
+use andromeda_entity::{error::EntityError, side_effect::SideEffectPlacement};
 use andromeda_extensions::enabled::EnabledExtensions;
 use andromeda_failure_classification::classified_report::ClassifiedReport;
 use andromeda_federation::{error::FederationError, request::TriggeringRequest};
 use andromeda_http_extraction::{context::ContextUrl, context_target, query::ValidatedQuery};
 use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
-use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
+use andromeda_ngsi_ld_problem_details::{batch_operation::BatchEntityError, error_type::NgsiLdErrorType};
 use andromeda_ngsi_ld_query::{entity_selection::ConsideredEntities, page_window::PageWindow, projection::purge::DatasetPurgeScope};
 use andromeda_ngsi_ld_request::query::entity::{
     parameters::EntityQueryParameters,
@@ -70,6 +70,9 @@ fn purge_dataset_scope(
 /// Fold the forwarded purges into the clause 5.2.16 result: every failed purge
 /// contributes one clause 5.2.17 error per entity it is reported against, naming its
 /// registration. Several that failed at one registration name an entity once.
+///
+/// A purge its source completed in part contributes the entities the source purged and
+/// the errors it reported.
 fn merge_forwarded_purges(result: &mut BatchOperationResult, forwarded: &[ForwardedPurgeResult]) {
     let mut reported = HashSet::new();
     for entry in forwarded.iter().filter(|entry| entry.result.is_failure()) {
@@ -82,6 +85,37 @@ fn merge_forwarded_purges(result: &mut BatchOperationResult, forwarded: &[Forwar
                 result.errors.push(error);
             }
         }
+    }
+    let answered: Vec<_> = forwarded
+        .iter()
+        .filter_map(|entry| Some((&entry.result.registration_id, entry.batch_result()?)))
+        .collect();
+    let mut purged: HashSet<Identifier> = result.success.iter().cloned().collect();
+    let mut relayed = HashSet::new();
+    for (registration, answer) in answered {
+        result
+            .success
+            .extend(answer.success.iter().filter(|id| purged.insert(Identifier::clone(id))).cloned());
+        let errors = answer
+            .errors
+            .iter()
+            .filter(|error| relayed.insert((registration, &error.entity_id, &error.registration_id)));
+        result.errors.extend(errors.map(|error| relayed_error(registration, error)));
+    }
+}
+
+/// The error a source reported for one entity of a purge, as this broker's own (Table
+/// 5.2.17-1): it names `registration`, the one the purge was forwarded under. The client
+/// knows none of the registrations the source keeps, so the error of one the source
+/// reported in place of an entity is about `registration` as well.
+fn relayed_error(registration: &Identifier, error: &BatchEntityError) -> BatchEntityError {
+    let is_of_a_registration = error.registration_id.as_ref().is_some_and(|inner| inner.as_str() == error.entity_id.as_str());
+    let entity_id = if is_of_a_registration { registration.as_uri() } else { &error.entity_id };
+    // clone: the answer owns what it reports
+    BatchEntityError {
+        entity_id: entity_id.clone(),
+        registration_id: Some(registration.clone()),
+        error: error.error.clone(),
     }
 }
 
@@ -181,11 +215,13 @@ pub(crate) async fn delete_by_query(
             errors: Vec::new(),
         },
         PurgeMode::DeleteEntities => {
-            let batch = state
+            let mut batch = state
                 .entities
                 .batch_delete(SideEffectPlacement::Inline(&target), &entity_ids)
                 .await
                 .with_entity_instance(&uri)?;
+            // An entity another request deleted since it was selected is purged all the same.
+            batch.errors.retain(|(_, error)| !matches!(error, EntityError::NotFound { .. }));
             batch_operation_result(batch.success, batch.errors, classify_entity_error)
         }
     };
@@ -224,7 +260,7 @@ pub(crate) async fn delete_by_query(
             .with_entity_instance(&uri)?
     };
     let local_failed = !result.errors.is_empty();
-    let remote_failed = forwarded.iter().any(|entry| entry.result.is_failure());
+    let remote_failed = forwarded.iter().any(ForwardedPurgeResult::is_incomplete);
     if !local_failed && !remote_failed {
         return Ok(entity_map.attach_to(StatusCode::NO_CONTENT.into_response()));
     }
@@ -251,7 +287,9 @@ mod tests {
         error::FederationError,
         outcome::{ForwardedWriteOutcome, ForwardedWriteResult},
     };
+    use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
+    use andromeda_ngsi_ld_problem_details::{batch_operation::BatchEntityError, error_type::NgsiLdErrorType};
 
     fn purge(registration: &str, status: u16) -> ForwardedPurgeResult {
         let body = AnswerBody::Absent;
@@ -289,6 +327,60 @@ mod tests {
         pretty_assertions::assert_eq!(registrations, ["urn:r:1", "urn:r:2"]);
     }
 
+    /// What a source answered a purge under `registration` with in part.
+    fn answered(registration: &str, success: &[&str], errors: &[(&str, Option<&str>)]) -> ForwardedPurgeResult {
+        let body = AnswerBody::BatchResult(BatchOperationResult {
+            success: success.iter().map(|id| id.parse().expect("a valid identifier")).collect(),
+            errors: errors
+                .iter()
+                .map(|(entity, registration)| BatchEntityError {
+                    registration_id: registration.map(|id| id.parse().expect("a valid identifier")),
+                    ..BatchEntityError::new(entity.parse().expect("a valid URI"), NgsiLdErrorType::InternalError, "failed")
+                })
+                .collect(),
+        });
+        let mut purge = purge(registration, 207);
+        purge.result.outcome = ForwardedWriteOutcome::Completed { status: 207, body };
+        purge
+    }
+
+    /// Clause 5.6.21.4: what a source purged and what it reports as left are both part of
+    /// the answer, each once, the errors under the registration of this broker.
+    #[test]
+    fn the_result_of_a_source_is_part_of_the_answer() {
+        let mut result = BatchOperationResult {
+            success: vec!["urn:v:1".parse().expect("a valid identifier")],
+            errors: Vec::new(),
+        };
+        merge_forwarded_purges(
+            &mut result,
+            &[
+                answered(
+                    "urn:r:1",
+                    &["urn:v:1", "urn:v:2"],
+                    &[("urn:v:3", Some("urn:inner:1")), ("urn:v:3", Some("urn:inner:2"))],
+                ),
+                answered("urn:r:1", &["urn:v:2"], &[("urn:v:3", Some("urn:inner:1")), ("urn:v:4", None)]),
+                answered("urn:r:2", &[], &[("urn:inner:7", Some("urn:inner:7"))]),
+            ],
+        );
+        pretty_assertions::assert_eq!(result.success.iter().map(Identifier::as_str).collect::<Vec<_>>(), ["urn:v:1", "urn:v:2"]);
+        let errors: Vec<_> = result
+            .errors
+            .iter()
+            .map(|error| (error.entity_id.as_str(), error.registration_id.as_ref().map(Identifier::as_str)))
+            .collect();
+        pretty_assertions::assert_eq!(
+            errors,
+            [
+                ("urn:v:3", Some("urn:r:1")),
+                ("urn:v:3", Some("urn:r:1")),
+                ("urn:v:4", Some("urn:r:1")),
+                ("urn:r:2", Some("urn:r:2")),
+            ]
+        );
+    }
+
     /// Clause 5.6.21.4: a purge some part of which succeeded is a partial success, so
     /// the error of a lone source is the answer only where every purge it was sent failed.
     #[test]
@@ -300,6 +392,8 @@ mod tests {
             (vec![purge(one, 503), purge(one, 204)], false),
             (vec![purge(one, 204), purge(one, 503)], false),
             (vec![purge(one, 204)], false),
+            (vec![answered(one, &[], &[("urn:v:1", None)])], false),
+            (vec![purge(one, 503), answered(one, &[], &[("urn:v:1", None)])], false),
             (vec![purge(one, 503), purge(other, 503)], false),
             (Vec::new(), false),
         ] {

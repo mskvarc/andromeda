@@ -62,8 +62,8 @@ pub enum TransportFailure {
     /// and the address belongs to the broker's network.
     #[error("the forwarded request was refused before it was sent")]
     Refused(#[source] EndpointRefusal),
-    /// The source answered, but its 207 body is not the `UpdateResult` the
-    /// operation defines, or names in it do not expand against the context the
+    /// The source answered, but its 207 body is not the one the operation
+    /// defines, or names in it do not expand against the context the
     /// request was written in, so the answer cannot be read in Fully Qualified
     /// Names (clauses 4.3.6.6 and 6.3.6).
     #[error("the context source's answer could not be read: {0}")]
@@ -71,6 +71,9 @@ pub enum TransportFailure {
     /// Another request of the reading got no response for the registration, and stands for this one.
     #[error("the context source did not respond to another request")]
     PassedOver,
+    /// The source carried out in part what this request builds on, so it was not sent.
+    #[error("the request was not sent, because the context source completed only part of another one")]
+    HeldBack,
 }
 
 impl TransportFailure {
@@ -96,9 +99,11 @@ impl TransportFailure {
     pub fn remote_effect(&self) -> RemoteEffect {
         match self {
             TransportFailure::Undelivered(error) if error.is_connect() => RemoteEffect::Untouched,
-            TransportFailure::CoolingDown { .. } | TransportFailure::Unprepared(_) | TransportFailure::Refused(_) | TransportFailure::PassedOver => {
-                RemoteEffect::Untouched
-            }
+            TransportFailure::CoolingDown { .. }
+            | TransportFailure::Unprepared(_)
+            | TransportFailure::Refused(_)
+            | TransportFailure::PassedOver
+            | TransportFailure::HeldBack => RemoteEffect::Untouched,
             TransportFailure::TimedOut { .. } | TransportFailure::Undelivered(_) | TransportFailure::Unreadable(_) => RemoteEffect::Possible,
         }
     }
@@ -354,7 +359,8 @@ impl ForwardedWriteResult {
                 | TransportFailure::Undelivered(_)
                 | TransportFailure::Refused(_)
                 | TransportFailure::Unreadable(_)
-                | TransportFailure::PassedOver,
+                | TransportFailure::PassedOver
+                | TransportFailure::HeldBack,
             ) => 502,
             ForwardedWriteOutcome::LoopDetected => 508,
             ForwardedWriteOutcome::NotAdvertised => 409,

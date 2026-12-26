@@ -17,7 +17,7 @@ use andromeda_configuration::schema::federation::FederationConfig;
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_json_literal::JsonLiteral;
 use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
-use andromeda_ngsi_ld_lexicon::context_source_alias::ContextSourceAlias;
+use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_query::{
     filter::Filter,
@@ -730,6 +730,75 @@ async fn a_purge_of_what_a_filter_reads_is_held_back_behind_a_failed_one() {
             ("urn:ngsi-ld:ContextSourceRegistration:3", 204),
         ]
     );
+}
+
+/// A 207 with errors leaves something undone as a failure does, so the filtered Attribute
+/// stays too. A 207 without errors leaves nothing, and one whose body can't be read is a
+/// failure.
+#[tokio::test]
+async fn a_purge_of_what_a_filter_reads_is_held_back_behind_a_partial_one() {
+    let entities = json!([{"type": default_name("Vehicle")}]);
+    let of = |term: &str| json!([{"entities": entities, "propertyNames": [default_name(term)]}]);
+    let left = json!({"entityId": "urn:v:2", "error": {"type": "https://uri.etsi.org/ngsi-ld/errors/BadGateway", "title": "Bad gateway", "status": 502}});
+    let (brand, speed) = ("type=Vehicle&drop=brand&q=speed>5", "type=Vehicle&drop=speed&q=speed>5");
+    for (body, expected_status, expected_sent) in [
+        (json!({"success": ["urn:v:1"], "errors": [left]}), [(1, 207), (2, 502)], vec![brand]),
+        (json!({"success": ["urn:v:1"], "errors": []}), [(1, 207), (2, 204)], vec![brand, speed]),
+        (json!({"purged": 1}), [(1, 502), (2, 502)], vec![brand]),
+    ] {
+        let (source, of_brand) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &json!({"information": of("brand")})).await;
+        let partial = Mock::given(query_param("drop", "brand"))
+            .respond_with(ResponseTemplate::new(207).set_body_raw(body.to_string(), "application/json"))
+            .with_priority(1);
+        partial.mount(&source.source).await;
+        let beside = json!({"information": of("speed"), "endpoint": endpoint(&source.source)});
+        let (_, of_speed) = registered("urn:ngsi-ld:ContextSourceRegistration:2", &beside).await;
+        let results = purge_at(vec![of_brand, of_speed], "type=Vehicle&q=speed>5", "&drop=speed,brand").await;
+        pretty_assertions::assert_eq!(received_purges(&source).await, expected_sent, "{body}");
+        let mut answered: Vec<(String, u16)> = results
+            .iter()
+            .map(|sent| (sent.result.registration_id.to_string(), sent.result.status()))
+            .collect();
+        answered.sort_unstable();
+        let expected = expected_status.map(|(number, status)| (format!("urn:ngsi-ld:ContextSourceRegistration:{number}"), status));
+        pretty_assertions::assert_eq!(answered, expected, "{body}");
+        let purged = results.iter().filter_map(ForwardedPurgeResult::batch_result).flat_map(|result| &result.success);
+        // The brand of the Vehicle is gone, and its speed with it only where that purge was sent.
+        pretty_assertions::assert_eq!(purged.count(), expected_sent.len() - 1, "{body}");
+    }
+}
+
+/// Table 5.2.16-1: `success` names the entities that were treated successfully, so one a
+/// source purged under one registration isn't named while something of it is left under
+/// another. A purge of other entities, or one that deletes entities whole, takes no part in
+/// that.
+#[tokio::test]
+async fn an_entity_is_purged_once_nothing_the_client_deletes_is_left_of_it() {
+    let vehicle = default_name("Vehicle");
+    let of = |term: &str| json!([{"entities": [{"type": vehicle}], "propertyNames": [default_name(term)]}]);
+    let result = |purged: &[&str], left: &[&str]| {
+        let error = json!({"type": "https://uri.etsi.org/ngsi-ld/errors/InternalError", "title": "Internal error", "status": 500});
+        let errors: Vec<Value> = left.iter().map(|id| json!({"entityId": id, "error": error})).collect();
+        ResponseTemplate::new(207).set_body_raw(json!({"success": purged, "errors": errors}).to_string(), "application/json")
+    };
+    for (of_owner, purged) in [
+        (result(&["urn:v:1"], &["urn:v:2"]), vec!["urn:v:1", "urn:v:1"]),
+        (ResponseTemplate::new(503), vec![]),
+        (ResponseTemplate::new(204), vec!["urn:v:1", "urn:v:2"]),
+    ] {
+        let (source, of_brand) = registered("urn:ngsi-ld:ContextSourceRegistration:1", &json!({"information": of("brand")})).await;
+        for (term, answer) in [("brand", result(&["urn:v:1", "urn:v:2"], &["urn:v:3"])), ("owner", of_owner)] {
+            let purge = Mock::given(query_param("drop", term)).respond_with(answer).with_priority(1);
+            purge.mount(&source.source).await;
+        }
+        let beside = json!({"information": of("owner"), "endpoint": endpoint(&source.source)});
+        let (_, of_owner) = registered("urn:ngsi-ld:ContextSourceRegistration:2", &beside).await;
+        let results = purge_at(vec![of_brand, of_owner], "type=Vehicle", "&drop=brand,owner").await;
+        let reported = results.iter().filter_map(ForwardedPurgeResult::batch_result).flat_map(|result| &result.success);
+        let mut reported: Vec<&str> = reported.map(Identifier::as_str).collect();
+        reported.sort_unstable();
+        pretty_assertions::assert_eq!(reported, purged);
+    }
 }
 
 /// A purge is held back only behind a failure that left something of its own entities

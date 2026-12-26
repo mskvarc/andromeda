@@ -17,6 +17,10 @@ pub(crate) enum MultiStatusBody {
     /// A clause 5.2.18 `UpdateResult`, read once and its names expanded into
     /// the Fully Qualified Names clause 6.3.6 asks for.
     UpdateResult,
+    /// The clause 5.2.16 `BatchOperationResult` a purge is answered with, read once: the
+    /// entities it was sent for are selected at the source, so its body alone says which
+    /// of them are gone and which are left.
+    BatchResult,
     /// Any other body, kept as the text the source wrote for the reader that
     /// decodes it.
     AsWritten,
@@ -31,6 +35,7 @@ impl MultiStatusBody {
             | ForwardingOperation::PartialUpdateAttribute
             | ForwardingOperation::ReplaceEntityAttribute
             | ForwardingOperation::DeleteEntityAttribute => MultiStatusBody::UpdateResult,
+            ForwardingOperation::PurgeEntity => MultiStatusBody::BatchResult,
             ForwardingOperation::RetrieveEntity
             | ForwardingOperation::QueryEntity
             | ForwardingOperation::QueryBatch
@@ -43,7 +48,6 @@ impl MultiStatusBody {
             | ForwardingOperation::UpdateBatch
             | ForwardingOperation::DeleteBatch
             | ForwardingOperation::MergeBatch
-            | ForwardingOperation::PurgeEntity
             | ForwardingOperation::UpsertTemporalEntity
             | ForwardingOperation::AppendTemporalAttributes
             | ForwardingOperation::DeleteTemporalAttribute
@@ -91,10 +95,10 @@ mod tests {
             ForwardingOperation::ReplaceEntity,
             ForwardingOperation::MergeEntity,
             ForwardingOperation::DeleteEntity,
-            ForwardingOperation::PurgeEntity,
             ForwardingOperation::UpsertTemporalEntity,
         ] {
             pretty_assertions::assert_eq!(MultiStatusBody::of(operation), MultiStatusBody::AsWritten, "{operation:?}");
         }
+        pretty_assertions::assert_eq!(MultiStatusBody::of(ForwardingOperation::PurgeEntity), MultiStatusBody::BatchResult);
     }
 }
