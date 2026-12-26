@@ -141,6 +141,26 @@ impl CoveredTypes {
         }
     }
 
+    /// The types by the key `of` gives each, those of one key together and those of none
+    /// left out. A selection that is forwarded whole is taken as one type.
+    pub(super) fn grouped_by<K: PartialEq>(&self, of: impl Fn(&CoveredTypes) -> Option<K>) -> Vec<(K, CoveredTypes)> {
+        let alternatives = match self {
+            CoveredTypes::Whole { .. } => return of(self).map(|key| (key, self.clone())).into_iter().collect(), // clone: the group names the types itself
+            CoveredTypes::Each(alternatives) => alternatives,
+        };
+        let mut groups: Vec<(K, Vec<CoveredAlternative>)> = Vec::new();
+        for alternative in alternatives {
+            let Some(key) = of(&CoveredTypes::Each(vec![alternative.clone()])) else {
+                continue;
+            };
+            match groups.iter_mut().find(|(known, _)| *known == key) {
+                Some((_, alike)) => alike.push(alternative.clone()),
+                None => groups.push((key, vec![alternative.clone()])),
+            }
+        }
+        groups.into_iter().map(|(key, alike)| (key, CoveredTypes::Each(alike))).collect()
+    }
+
     /// The types as one selector, the single type or the alternation of the several
     /// (clause 4.17), `None` for no type, beside the IRIs of the types an entity it
     /// selects carries.

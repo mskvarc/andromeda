@@ -26,6 +26,15 @@ pub fn registered_ids<'i>(block: &RegistrationInfo, ids: impl Iterator<Item = &'
     ids.filter(|id| EntitySpecification::of_entity(&[], id).matches_entity_axis(block))
 }
 
+/// Those of `ids` an entity that one of `entries` registers may have, whatever its types,
+/// as [`registered_ids`] gives them for a whole block.
+pub fn ids_registered_by<'i>(entries: &[&EntityInfo], ids: impl Iterator<Item = &'i Identifier>) -> impl Iterator<Item = &'i Identifier> {
+    ids.filter(|id| {
+        let entity = EntitySpecification::of_entity(&[], id);
+        entries.iter().any(|entry| entity.matches_entity_info(entry))
+    })
+}
+
 /// Those of `types` an entity `block` registers may be of, whatever its
 /// identifier: what a request narrowed to the block names of them (clause
 /// 4.3.6.1).
@@ -78,7 +87,14 @@ pub fn registered_identifiers<'b>(blocks: impl IntoIterator<Item = &'b Registrat
 mod tests {
     use crate::{
         registration::info::RegistrationInfo,
-        registration_matching::registered_entities::{named_types, narrowed_to_entities, registered_identifiers, registered_ids, registered_types},
+        registration_matching::registered_entities::{
+            ids_registered_by,
+            named_types,
+            narrowed_to_entities,
+            registered_identifiers,
+            registered_ids,
+            registered_types,
+        },
     };
     use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
     use sonic_rs::json;
@@ -108,6 +124,29 @@ mod tests {
         pretty_assertions::assert_eq!(registered(&rooms, "urn:f:1"), Vec::<String>::new());
         let attributes = block(&json!({"propertyNames": ["temperature"]}));
         pretty_assertions::assert_eq!(registered(&attributes, "urn:f:1"), ["Room", "Hall", "Cellar"]);
+    }
+
+    /// Clause 5.2.8: an entry registers the entity of its `id`, else those its `idPattern`
+    /// matches, else every one.
+    #[test]
+    fn some_entries_of_a_block_register_identifiers_of_their_own() {
+        let block = block(&json!({"entities": [
+            {"type": "Room", "id": "urn:r:1", "idPattern": "^urn:"},
+            {"type": "Hall", "idPattern": "^urn:h:"},
+            {"type": "Cellar"}
+        ]}));
+        let ids = ["urn:r:1", "urn:h:1", "urn:c:1"].map(id);
+        let entries: Vec<_> = block.entities.iter().flatten().collect();
+        for (chosen, expected) in [
+            (&entries[..1], &ids[..1]),
+            (&entries[1..2], &ids[1..2]),
+            (&entries[..2], &ids[..2]),
+            (&entries[1..], &ids[..]),
+            (&[], &[]),
+        ] {
+            let registered: Vec<_> = ids_registered_by(chosen, ids.iter()).cloned().collect();
+            pretty_assertions::assert_eq!(registered, expected);
+        }
     }
 
     /// A request names the identifiers and the types a block covers each on its

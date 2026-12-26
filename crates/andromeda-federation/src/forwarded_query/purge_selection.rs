@@ -4,9 +4,10 @@
 use crate::{
     error::FederationError,
     forwarded_names::ForwardedNames,
+    forwarded_parameter::ForwardedParameter,
     forwarded_query::{
         ForwardedQuery,
-        block_footprint::BlockSelection,
+        block_footprint::{BlockSelection, Overreach},
         client_purge::ClientPurge,
         client_query::ClientQuery,
         covered_types::SelectedTypes,
@@ -18,8 +19,19 @@ use crate::{
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
-use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, identifier_axis::IdentifierAxis, name_stage::Written, type_selection::TypeSelection};
-use std::{collections::HashMap, mem};
+use andromeda_ngsi_ld_query::{
+    entity_constraint::EntityConstraint,
+    identifier_axis::IdentifierAxis,
+    name_stage::Written,
+    pattern::Pattern,
+    type_selection::TypeSelection,
+};
+use std::{
+    collections::{HashMap, HashSet},
+    mem,
+};
+
+pub(crate) mod overlap;
 
 /// The bytes the identifier `id` takes in a list.
 fn listed_len(id: &Identifier) -> usize {
@@ -36,10 +48,17 @@ fn alternative_len(alternative: &[EntityTypeName]) -> usize {
 pub(crate) struct PurgeSelection {
     /// The entities.
     entities: EntityConstraint<Written>,
+    /// The registered pattern their identifiers have to match beside the one the entities
+    /// are named by, until they are named by their identifiers.
+    within: Option<Pattern>,
+    /// The identifiers of those among them that another purge names.
+    except: HashSet<Identifier>,
     /// The IRIs of the types they carry.
     types: SelectedTypes,
     /// What goes of each of them.
     members: PurgedMembers,
+    /// What goes of each by this purge and the one it was taken apart from together.
+    altogether: PurgedMembers,
     /// The attributes among these the client's filters read.
     filtered: Vec<AttributeName>,
 }
@@ -50,6 +69,7 @@ impl PurgeSelection {
         BlockSelection {
             ids,
             id_pattern,
+            within,
             entity_type,
             types,
         }: BlockSelection,
@@ -61,8 +81,11 @@ impl PurgeSelection {
                 id_pattern,
                 type_selection: entity_type,
             },
+            within,
+            except: HashSet::new(),
             types,
             members: purge.members.clone(), // clone: every selection of a block writes what goes of its entities
+            altogether: purge.members.clone(),
             filtered: purge.filtered.clone(),
         }
     }
@@ -70,6 +93,46 @@ impl PurgeSelection {
     /// When the purge is sent.
     pub(crate) const fn turn(&self) -> PurgeTurn {
         if self.filtered.is_empty() { PurgeTurn::First } else { PurgeTurn::Last }
+    }
+
+    /// Whether a request naming the entities as they are named here reaches no other.
+    pub(super) const fn is_settled(&self) -> bool {
+        self.within.is_none()
+    }
+
+    /// The query for the entities under `filters`, `None` where they need none.
+    pub(super) fn query(&self, filters: &[(ForwardedParameter, String)]) -> Option<ForwardedQuery> {
+        if self.is_settled() {
+            return None;
+        }
+        let mut query = self.named_entities();
+        for (parameter, value) in filters {
+            query.push(*parameter, value.clone()); // clone: each query writes the filters itself
+        }
+        query.push_source_page(None);
+        Some(query)
+    }
+
+    /// The same purge of those of `answered` that both patterns match, by their
+    /// identifiers. `None` where that is none.
+    ///
+    /// A source that reads the pattern of the query otherwise, or not at all, answers with
+    /// more than was asked for, so its answer is held to both.
+    pub(super) fn naming(self, answered: Vec<Identifier>) -> Option<PurgeSelection> {
+        let ids: Vec<Identifier> = answered.into_iter().filter(|id| self.may_name(id)).collect();
+        (!ids.is_empty()).then_some(PurgeSelection {
+            entities: EntityConstraint {
+                ids,
+                id_pattern: None,
+                type_selection: self.entities.type_selection,
+            },
+            within: None,
+            except: self.except,
+            types: self.types,
+            members: self.members,
+            altogether: self.altogether,
+            filtered: self.filtered,
+        })
     }
 
     /// The purge of what the filters read alone, after one of whatever else goes. The
@@ -83,8 +146,11 @@ impl PurgeSelection {
         };
         let first = PurgeSelection {
             entities: self.entities.clone(), // clone: both purges name the entities
+            within: self.within.clone(),
+            except: self.except.clone(),
             types: self.types.clone(),
             members: others,
+            altogether: self.altogether.clone(),
             filtered: Vec::new(),
         };
         let last = PurgeSelection {
@@ -118,45 +184,48 @@ impl PurgeSelection {
                 continue;
             };
             for selector in selectors.iter() {
-                let covered = BlockSelection::of(block, selector, names).await?;
+                let covered = BlockSelection::of(block, selector, Overreach::Forbidden, names).await?;
                 for selection in covered.into_iter().map(|entities| PurgeSelection::new(entities, &purge)) {
-                    match selections.iter_mut().find(|known| known.entities == selection.entities) {
-                        Some(known) => known.join(selection),
-                        None => selections.push(selection),
-                    }
+                    selection.join_into(&mut selections);
                 }
             }
         }
         Ok(selections)
     }
 
+    /// Add the selection to `selections`, to the one of them that names the same entities
+    /// where there is one.
+    pub(super) fn join_into(self, selections: &mut Vec<PurgeSelection>) {
+        match selections
+            .iter_mut()
+            .find(|known| known.entities == self.entities && known.within == self.within)
+        {
+            Some(known) => known.join(self),
+            None => selections.push(self),
+        }
+    }
+
     /// Take in what goes of the same entities by `other`.
     fn join(&mut self, other: PurgeSelection) {
         let members = mem::replace(&mut self.members, PurgedMembers::Entity);
         self.members = members.joined(other.members);
+        self.altogether = self.members.clone(); // clone: the purge is whole until it is taken apart
         add_missing(&mut self.filtered, other.filtered);
-    }
-
-    /// Whether an entity can be named by this purge and by `other`, as far as their
-    /// identifiers tell.
-    pub(crate) fn may_share_an_entity_with(&self, other: &PurgeSelection) -> bool {
-        match (self.entities.identifier_axis(), other.entities.identifier_axis()) {
-            (IdentifierAxis::Ids(ids), axis) | (axis @ (IdentifierAxis::Any | IdentifierAxis::Pattern(_)), IdentifierAxis::Ids(ids)) => {
-                ids.iter().any(|id| axis.admits(id))
-            }
-            (IdentifierAxis::Any | IdentifierAxis::Pattern(_), IdentifierAxis::Any | IdentifierAxis::Pattern(_)) => true,
-        }
-    }
-
-    /// Whether `other` may delete something of the entity `id` that this purge, which names
-    /// it, doesn't. Nothing is left of an entity that goes whole.
-    pub(crate) fn leaves_more_to(&self, other: &PurgeSelection, id: &Identifier) -> bool {
-        self.members != PurgedMembers::Entity && self.members != other.members && other.entities.identifier_axis().admits(id)
     }
 
     /// The `id`, `type` and `idPattern` that name the entities and the `drop` or `keep`
     /// that says what goes of them, form-encoded.
     pub(crate) fn to_query_string(&self) -> String {
+        let mut query = self.named_entities();
+        if let Some((parameter, names)) = self.members.parameter() {
+            query.push(parameter, names);
+        }
+        query.to_query_string()
+    }
+
+    /// A query with the `id`, `type` and `idPattern` that name the entities, and nothing
+    /// else.
+    fn named_entities(&self) -> ForwardedQuery {
         let EntityConstraint {
             ids,
             id_pattern,
@@ -167,12 +236,9 @@ impl PurgeSelection {
             ids,
             id_pattern,
             entity_type: type_selection,
-            types: SelectedTypes::default(),
+            ..BlockSelection::default()
         });
-        if let Some((parameter, names)) = self.members.parameter() {
-            query.push(parameter, names);
-        }
-        query.to_query_string()
+        query
     }
 
     /// The same entities in as many selections as it takes for each to pass `fits`.
@@ -194,11 +260,11 @@ impl PurgeSelection {
     ///
     /// They are the identifiers it names, but for those of an entity in `selected`, the
     /// locally selected ones, that is of none of its types. A purge that names none is
-    /// reported against those of `covered`, the locally selected entities the registration covers, that are
-    /// of its types and that its pattern matches, or that no other purge asked for the same
-    /// members of by identifier. The registration stands for a purge that leaves none, and for one only
-    /// its types tell from another, since the entities each of the two deleted aren't
-    /// known here.
+    /// reported against those of `covered`, the locally selected entities the registration
+    /// covers, that are of its types and that its pattern matches, or that no other purge
+    /// asked for the same members of by identifier. The registration stands for a purge
+    /// that leaves none, and for one only its types tell from another, since the entities
+    /// each of the two deleted aren't known here.
     pub(crate) fn reported_ids(
         purges: &[PurgeSelection],
         covered: &[&SelectedEntity],
@@ -263,8 +329,11 @@ impl PurgeSelection {
                 id_pattern: self.entities.id_pattern.clone(), // clone: each part of the selection writes the pattern itself
                 type_selection,
             },
+            within: self.within.clone(),
+            except: self.except.clone(),
             types: self.types.clone(),     // clone: a part names some of the types at most
             members: self.members.clone(), // clone: each part of the selection writes the members itself
+            altogether: self.altogether.clone(),
             filtered: self.filtered.clone(),
         }
     }
@@ -327,6 +396,7 @@ mod tests {
         let entities = BlockSelection {
             ids: ids(named),
             id_pattern: pattern.map(|pattern| pattern.parse().expect("a valid pattern")),
+            within: None,
             entity_type,
             types: SelectedTypes(alternatives),
         };

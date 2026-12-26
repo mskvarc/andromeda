@@ -3,9 +3,9 @@
 //! The clause selects the entities first and deletes after that. A source selects again
 //! for each purge it gets, so one that deletes an attribute the client's filters read
 //! hides its entities from the purges after it. Such a purge therefore goes last, and
-//! only once the source has done what came before for the same entities: were it sent
-//! after a failure, whole or in part, a repeat of the request would find nothing and answer
-//! that everything is purged.
+//! only once nothing of the same entities is left that it doesn't delete itself: were it
+//! sent after a failure, whole or in part, a repeat of the request would find nothing and
+//! answer that everything is purged.
 
 use crate::{
     FederationService,
@@ -29,25 +29,62 @@ pub(crate) enum PurgeTurn {
     Last,
 }
 
+/// What a purge names at its source.
+pub(crate) enum PurgedThere {
+    /// The purges of a registration couldn't be written, so nothing is known of them.
+    Unknown,
+    /// These entities.
+    Named(Vec<PurgeSelection>),
+    /// What the source may hold beside the entities it named, as it warned.
+    LeftOut(Vec<PurgeSelection>),
+}
+
 /// Where one purge goes and what it names there.
 pub(crate) struct PurgeTarget<'a> {
     /// The source.
     pub(crate) source: SourceKey<'a>,
-    /// What it names, `None` where the purges of a registration couldn't be written.
-    pub(crate) selection: Option<PurgeSelection>,
+    /// The registration it goes under.
+    pub(crate) registration: &'a Identifier,
+    /// What it names.
+    pub(crate) names: PurgedThere,
 }
 
 impl PurgeTarget<'_> {
-    /// Whether an entity of one source may be named here and by `other`.
-    fn may_share_an_entity_with(&self, other: &PurgeTarget<'_>) -> bool {
-        let may_share = |selection: &PurgeSelection| other.selection.as_ref().is_none_or(|other| selection.may_share_an_entity_with(other));
-        self.source == other.source && self.selection.as_ref().is_none_or(may_share)
+    /// Whether this purge has to wait for `other`, which is incomplete: once it is through,
+    /// the filters no longer find an entity of which something may be left.
+    fn waits_for(&self, other: &PurgeTarget<'_>) -> bool {
+        self.leaves_to(other, PurgeSelection::may_share_an_entity_with)
     }
 
-    /// Whether `other` deletes something of the entity `id` that this purge doesn't.
+    /// Whether `other` may delete something of the entity `id` that this purge doesn't.
     fn leaves_more_to(&self, other: &PurgeTarget<'_>, id: &Identifier) -> bool {
-        let deletes_more = |selection: &PurgeSelection| other.selection.as_ref().is_none_or(|other| selection.leaves_more_to(other, id));
-        self.source == other.source && self.selection.as_ref().is_none_or(deletes_more)
+        self.leaves_to(other, |_, other| other.may_name(id))
+    }
+
+    /// Whether `other` may delete something at the same source that this purge doesn't, of
+    /// an entity `shared` finds both to name.
+    ///
+    /// What two registrations have a purge delete isn't compared: each has `datasetId`s and
+    /// a spelling of the names of its own.
+    fn leaves_to(&self, other: &PurgeTarget<'_>, shared: impl Fn(&PurgeSelection, &PurgeSelection) -> bool) -> bool {
+        let is_same_registration = self.registration == other.registration;
+        let leaves = |own: &PurgeSelection| {
+            !own.takes_entities()
+                && match &other.names {
+                    PurgedThere::Unknown => true,
+                    PurgedThere::Named(others) => others
+                        .iter()
+                        .any(|other| shared(own, other) && !(is_same_registration && own.deletes_all_of(other))),
+                    PurgedThere::LeftOut(others) => others
+                        .iter()
+                        .any(|other| shared(own, other) && !(is_same_registration && own.makes_up_for(other))),
+                }
+        };
+        self.source == other.source
+            && match &self.names {
+                PurgedThere::Unknown => true,
+                PurgedThere::Named(own) | PurgedThere::LeftOut(own) => own.iter().any(leaves),
+            }
     }
 }
 
@@ -82,6 +119,11 @@ impl<'a> DuePurge<'a> {
 /// The purges of one client request, by their turn.
 #[derive(Default)]
 pub(crate) struct PurgeTurns<'a> {
+    /// Those that are not sent, because of what the source or its registration came to
+    /// before, each with that as its result.
+    refused: Vec<(PurgeTarget<'a>, ForwardedPurgeResult)>,
+    /// Those that are never sent, because their registration doesn't offer what they take.
+    not_offered: Vec<(PurgeTarget<'a>, ForwardedPurgeResult)>,
     /// Those of the first turn.
     first: Vec<DuePurge<'a>>,
     /// Those of the last.
@@ -89,6 +131,18 @@ pub(crate) struct PurgeTurns<'a> {
 }
 
 impl<'a> PurgeTurns<'a> {
+    /// Add the purge of `target` that is not sent and comes to `result`.
+    pub(crate) fn refuse(&mut self, target: PurgeTarget<'a>, result: ForwardedPurgeResult) {
+        self.refused.push((target, result));
+    }
+
+    /// Add the purge of `target` that its registration doesn't offer, or not in the way it
+    /// is needed, which comes to `result`. Every repeat of the request is told the same,
+    /// whatever the source holds then, so no other purge waits for it.
+    pub(crate) fn decline(&mut self, target: PurgeTarget<'a>, result: ForwardedPurgeResult) {
+        self.not_offered.push((target, result));
+    }
+
     /// Add `purge` to those of `turn`.
     pub(crate) fn push(&mut self, turn: PurgeTurn, purge: DuePurge<'a>) {
         match turn {
@@ -99,27 +153,30 @@ impl<'a> PurgeTurns<'a> {
 }
 
 impl FederationService {
-    /// Send every purge of `turns` in its turn. One of the last turn is not sent when one
-    /// of the first is incomplete that may name an entity of its own at the same source, and
-    /// has failed as that one did, or because that one was completed in part.
+    /// Send every purge of `turns` in its turn. One of the last turn is not sent when an
+    /// earlier one it [waits for](PurgeTarget::waits_for) is incomplete, and has failed then
+    /// as that one did, or because that one was completed in part.
     ///
     /// An entity a source purged is left out of what it reports where another purge left
-    /// something of it there.
+    /// something of it there. What a purge that was sent came to stands before what kept
+    /// others of its registration from being sent.
     pub(crate) async fn purge_in_turns(&self, turns: PurgeTurns<'_>) -> Vec<ForwardedPurgeResult> {
         let first = self.purge_at_once(turns.first).await;
         let mut held_back = Vec::new();
         let mut due = Vec::new();
         for purge in turns.last {
-            let mut incomplete = first.iter().filter(|(_, sent)| sent.is_incomplete());
-            match incomplete.find(|(target, _)| target.may_share_an_entity_with(&purge.target)) {
+            let mut earlier = first.iter().chain(&turns.refused);
+            match earlier.find(|(target, sent)| sent.is_incomplete() && purge.target.waits_for(target)) {
                 Some((_, sent)) if sent.result.is_failure() => held_back.push(purge.held_back(sent.result.outcome.clone())), // clone: both purges report the failure
                 Some(_) => held_back.push(purge.held_back(ForwardedWriteOutcome::Transport(TransportFailure::HeldBack))),
                 None => due.push(purge),
             }
         }
         let mut results = first;
-        results.extend(held_back);
         results.extend(self.purge_at_once(due).await);
+        results.extend(held_back);
+        results.extend(turns.refused);
+        results.extend(turns.not_offered);
         withhold_unfinished(&mut results);
         results.into_iter().map(|(_, sent)| sent).collect()
     }

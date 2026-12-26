@@ -78,17 +78,19 @@ pub struct FederatedQueryConfig {
     /// sources answer counting once, one only an auxiliary source answers
     /// included; a query whose answers exceed it is refused with
     /// `TooManyResults` (403, clause 4.12) rather than answered with a
-    /// truncated collection.
+    /// truncated collection. The query a purge under two `idPattern`s asks a
+    /// source first is held to it too, and one past it is purged of nothing.
     #[schemars(
-        description = "The most distinct entities one federated query gathers from the local store and every context source together. An entity several sources answer counts once, and one only an auxiliary source answers counts too. A query that would gather more is refused with `403` `TooManyResults` rather than answered with a truncated collection."
+        description = "The most distinct entities one federated query gathers from the local store and every context source together. An entity several sources answer counts once, and one only an auxiliary source answers counts too. A query that would gather more is refused with `403` `TooManyResults` rather than answered with a truncated collection. The same limit holds for the query a purge sends a context source first when both the request and the registration have an `idPattern`: nothing is purged at a source that answers with more."
     )]
     pub max_entities: NonZeroU32,
     /// The most entities the Context Sources of one federated query send
     /// together, every source's copy of an entity counting, auxiliary sources
     /// included; a query whose sources send more is refused with
-    /// `TooManyResults` (403, clause 4.12). At least `max_entities`.
+    /// `TooManyResults` (403, clause 4.12). At least `max_entities`. It limits the
+    /// query before a purge as `max_entities` does.
     #[schemars(
-        description = "The most entities the context sources of one federated query send together, duplicates included: an entity three sources answer counts three times, and auxiliary sources count too. A query whose sources send more is refused with `403` `TooManyResults`."
+        description = "The most entities the context sources of one federated query send together, duplicates included: an entity three sources answer counts three times, and auxiliary sources count too. A query whose sources send more is refused with `403` `TooManyResults`. It also limits the query a purge sends a context source first, as `federation.query.max_entities` does."
     )]
     pub max_source_rows: NonZeroU32,
     /// The most attribute instances one federated temporal query gathers from

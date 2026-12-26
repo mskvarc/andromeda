@@ -184,6 +184,7 @@ mod provision_plan_selector_tests;
 /// Purge forwarding.
 pub mod provision_purge;
 /// The order the purges of one client request are sent in.
+pub mod purge_query;
 pub mod purge_report;
 mod purge_turns;
 /// Why a forwarded entity query produced no answer.

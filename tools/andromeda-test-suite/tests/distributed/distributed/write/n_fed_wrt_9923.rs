@@ -12,10 +12,10 @@ use ngsi_ld::{
 /// How many Vehicles both purges select, for them to meet at one.
 const VEHICLES: usize = 50;
 
-/// Pins: over 50 Vehicles at broker B, which two inclusive registrations at broker A cover, one for their speed and one for
-/// their brand, Purge Entities by type at broker A answers 204, and broker B holds no Vehicle afterwards
+/// Pins: over 50 Vehicles at broker B, which two inclusive registrations at broker A cover alike, Purge Entities by type at
+/// broker A answers 204, and broker B holds no Vehicle afterwards
 /// Clause: 5.6.21.4, 4.3.6.3
-/// Recorded: each registration is sent a purge of the whole Vehicles, and either deletes the ones the other has selected
+/// Recorded: broker B is sent one purge for each registration at once, so either can delete Vehicles the other has selected
 #[gtest]
 #[tokio::test]
 async fn n_fed_wrt_9923_two_purges_of_the_same_entities_at_a_source_are_both_complete() -> Result<()> {
@@ -28,19 +28,15 @@ async fn n_fed_wrt_9923_two_purges_of_the_same_entities_at_a_source_are_both_com
             .id(namespace.urn("Vehicle", number)?)
             .entity_type(vehicle_type.clone())
             .property("speed", 60)
-            .property("brand", "X")
             .build()?;
         broker_b.entities().create(&vehicle).send().await?.done()?;
     }
     let registration_ids = [namespace.registration_id(1)?, namespace.registration_id(2)?];
     let _cleanup = registration_ids.iter().fold(Cleanup::of(&broker), Cleanup::registration);
-    for (registration_id, name) in registration_ids.iter().zip(["speed", "brand"]) {
+    for registration_id in &registration_ids {
         let registration = CSourceRegistration::builder(broker::peer(PeerRole::B)?)
             .id(registration_id.clone())
-            .information([RegistrationInfo::builder()
-                .entities([EntityInfo::new(vehicle_type.clone())])
-                .property_names([name])
-                .build()?])
+            .information([RegistrationInfo::builder().entities([EntityInfo::new(vehicle_type.clone())]).build()?])
             .mode(RegistrationMode::Inclusive)
             .operations([DistributedOperation::PurgeEntity])
             .build()?;

@@ -16,10 +16,11 @@ use crate::{
     forwarded_write::PlannedWrite,
     multi_status_body::MultiStatusBody,
     operation::ForwardingOperation,
-    outcome::{ForwardedWriteOutcome, ForwardedWriteResult},
-    provision::{is_proxied, proxied_mode},
+    outcome::{ForwardedWriteOutcome, ForwardedWriteResult, TransportFailure},
+    provision::is_proxied,
+    purge_query::PurgeQueryFailure,
     purge_report::{SelectedEntity, covered_entities, reported_ids},
-    purge_turns::{DuePurge, PurgeTarget, PurgeTurn, PurgeTurns},
+    purge_turns::{DuePurge, PurgeTarget, PurgeTurns, PurgedThere},
     registration_selection::{RegistrationSelection, RegistrationServing},
     request::{CsrModeFilter, EntityMapInUse, TriggeringRequest},
     source_key::SourceKey,
@@ -27,14 +28,17 @@ use crate::{
     term_resolver::TermResolver,
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_fan_out::bounded::fan_out_ordered;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
+use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
 use andromeda_ngsi_ld_problem_details::batch_operation::BatchOperationResult;
 use andromeda_ngsi_ld_query::projection::purge::PurgeMode;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
+use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
-use tracing::debug;
-use url::form_urlencoded;
+use tracing::{debug, warn};
+use url::{Url, form_urlencoded};
 
 /// Parameters for forwarding a purge.
 pub struct ForwardPurgeRequest<'a> {
@@ -98,7 +102,8 @@ impl ForwardedPurgeResult {
             | ForwardedWriteOutcome::Transport(_)
             | ForwardedWriteOutcome::LoopDetected
             | ForwardedWriteOutcome::NotAdvertised
-            | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised => None,
+            | ForwardedWriteOutcome::UpsertFollowUpNotAdvertised
+            | ForwardedWriteOutcome::PurgeQueryNotAdvertised => None,
         }
     }
 
@@ -191,74 +196,134 @@ impl FederationService {
         let rest = unnarrowed_parameters(request.query_string);
         let purge = ClientPurge::of(request.mode, request.query, &resolver).await?;
 
-        let mut asked = Vec::with_capacity(csrs.len());
-        for csr in &csrs {
-            let purges = self.purges(csr, client_query, &purge, request.context, &resolver, &rest).await;
-            asked.push((csr, purges));
-        }
+        let (purge, resolver, rest, request) = (&purge, &resolver, rest.as_str(), &request);
+        let planned: Vec<_> = fan_out_ordered(&csrs, self.csr_concurrency.get(), |csr| async move {
+            let purges = self.purges(csr, client_query, purge, request.context, resolver, rest).await;
+            // A registration that doesn't advertise the purge is sent none.
+            let planned = match purges {
+                Err(error) => Err((unprepared(error), None)),
+                Ok(purges) if ForwardingOperation::PurgeEntity.matches(csr) => match self.purged_ids(csr, &purges, request).await {
+                    Ok(answered) => Ok(purges.naming(answered)),
+                    Err(outcome) => Err((outcome, Some(purges.into_selections()))),
+                },
+                Ok(purges) => Ok(purges),
+            };
+            (csr, planned)
+        })
+        .collect()
+        .await;
         let mut last_at: HashMap<SourceKey<'_>, usize> = HashMap::new();
-        for (csr, purges) in asked.iter().filter(|(csr, _)| ForwardingOperation::PurgeEntity.matches(csr)) {
+        for (csr, purges) in planned.iter().filter(|(csr, _)| ForwardingOperation::PurgeEntity.matches(csr)) {
             *last_at.entry(SourceKey::of(csr)).or_default() += purges.as_ref().map_or(0, RegistrationPurges::last_count);
         }
 
-        let mut results = Vec::new();
         let mut turns = PurgeTurns::default();
-        for (csr, purges) in asked {
+        for (csr, mut purges) in planned {
             let covered = covered_entities(csr, request.selected);
+            let left_out = purges.as_mut().map_or_else(|_| Vec::new(), RegistrationPurges::take_left_out);
+            if !left_out.is_empty() {
+                let target = PurgeTarget {
+                    source: SourceKey::of(csr),
+                    registration: &csr.id,
+                    names: PurgedThere::LeftOut(left_out),
+                };
+                turns.refuse(target, unsent(csr, PurgeQueryFailure::Warned.into(), vec![csr.id.clone()])); // clone: the result outlives the registrations that were read
+            }
             if purges.as_ref().is_ok_and(RegistrationPurges::is_empty) {
                 // Like Delete Attribute, a purge matches no registration that declares
                 // none of the Attributes it deletes, so none refuses it either.
                 debug!(registration = %csr.id, "the purge deletes nothing the registration covers");
             } else if ForwardingOperation::PurgeEntity.matches(csr) {
-                // Clause 5.5.14: the source is told the map it is linked to under
-                // the map in use, so it joins the same unitary sequence the query
-                // that built the map did.
-                let linked_map = request.entity_map.location_for(&csr.id).cloned();
-                let source = SourceKey::of(csr);
-                let shares_the_last_turn = last_at.get(&source).is_some_and(|count| *count > 1);
-                let due = |url, selection, reported_ids| DuePurge {
-                    target: PurgeTarget {
-                        source: source.clone(), // clone: every purge of the registration goes there
-                        selection,
-                    },
-                    write: PlannedWrite {
-                        registration: csr.clone(), // clone: one write for each purge the registration is sent
-                        url,
-                        method: reqwest::Method::DELETE,
-                        body: None,
-                        attributes: Vec::new(),
-                        context: request.context,
-                        triggering: request.triggering,
-                        linked_map: linked_map.clone(), // clone: every write names the map
-                        multi_status: MultiStatusBody::of(ForwardingOperation::PurgeEntity),
-                    },
-                    reported_ids,
-                };
+                let shares_the_last_turn = last_at.get(&SourceKey::of(csr)).is_some_and(|count| *count > 1);
                 let purges = purges.map(|purges| if shares_the_last_turn { purges.apart() } else { purges });
-                match purges.and_then(|purges| purges.addressed(csr.access.endpoint.url())) {
-                    Ok(purges) => {
-                        let (urls, selections): (Vec<_>, Vec<_>) = purges.into_iter().unzip();
-                        let reported = PurgeSelection::reported_ids(&selections, &covered, request.selected, &csr.id);
-                        for ((url, selection), reported_ids) in urls.into_iter().zip(selections).zip(reported) {
-                            turns.push(selection.turn(), due(Ok(url), Some(selection), reported_ids));
+                match purges.and_then(|purges| purges.addressed(csr.access.endpoint.url()).map_err(|error| (unprepared(error), None))) {
+                    Ok(purges) => push_due(&mut turns, csr, purges, &covered, request),
+                    Err((outcome, selections)) => {
+                        if let ForwardedWriteOutcome::Transport(failure) = &outcome {
+                            warn!(registration = %csr.id, %failure, "no purge is sent to a context source");
+                        }
+                        let target = PurgeTarget {
+                            source: SourceKey::of(csr),
+                            registration: &csr.id,
+                            names: selections.map_or(PurgedThere::Unknown, PurgedThere::Named),
+                        };
+                        let is_offered = !matches!(outcome, ForwardedWriteOutcome::PurgeQueryNotAdvertised);
+                        let result = unsent(csr, outcome, reported_ids(csr, &covered, &asked_for));
+                        if is_offered {
+                            turns.refuse(target, result);
+                        } else {
+                            turns.decline(target, result);
                         }
                     }
-                    Err(error) => turns.push(PurgeTurn::First, due(Err(error), None, reported_ids(csr, &covered, &asked_for))),
                 }
             } else if is_proxied(csr) {
-                results.push(ForwardedPurgeResult {
-                    result: ForwardedWriteResult {
-                        registration_id: csr.id.clone(), // clone: the result outlives the registrations that were read
-                        mode: proxied_mode(csr),
-                        outcome: ForwardedWriteOutcome::NotAdvertised,
-                        attributes: Vec::new(),
-                    },
-                    reported_ids: reported_ids(csr, &covered, &asked_for),
-                });
+                let reported_ids = reported_ids(csr, &covered, &asked_for);
+                let target = PurgeTarget {
+                    source: SourceKey::of(csr),
+                    registration: &csr.id,
+                    names: purges.map_or(PurgedThere::Unknown, |purges| PurgedThere::Named(purges.into_selections())),
+                };
+                turns.decline(target, unsent(csr, ForwardedWriteOutcome::NotAdvertised, reported_ids));
             }
         }
-        results.extend(self.purge_in_turns(turns).await);
-        Ok(results)
+        Ok(self.purge_in_turns(turns).await)
+    }
+}
+
+/// What a purge comes to whose request couldn't be prepared, because of `error`.
+fn unprepared(error: FederationError) -> ForwardedWriteOutcome {
+    ForwardedWriteOutcome::Transport(TransportFailure::unprepared(error))
+}
+
+/// A purge that isn't sent under `csr`, because of `outcome`.
+fn unsent(csr: &ContextSourceRegistration, outcome: ForwardedWriteOutcome, reported_ids: Vec<Identifier>) -> ForwardedPurgeResult {
+    ForwardedPurgeResult {
+        result: ForwardedWriteResult {
+            registration_id: csr.id.clone(), // clone: the result outlives the registrations that were read
+            mode: csr.access.mode.unwrap_or_default(),
+            outcome,
+            attributes: Vec::new(),
+        },
+        reported_ids,
+    }
+}
+
+/// Add `purges`, each with its URL, to the turns their source gets them in, the failure of
+/// each to be reported against what it asks for of `covered`.
+fn push_due<'a>(
+    turns: &mut PurgeTurns<'a>,
+    csr: &'a ContextSourceRegistration,
+    purges: Vec<(Url, PurgeSelection)>,
+    covered: &[&SelectedEntity],
+    request: &ForwardPurgeRequest<'a>,
+) {
+    let (urls, selections): (Vec<_>, Vec<_>) = purges.into_iter().unzip();
+    let reported = PurgeSelection::reported_ids(&selections, covered, request.selected, &csr.id);
+    for ((url, selection), reported_ids) in urls.into_iter().zip(selections).zip(reported) {
+        let turn = selection.turn();
+        let due = DuePurge {
+            write: PlannedWrite {
+                registration: csr.clone(), // clone: one write for each purge the registration is sent
+                url: Ok(url),
+                method: reqwest::Method::DELETE,
+                body: None,
+                attributes: Vec::new(),
+                context: request.context,
+                triggering: request.triggering,
+                // Clause 5.5.14: the source is told the map it is linked to under the map
+                // in use, so it joins the same unitary sequence the query that built the
+                // map did.
+                linked_map: request.entity_map.location_for(&csr.id).cloned(),
+                multi_status: MultiStatusBody::of(ForwardingOperation::PurgeEntity),
+            },
+            reported_ids,
+            target: PurgeTarget {
+                source: SourceKey::of(csr),
+                registration: &csr.id,
+                names: PurgedThere::Named(vec![selection]),
+            },
+        };
+        turns.push(turn, due);
     }
 }
 

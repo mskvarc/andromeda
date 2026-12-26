@@ -11,7 +11,11 @@ use crate::{
     forwarded_query::covered_types::{CoveredTypes, SelectedTypes},
 };
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
-use andromeda_ngsi_ld_model::{entity_info::EntityInfo, registration::info::RegistrationInfo, registration_matching::registered_entities::registered_ids};
+use andromeda_ngsi_ld_model::{
+    entity_info::EntityInfo,
+    registration::info::RegistrationInfo,
+    registration_matching::registered_entities::{ids_registered_by, registered_ids},
+};
 use andromeda_ngsi_ld_query::{entity_constraint::EntityConstraint, name_stage::Written, pattern::Pattern, type_selection::TypeSelection};
 use indexmap::IndexSet;
 
@@ -24,10 +28,23 @@ pub(super) struct BlockSelection {
     pub(super) ids: Vec<Identifier>,
     /// The pattern to write as `idPattern`.
     pub(super) id_pattern: Option<Pattern>,
+    /// The registered pattern the identifiers have to match beside `id_pattern`, for which
+    /// a request has no place. Only a request that mustn't overreach has one.
+    pub(super) within: Option<Pattern>,
     /// The type selector to write as `type`, spelled in the forwarding context.
     pub(super) entity_type: Option<TypeSelection<Written>>,
     /// The IRIs of the types an entity it selects carries.
     pub(super) types: SelectedTypes,
+}
+
+/// Whether a request may name entities the block it is narrowed to doesn't register, where
+/// it can't tell them from the registered ones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Overreach {
+    /// It may: a read learns no more from it than the client asked for.
+    Harmless,
+    /// It may not: a purge deletes what it names (clause 4.3.6.1).
+    Forbidden,
 }
 
 impl BlockSelection {
@@ -42,6 +59,10 @@ impl BlockSelection {
     /// A request has one `idPattern`, so the client's stands for every pattern the
     /// block registers, any two of which clause 5.12 takes as matching.
     ///
+    /// Where `overreach` is forbidden, the registered pattern stays beside the client's in
+    /// [`within`](BlockSelection::within), and the identifiers the client named are named
+    /// each with the types an entry registers it by.
+    ///
     /// # Errors
     ///
     /// Returns [`FederationError::JsonLd`] when a client type cannot be expanded
@@ -50,6 +71,7 @@ impl BlockSelection {
     pub(super) async fn of(
         block: &RegistrationInfo,
         selector: &EntityConstraint<Written>,
+        overreach: Overreach,
         names: &ForwardedNames<'_>,
     ) -> Result<Vec<BlockSelection>, FederationError> {
         let ids = match selector.named_ids().filter(|ids| !ids.is_empty()) {
@@ -66,17 +88,23 @@ impl BlockSelection {
             },
             None => CoveredTypes::registered(block, names)?,
         };
-        match block.entities.as_deref() {
-            Some(entries) if ids.is_empty() => Ok(registered_selections(entries, &types, selector.id_pattern.as_ref())),
-            Some(_) | None => {
-                let (entity_type, types) = types.into_selection();
-                Ok(vec![BlockSelection {
-                    ids,
-                    id_pattern: selector.id_pattern.clone(), // clone: the selection outlives the client's query
-                    entity_type,
-                    types,
-                }])
-            }
+        let pattern = selector.id_pattern.as_ref();
+        Ok(match (block.entities.as_deref(), overreach) {
+            (Some(entries), _) if ids.is_empty() => registered_selections(entries, &types, pattern, overreach),
+            (Some(entries), Overreach::Forbidden) => named_selections(&entries.iter().collect::<Vec<_>>(), &types, &ids, pattern),
+            (Some(_), Overreach::Harmless) | (None, _) => vec![BlockSelection::new(ids, pattern, None, types)],
+        })
+    }
+
+    /// The selection of `ids`, `pattern` and `types`, held `within` a registered pattern.
+    fn new(ids: Vec<Identifier>, pattern: Option<&Pattern>, within: Option<&Pattern>, types: CoveredTypes) -> BlockSelection {
+        let (entity_type, types) = types.into_selection();
+        BlockSelection {
+            ids,
+            id_pattern: pattern.cloned(), // clone: the selection outlives the client's query and the block
+            within: within.cloned(),
+            entity_type,
+            types,
         }
     }
 }
@@ -91,6 +119,13 @@ enum EntryIdentifiers<'b> {
     Named(&'b Identifier),
     /// Its `idPattern`.
     Matching(&'b Pattern),
+    /// Its `idPattern` beside another one the client asked for.
+    MatchingBoth {
+        /// The client's.
+        asked: &'b Pattern,
+        /// Its own.
+        registered: &'b Pattern,
+    },
 }
 
 impl<'b> EntryIdentifiers<'b> {
@@ -104,13 +139,20 @@ impl<'b> EntryIdentifiers<'b> {
     }
 
     /// What `entry` narrows those of a client's `pattern` to, `None` where it
-    /// registers another entity by its `id` (clause 5.12).
-    fn under(entry: &'b EntityInfo, pattern: Option<&'b Pattern>) -> Option<EntryIdentifiers<'b>> {
+    /// registers another entity by its `id` (clause 5.12). The client's pattern stands for
+    /// the entry's own unless `overreach` is forbidden.
+    fn under(entry: &'b EntityInfo, pattern: Option<&'b Pattern>, overreach: Overreach) -> Option<EntryIdentifiers<'b>> {
         let registered = EntryIdentifiers::of(entry);
-        match (registered, pattern) {
-            (EntryIdentifiers::Every | EntryIdentifiers::Named(_) | EntryIdentifiers::Matching(_), None) => Some(registered),
-            (EntryIdentifiers::Named(id), Some(pattern)) => pattern.is_match(id.as_str()).then_some(registered),
-            (EntryIdentifiers::Every | EntryIdentifiers::Matching(_), Some(pattern)) => Some(EntryIdentifiers::Matching(pattern)),
+        let Some(asked) = pattern else {
+            return Some(registered);
+        };
+        match registered {
+            EntryIdentifiers::Named(id) => asked.is_match(id.as_str()).then_some(registered),
+            EntryIdentifiers::Matching(registered) if overreach == Overreach::Forbidden && registered != asked => {
+                Some(EntryIdentifiers::MatchingBoth { asked, registered })
+            }
+            EntryIdentifiers::Every | EntryIdentifiers::Matching(_) => Some(EntryIdentifiers::Matching(asked)),
+            EntryIdentifiers::MatchingBoth { .. } => Some(registered),
         }
     }
 
@@ -121,9 +163,9 @@ impl<'b> EntryIdentifiers<'b> {
             EntryIdentifiers::Every => *other == EntryIdentifiers::Every,
             EntryIdentifiers::Named(_) => match other {
                 EntryIdentifiers::Named(_) => true,
-                EntryIdentifiers::Every | EntryIdentifiers::Matching(_) => false,
+                EntryIdentifiers::Every | EntryIdentifiers::Matching(_) | EntryIdentifiers::MatchingBoth { .. } => false,
             },
-            EntryIdentifiers::Matching(_) => self == other,
+            EntryIdentifiers::Matching(_) | EntryIdentifiers::MatchingBoth { .. } => self == other,
         }
     }
 }
@@ -135,11 +177,11 @@ impl<'b> EntryIdentifiers<'b> {
 /// `idPattern`, so the types are asked for apart where the entries narrow them
 /// apart, and a type an entry leaves as wide as the client asked is narrowed by none
 /// of the others.
-fn registered_selections(entries: &[EntityInfo], types: &CoveredTypes, pattern: Option<&Pattern>) -> Vec<BlockSelection> {
+fn registered_selections(entries: &[EntityInfo], types: &CoveredTypes, pattern: Option<&Pattern>, overreach: Overreach) -> Vec<BlockSelection> {
     let as_asked = pattern.map_or(EntryIdentifiers::Every, EntryIdentifiers::Matching);
     let mut groups: Vec<(EntryIdentifiers<'_>, Vec<&EntityInfo>)> = Vec::new();
     for entry in entries.iter().filter(|entry| types.are_registered_by(entry)) {
-        let Some(identifiers) = EntryIdentifiers::under(entry, pattern) else {
+        let Some(identifiers) = EntryIdentifiers::under(entry, pattern, overreach) else {
             continue;
         };
         match groups.iter_mut().find(|(known, _)| known.travel_together(&identifiers)) {
@@ -153,25 +195,43 @@ fn registered_selections(entries: &[EntityInfo], types: &CoveredTypes, pattern: 
         .flat_map(|(_, alike)| alike)
         .copied()
         .collect();
-    groups
-        .iter()
-        .filter_map(|(identifiers, alike)| {
-            let others: &[&EntityInfo] = if *identifiers == as_asked { &[] } else { &whole };
-            let types = types.registered_apart(alike, others)?;
-            let (ids, id_pattern) = match identifiers {
-                EntryIdentifiers::Every => (Vec::new(), None),
-                EntryIdentifiers::Named(_) => (named_ids(alike.iter().copied().filter(|entry| types.are_registered_by(entry))), None),
-                EntryIdentifiers::Matching(pattern) => (Vec::new(), Some((*pattern).clone())),
-            };
-            let (entity_type, types) = types.into_selection();
-            Some(BlockSelection {
-                ids,
-                id_pattern,
-                entity_type,
-                types,
-            })
-        })
-        .collect()
+    let mut selections = Vec::with_capacity(groups.len());
+    for (identifiers, alike) in &groups {
+        let others: &[&EntityInfo] = if *identifiers == as_asked { &[] } else { &whole };
+        let Some(types) = types.registered_apart(alike, others) else {
+            continue;
+        };
+        match *identifiers {
+            EntryIdentifiers::Every => selections.push(BlockSelection::new(Vec::new(), None, None, types)),
+            EntryIdentifiers::Matching(pattern) => selections.push(BlockSelection::new(Vec::new(), Some(pattern), None, types)),
+            EntryIdentifiers::MatchingBoth { asked, registered } => {
+                selections.push(BlockSelection::new(Vec::new(), Some(asked), Some(registered), types));
+            }
+            EntryIdentifiers::Named(_) => {
+                let ids = named_ids(alike.iter().copied().filter(|entry| types.are_registered_by(entry)));
+                match overreach {
+                    Overreach::Harmless => selections.push(BlockSelection::new(ids, None, None, types)),
+                    Overreach::Forbidden => selections.extend(named_selections(alike, &types, &ids, None)),
+                }
+            }
+        }
+    }
+    selections
+}
+
+/// The selections `entries`, those of one block, contribute for `types` where only `ids`
+/// are asked for: each type with those of them an entry registers it by.
+///
+/// A request lists identifiers and types apart, so one naming all of both would name an
+/// entity of a type its identifier is registered for no entity of.
+fn named_selections(entries: &[&EntityInfo], types: &CoveredTypes, ids: &[Identifier], pattern: Option<&Pattern>) -> Vec<BlockSelection> {
+    let registered_by = |entity_type: &CoveredTypes| {
+        let registering: Vec<&EntityInfo> = entries.iter().copied().filter(|entry| entity_type.are_registered_by(entry)).collect();
+        let named: Vec<Identifier> = ids_registered_by(&registering, ids.iter()).cloned().collect(); // clone: each selection lists its identifiers itself
+        (!named.is_empty()).then_some(named)
+    };
+    let groups = types.grouped_by(registered_by).into_iter();
+    groups.map(|(ids, types)| BlockSelection::new(ids, pattern, None, types)).collect()
 }
 
 /// The identifiers `entries` name, each once.

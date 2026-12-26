@@ -97,6 +97,17 @@ impl PurgedMembers {
         }
     }
 
+    /// Whether all of `others` goes with these.
+    pub(super) fn include(&self, others: &PurgedMembers) -> bool {
+        match (self, others) {
+            (PurgedMembers::Entity, _) => true,
+            (PurgedMembers::Listed(_) | PurgedMembers::AllBut(_), PurgedMembers::Entity) | (PurgedMembers::Listed(_), PurgedMembers::AllBut(_)) => false,
+            (PurgedMembers::Listed(names), PurgedMembers::Listed(others)) => others.iter().all(|name| names.contains(name)),
+            (PurgedMembers::AllBut(kept), PurgedMembers::Listed(others)) => others.iter().all(|name| !kept.contains(name)),
+            (PurgedMembers::AllBut(kept), PurgedMembers::AllBut(others)) => kept.iter().all(|name| others.contains(name)),
+        }
+    }
+
     /// These without the attributes `filtered`, `None` where nothing else is listed and
     /// for the entity itself, which goes whole.
     pub(super) fn but(&self, filtered: &[AttributeName]) -> Option<PurgedMembers> {
@@ -117,6 +128,33 @@ impl PurgedMembers {
             PurgedMembers::Entity => None,
             PurgedMembers::Listed(names) => Some((ForwardedParameter::Drop, list(names))),
             PurgedMembers::AllBut(names) => Some((ForwardedParameter::Keep, list(names))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::forwarded_query::purged_members::PurgedMembers;
+
+    #[test]
+    fn members_include_others_that_all_go_with_them() {
+        let names = |names: &[&str]| names.iter().map(|name| name.parse().expect("a valid name")).collect::<Vec<_>>();
+        let listed = |listed: &[&str]| PurgedMembers::Listed(names(listed));
+        let all_but = |kept: &[&str]| PurgedMembers::AllBut(names(kept));
+        for (members, others, are_included) in [
+            (PurgedMembers::Entity, PurgedMembers::Entity, true),
+            (PurgedMembers::Entity, all_but(&[]), true),
+            (all_but(&[]), PurgedMembers::Entity, false),
+            (listed(&["brand"]), PurgedMembers::Entity, false),
+            (listed(&["brand", "speed"]), listed(&["speed"]), true),
+            (listed(&["speed"]), listed(&["speed", "brand"]), false),
+            (listed(&["speed"]), all_but(&["brand"]), false),
+            (all_but(&["brand"]), listed(&["speed"]), true),
+            (all_but(&["brand"]), listed(&["speed", "brand"]), false),
+            (all_but(&["brand"]), all_but(&["brand", "speed"]), true),
+            (all_but(&["brand", "speed"]), all_but(&["brand"]), false),
+        ] {
+            assert_eq!(members.include(&others), are_included, "{members:?} {others:?}");
         }
     }
 }
