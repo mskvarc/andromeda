@@ -196,7 +196,7 @@ fn single(value: &Value) -> Option<&str> {
 }
 
 impl Matcher<&Value> for Expectation {
-    fn matches(&self, actual: &Value) -> MatcherResult {
+    fn matches(&self, actual: &&Value) -> MatcherResult {
         self.differences(actual).is_empty().into()
     }
 
@@ -207,7 +207,7 @@ impl Matcher<&Value> for Expectation {
         }
     }
 
-    fn explain_match(&self, actual: &Value) -> Description {
+    fn explain_match(&self, actual: &&Value) -> Description {
         let differences = self.differences(actual);
         let listed = differences.iter().map(ToString::to_string).collect::<Vec<_>>().join("\n");
         format!("which differs in {} place(s):\n{listed}", differences.len()).into()

@@ -170,7 +170,7 @@ impl JsonScalar {
 }
 
 impl Matcher<&Bytes> for JsonScalar {
-    fn matches(&self, actual: &Bytes) -> MatcherResult {
+    fn matches(&self, actual: &&Bytes) -> MatcherResult {
         self.verdict(actual)
     }
 
@@ -178,13 +178,13 @@ impl Matcher<&Bytes> for JsonScalar {
         self.describe_result(result)
     }
 
-    fn explain_match(&self, actual: &Bytes) -> Description {
+    fn explain_match(&self, actual: &&Bytes) -> Description {
         self.mismatch(actual).unwrap_or_default().into()
     }
 }
 
 impl Matcher<&[u8]> for JsonScalar {
-    fn matches(&self, actual: &[u8]) -> MatcherResult {
+    fn matches(&self, actual: &&[u8]) -> MatcherResult {
         self.verdict(actual)
     }
 
@@ -192,7 +192,7 @@ impl Matcher<&[u8]> for JsonScalar {
         self.describe_result(result)
     }
 
-    fn explain_match(&self, actual: &[u8]) -> Description {
+    fn explain_match(&self, actual: &&[u8]) -> Description {
         self.mismatch(actual).unwrap_or_default().into()
     }
 }

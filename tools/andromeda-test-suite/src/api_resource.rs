@@ -67,7 +67,7 @@ pub const fn an_api_operation() -> ApiOperationMatcher {
 }
 
 impl Matcher<&Request> for ApiOperationMatcher {
-    fn matches(&self, actual: &Request) -> MatcherResult {
+    fn matches(&self, actual: &&Request) -> MatcherResult {
         is_operation(&actual.method, actual.url.path()).into()
     }
 
@@ -78,7 +78,7 @@ impl Matcher<&Request> for ApiOperationMatcher {
         }
     }
 
-    fn explain_match(&self, actual: &Request) -> Description {
+    fn explain_match(&self, actual: &&Request) -> Description {
         let result = self.describe(self.matches(actual));
         format!("which is {} {}, which {result}", actual.method, actual.url).into()
     }

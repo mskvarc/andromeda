@@ -54,7 +54,7 @@ pub fn lists_extension(token: &str) -> ListsExtension {
 }
 
 impl Matcher<&Vec<String>> for ListsExtension {
-    fn matches(&self, actual: &Vec<String>) -> MatcherResult {
+    fn matches(&self, actual: &&Vec<String>) -> MatcherResult {
         if actual.contains(&self.token) {
             MatcherResult::Match
         } else {

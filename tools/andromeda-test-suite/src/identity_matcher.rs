@@ -108,7 +108,7 @@ pub fn has_id<I: Clone>(id: &I) -> HasId<I> {
 }
 
 impl<'r, R: Identified + Debug> Matcher<&'r R> for HasId<R::Id> {
-    fn matches(&self, actual: &'r R) -> MatcherResult {
+    fn matches(&self, actual: &&'r R) -> MatcherResult {
         (actual.identifier() == Some(&self.id)).into()
     }
 
@@ -135,7 +135,7 @@ pub fn ids_in_order<I: Clone>(ids: &[I]) -> IdsInOrder<I> {
 }
 
 impl<'r, R: Identified + Debug> Matcher<&'r [R]> for IdsInOrder<R::Id> {
-    fn matches(&self, actual: &'r [R]) -> MatcherResult {
+    fn matches(&self, actual: &&'r [R]) -> MatcherResult {
         actual.iter().map(Identified::identifier).eq(self.ids.iter().map(Some)).into()
     }
 
@@ -146,7 +146,7 @@ impl<'r, R: Identified + Debug> Matcher<&'r [R]> for IdsInOrder<R::Id> {
         }
     }
 
-    fn explain_match(&self, actual: &'r [R]) -> Description {
+    fn explain_match(&self, actual: &&'r [R]) -> Description {
         let mismatch = actual
             .iter()
             .map(Identified::identifier)

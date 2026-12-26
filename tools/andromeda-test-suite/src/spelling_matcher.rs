@@ -73,7 +73,7 @@ pub const fn listing_count<T>(count: usize) -> SpellingMatcher<T> {
 }
 
 impl<T: PartialEq + Debug> Matcher<&OneOrMany<T>> for SpellingMatcher<T> {
-    fn matches(&self, actual: &OneOrMany<T>) -> MatcherResult {
+    fn matches(&self, actual: &&OneOrMany<T>) -> MatcherResult {
         match &self.requirement {
             Requirement::Alone(expected) => actual.as_one() == Some(expected),
             Requirement::Holding(expected) => actual.as_slice().contains(expected),

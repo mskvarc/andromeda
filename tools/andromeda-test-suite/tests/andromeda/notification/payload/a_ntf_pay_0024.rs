@@ -73,7 +73,7 @@ async fn a_ntf_pay_0024_a_durable_notification_carries_the_modified_at_of_the_wr
     for (speed, modified_at) in &written {
         let item = items
             .iter()
-            .find(|item| has_attribute("speed", property().value(*speed)).matches(**item).is_match())
+            .find(|item| has_attribute("speed", property().value(*speed)).matches(&**item).is_match())
             .or_fail()?;
         expect_that!(system_time::of_entity(item, SystemMember::ModifiedAt)?, eq(modified_at));
         expect_that!(system_time::of_attribute(item, &["speed"], SystemMember::ModifiedAt)?, eq(modified_at));

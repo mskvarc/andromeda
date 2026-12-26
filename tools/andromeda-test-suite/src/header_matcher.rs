@@ -40,7 +40,7 @@ pub const fn present() -> HeaderMatcher {
 }
 
 impl<T: Debug> Matcher<&OptionalHeader<T>> for HeaderMatcher {
-    fn matches(&self, actual: &OptionalHeader<T>) -> MatcherResult {
+    fn matches(&self, actual: &&OptionalHeader<T>) -> MatcherResult {
         match (self.required, actual) {
             (Required::Absent, OptionalHeader::Absent) | (Required::Present, OptionalHeader::Valid(_)) => MatcherResult::Match,
             (Required::Absent, OptionalHeader::Valid(_) | OptionalHeader::Malformed(_))

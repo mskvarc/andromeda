@@ -264,8 +264,8 @@ impl AnsweredMatcher {
 }
 
 impl<A: AnsweredStatus + Debug> Matcher<&A> for AnsweredMatcher {
-    fn matches(&self, actual: &A) -> MatcherResult {
-        self.holds(actual).into()
+    fn matches(&self, actual: &&A) -> MatcherResult {
+        self.holds(*actual).into()
     }
 
     fn describe(&self, result: MatcherResult) -> Description {
@@ -295,7 +295,7 @@ impl<A: AnsweredStatus + Debug> Matcher<&A> for AnsweredMatcher {
         format!("{verb} an answer with status {}{error_type}{title}{heads}{body}", self.status).into()
     }
 
-    fn explain_match(&self, actual: &A) -> Description {
+    fn explain_match(&self, actual: &&A) -> Description {
         let problem = actual.answered_problem();
         format!(
             "which was answered with status {:?}, problem type {:?}, title {:?}, detail {:?} and header fields {:?}",

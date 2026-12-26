@@ -139,7 +139,7 @@ impl PeriodMatcher {
 }
 
 impl Matcher<&AggregatedValue> for PeriodMatcher {
-    fn matches(&self, actual: &AggregatedValue) -> MatcherResult {
+    fn matches(&self, actual: &&AggregatedValue) -> MatcherResult {
         self.holds(actual).into()
     }
 
@@ -174,7 +174,7 @@ pub fn successive_periods(first: i64, bounds: &[&str]) -> Result<SuccessivePerio
 }
 
 impl Matcher<&[AggregatedValue]> for SuccessivePeriods {
-    fn matches(&self, actual: &[AggregatedValue]) -> MatcherResult {
+    fn matches(&self, actual: &&[AggregatedValue]) -> MatcherResult {
         (actual.len() + 1 == self.bounds.len()
             && actual
                 .iter()
@@ -230,18 +230,18 @@ pub fn has_aggregate<M>(name: &str, method: AggregationMethod, matcher: M) -> Ha
 }
 
 impl<'e, C: Completeness, M: for<'a> Matcher<&'a [AggregatedValue]>> Matcher<&'e AggregatedTemporalEntity<C>> for HasAggregate<M> {
-    fn matches(&self, actual: &'e AggregatedTemporalEntity<C>) -> MatcherResult {
-        periods(actual, &self.name, self.method).map_or(MatcherResult::NoMatch, |found| self.matcher.matches(found))
+    fn matches(&self, actual: &&'e AggregatedTemporalEntity<C>) -> MatcherResult {
+        periods(actual, &self.name, self.method).map_or(MatcherResult::NoMatch, |found| self.matcher.matches(&found))
     }
 
     fn describe(&self, result: MatcherResult) -> Description {
         format!("has a {} aggregate of {} which {}", self.method, self.name, self.matcher.describe(result)).into()
     }
 
-    fn explain_match(&self, actual: &'e AggregatedTemporalEntity<C>) -> Description {
+    fn explain_match(&self, actual: &&'e AggregatedTemporalEntity<C>) -> Description {
         periods(actual, &self.name, self.method).map_or_else(
             || format!("which has no {} aggregate of {}", self.method, self.name).into(),
-            |found| self.matcher.explain_match(found),
+            |found| self.matcher.explain_match(&found),
         )
     }
 }
@@ -262,7 +262,7 @@ pub fn aggregated_as(name: &str, kind: AggregatedKind) -> AggregatedAs {
 }
 
 impl Matcher<&AggregatedTemporalEntity> for AggregatedAs {
-    fn matches(&self, actual: &AggregatedTemporalEntity) -> MatcherResult {
+    fn matches(&self, actual: &&AggregatedTemporalEntity) -> MatcherResult {
         actual
             .attributes
             .iter()

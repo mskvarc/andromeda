@@ -52,7 +52,7 @@ impl LinkValueMatcher {
 }
 
 impl Matcher<&LinkValue> for LinkValueMatcher {
-    fn matches(&self, actual: &LinkValue) -> MatcherResult {
+    fn matches(&self, actual: &&LinkValue) -> MatcherResult {
         self.accepts(actual).into()
     }
 
@@ -65,7 +65,7 @@ impl Matcher<&LinkValue> for LinkValueMatcher {
 }
 
 impl Matcher<&Link> for LinkValueMatcher {
-    fn matches(&self, actual: &Link) -> MatcherResult {
+    fn matches(&self, actual: &&Link) -> MatcherResult {
         actual.values().iter().any(|value| self.accepts(value)).into()
     }
 
@@ -93,7 +93,7 @@ pub fn relations_in_order(relations: impl IntoIterator<Item = RelationType>) -> 
 }
 
 impl Matcher<&Link> for RelationOrderMatcher {
-    fn matches(&self, actual: &Link) -> MatcherResult {
+    fn matches(&self, actual: &&Link) -> MatcherResult {
         let mut named = actual.values().iter().flat_map(LinkValue::rels);
         self.relations.iter().all(|relation| named.any(|candidate| candidate == relation)).into()
     }

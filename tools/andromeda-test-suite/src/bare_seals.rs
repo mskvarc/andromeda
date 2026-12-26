@@ -37,7 +37,7 @@ impl BareSeals {
 }
 
 impl Matcher<&Bytes> for BareSeals {
-    fn matches(&self, actual: &Bytes) -> MatcherResult {
+    fn matches(&self, actual: &&Bytes) -> MatcherResult {
         BareSeals::found_in(actual).is_none().into()
     }
 
@@ -48,7 +48,7 @@ impl Matcher<&Bytes> for BareSeals {
         }
     }
 
-    fn explain_match(&self, actual: &Bytes) -> Description {
+    fn explain_match(&self, actual: &&Bytes) -> Description {
         BareSeals::found_in(actual).map_or_else(|| "which holds the seals bare".into(), |spelling| format!("which holds {spelling}").into())
     }
 }

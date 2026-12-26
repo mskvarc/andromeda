@@ -49,7 +49,7 @@ impl HasLanguageMap {
 }
 
 impl Matcher<&Entity<Output>> for HasLanguageMap {
-    fn matches(&self, actual: &Entity<Output>) -> MatcherResult {
+    fn matches(&self, actual: &&Entity<Output>) -> MatcherResult {
         actual
             .attributes
             .iter()

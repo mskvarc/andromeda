@@ -276,7 +276,7 @@ pub const fn equivalent_to<T>(expected: &T) -> EquivalentMatcher<'_, T> {
 }
 
 impl<T: Equivalent + Debug> Matcher<&T> for EquivalentMatcher<'_, T> {
-    fn matches(&self, actual: &T) -> MatcherResult {
+    fn matches(&self, actual: &&T) -> MatcherResult {
         actual.equivalent(self.expected).into()
     }
 
