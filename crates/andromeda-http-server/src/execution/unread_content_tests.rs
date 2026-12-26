@@ -106,8 +106,8 @@ async fn upload(mut writer: OwnedWriteHalf, path: &str, framing: Framing, fields
     Err("the whole upload was written without the connection failing".into())
 }
 
-/// The head of the first response `reader` receives, and when it arrived.
-async fn response_head(reader: &mut OwnedReadHalf) -> Result<(String, Instant), Box<dyn Error + Send + Sync>> {
+/// The head of the first response `reader` receives.
+async fn response_head(reader: &mut OwnedReadHalf) -> Result<String, Box<dyn Error + Send + Sync>> {
     let mut received = Vec::new();
     while !received.windows(4).any(|window| window == b"\r\n\r\n") {
         let mut chunk = [0; 1024];
@@ -117,30 +117,34 @@ async fn response_head(reader: &mut OwnedReadHalf) -> Result<(String, Instant), 
         }
         received.extend_from_slice(chunk.get(..read).unwrap_or_default());
     }
-    Ok((String::from_utf8_lossy(&received).to_ascii_lowercase(), Instant::now()))
+    Ok(String::from_utf8_lossy(&received).to_ascii_lowercase())
 }
 
 /// Upload to `path` as `framing` says, with the field lines `fields`, and
-/// report the response head and how long after it the upload could go on.
+/// report the response head and how long the upload could go on.
+///
+/// The server counts the delay from the moment it writes the response, which the client
+/// sees only later, so the time runs from before the request.
 async fn refused_upload(path: &str, framing: Framing, fields: &str) -> Result<(String, Duration), Box<dyn Error + Send + Sync>> {
     let (address, shutdown, server) = serve().await?;
     let (mut reader, writer) = TcpStream::connect(address).await?.into_split();
     let path = path.to_owned();
     let fields = fields.to_owned();
+    let started = Instant::now();
     let uploading = tokio::spawn(async move { upload(writer, &path, framing, &fields).await });
-    let (head, answered) = timeout(UPLOAD_TIMEOUT, response_head(&mut reader)).await??;
+    let head = timeout(UPLOAD_TIMEOUT, response_head(&mut reader)).await??;
     let failed = timeout(UPLOAD_TIMEOUT, uploading).await???;
     shutdown.send(()).map_err(|()| "the server stopped early")?;
     server.await??;
-    Ok((head, failed.saturating_duration_since(answered)))
+    Ok((head, failed.saturating_duration_since(started)))
 }
 
 /// Assert that `head` is a `status` announcing the close, and that the
-/// upload went on for the announced-close delay after it.
+/// upload went on for the announced-close delay.
 fn assert_announced_close(head: &str, uploading: Duration, status: StatusCode) {
     assert!(head.starts_with(&format!("http/1.1 {}", status.as_u16())), "{head}");
     assert!(head.contains("\r\nconnection: close\r\n"), "{head}");
-    assert!(uploading >= POLICY.announced_close_delay, "the upload failed {uploading:?} after the response");
+    assert!(uploading >= POLICY.announced_close_delay, "the upload failed after {uploading:?}");
 }
 
 #[tokio::test]
