@@ -76,7 +76,7 @@ services:
 
   # The release the upgrade starts from, pulled rather than built.
   hub-release:
-    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.0.0}
+    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.1.1}
     pull_policy: missing
     restart: unless-stopped
     # The release drains for up to a minute when it stops, and the signaller waits for that.
@@ -112,7 +112,7 @@ services:
       service: postgres
 
   names-hub-release:
-    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.0.0}
+    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.1.1}
     pull_policy: missing
     restart: unless-stopped
     stop_grace_period: 70s
@@ -147,7 +147,7 @@ services:
       service: postgres
 
   types-hub-release:
-    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.0.0}
+    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.1.1}
     pull_policy: missing
     restart: unless-stopped
     stop_grace_period: 70s
@@ -182,7 +182,7 @@ services:
       service: postgres
 
   values-hub-release:
-    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.0.0}
+    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.1.1}
     pull_policy: missing
     restart: unless-stopped
     stop_grace_period: 70s
@@ -217,7 +217,7 @@ services:
       service: postgres
 
   geometry-hub-release:
-    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.0.0}
+    image: ${ANDROMEDA_RELEASE_IMAGE:-ghcr.io/mskvarc/andromeda:1.1.1}
     pull_policy: missing
     restart: unless-stopped
     stop_grace_period: 70s
