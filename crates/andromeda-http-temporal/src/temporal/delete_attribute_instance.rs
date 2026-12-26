@@ -26,6 +26,7 @@ use crate::temporal::{
     local_temporal_outcome,
     provision_response,
 };
+use andromeda_federation::written_part::WrittenPart;
 use andromeda_http_extraction::{
     context_target,
     path_segment::{AttrId, EntityId, InstanceId},
@@ -50,11 +51,10 @@ pub(crate) async fn delete_attr_instance(
 ) -> Result<Response, ProblemResponse> {
     let service = &state.temporal;
     let context: ContextSpec = context.into_inner();
-    let path_suffix = format!("/attrs/{attr_id}/{instance_id}");
     // Clause 4.5.7 carries an `instanceId` as a URI; which of the two stored
     // shapes it names is decided here, at the edge, so the store addresses one
     // identity column rather than searching both.
-    let instance = InstanceIdentity::from_identifier(instance_id);
+    let instance = InstanceIdentity::from_identifier(instance_id.clone()); // clone: a forwarded write names the instance as the client did
 
     if params.local.unwrap_or(false) {
         service
@@ -72,12 +72,14 @@ pub(crate) async fn delete_attr_instance(
                 resource: ProvisionResource::TemporalEntities,
                 entity_id: &id,
                 entity_type_selector: None,
-                attribute_name: Some(&attr_id),
+                part: WrittenPart::Instance {
+                    attribute: &attr_id,
+                    instance: &instance_id,
+                },
                 dataset: None,
                 method: Method::DELETE,
                 context: &context,
                 operation: ForwardingOperation::DeleteTemporalAttributeInstance,
-                path_suffix: Some(&path_suffix),
                 query_string: None,
                 triggering: TriggeringRequest {
                     via: incoming_via.as_ref(),

@@ -28,6 +28,7 @@ use crate::{
     written_evolution_admission::admit_added_attributes,
 };
 use andromeda_context_commit::registration_fence::RegistrationFence;
+use andromeda_federation::written_part::WrittenPart;
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
 use andromeda_ngsi_ld_model::temporal::written_temporal_entity::WrittenTemporalEntity;
 use andromeda_ngsi_ld_query::type_selection::TypeSelection;
@@ -73,12 +74,11 @@ pub(crate) async fn add_attrs(
         resource: ProvisionResource::TemporalEntities,
         entity_id: &id,
         entity_type_selector: entity_type.as_ref(),
-        attribute_name: None,
+        part: WrittenPart::Attributes,
         dataset: None,
         method: Method::POST,
         context: &context,
         operation: ForwardingOperation::AppendTemporalAttributes,
-        path_suffix: Some("/attrs"),
         query_string: None,
         triggering: TriggeringRequest {
             via: incoming_via.as_ref(),

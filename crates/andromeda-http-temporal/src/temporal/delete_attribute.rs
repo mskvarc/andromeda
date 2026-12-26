@@ -25,6 +25,7 @@ use crate::temporal::{
     local_temporal_outcome,
     provision_response,
 };
+use andromeda_federation::written_part::WrittenPart;
 use andromeda_http_extraction::{
     context_target,
     path_segment::{AttrId, EntityId},
@@ -58,7 +59,6 @@ pub(crate) async fn delete_attr(
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
-    let path_suffix = format!("/attrs/{attr_id}");
     let mut query_parts = Vec::new();
     if delete_all {
         query_parts.push("deleteAll=true".to_string());
@@ -75,14 +75,13 @@ pub(crate) async fn delete_attr(
                 resource: ProvisionResource::TemporalEntities,
                 entity_id: &id,
                 entity_type_selector: None,
-                attribute_name: Some(&attr_id),
+                part: WrittenPart::Attribute(&attr_id),
                 // Clause 5.6.13.4: `deleteAll` removes every instance,
                 // whatever `datasetId` names.
                 dataset: params.dataset_id.as_ref().filter(|_| !delete_all),
                 method: Method::DELETE,
                 context: &context,
                 operation: ForwardingOperation::DeleteTemporalAttribute,
-                path_suffix: Some(&path_suffix),
                 query_string: query_string.as_deref(),
                 triggering: TriggeringRequest {
                     via: incoming_via.as_ref(),

@@ -290,6 +290,11 @@ mod term_resolver;
 pub mod transport;
 /// Reading what a context source answered a forwarded write with.
 mod write_answer;
+/// What a forwarded write addresses below the entity it names.
+pub mod written_part;
+/// The resource a forwarded write reaches at its source.
+#[cfg(test)]
+mod written_part_forwarding_tests;
 
 use crate::{
     aggregation_gathering::AggregationGathering,

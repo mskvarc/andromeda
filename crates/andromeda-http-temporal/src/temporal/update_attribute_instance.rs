@@ -27,7 +27,7 @@ use crate::{
     },
     written_evolution_admission::admit_written_instance,
 };
-use andromeda_federation::forwarded_content::ForwardedContent;
+use andromeda_federation::{forwarded_content::ForwardedContent, written_part::WrittenPart};
 use andromeda_http_extraction::{
     context_target,
     path_segment::{AttrId, EntityId, InstanceId},
@@ -54,11 +54,10 @@ pub(crate) async fn update_attr_instance(
     let context = admit_request_context(state.temporal.engine(), context, &uri).await?;
     let payload = body.admitted(&context).await?;
     let service = &state.temporal;
-    let path_suffix = format!("/attrs/{attr_id}/{instance_id}");
     // Clause 4.5.7 carries an `instanceId` as a URI; which of the two stored
     // shapes it names is decided here, at the edge, so the store addresses one
     // identity column rather than searching both.
-    let instance = InstanceIdentity::from_identifier(instance_id);
+    let instance = InstanceIdentity::from_identifier(instance_id.clone()); // clone: a forwarded write names the instance as the client did
     // Clause 5.6.14.3: the body is an EntityTemporal Fragment naming one
     // Attribute with an Array of exactly one instance, screened before it is
     // forwarded, so a Context Source receives that shape and nothing else. The
@@ -79,12 +78,14 @@ pub(crate) async fn update_attr_instance(
         resource: ProvisionResource::TemporalEntities,
         entity_id: &id,
         entity_type_selector: None,
-        attribute_name: Some(&attr_id),
+        part: WrittenPart::Instance {
+            attribute: &attr_id,
+            instance: &instance_id,
+        },
         dataset: None,
         method: Method::PATCH,
         context: &context,
         operation: ForwardingOperation::UpdateTemporalAttributeInstance,
-        path_suffix: Some(&path_suffix),
         query_string: None,
         triggering: TriggeringRequest {
             via: incoming_via.as_ref(),

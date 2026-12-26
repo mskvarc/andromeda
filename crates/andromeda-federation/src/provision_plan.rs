@@ -203,7 +203,7 @@ impl FederationService {
             };
         // The path attribute is a compact term; matching compares IRIs, so
         // it is expanded once against the triggering request's context.
-        let expanded_attribute = match request.attribute_name {
+        let expanded_attribute = match request.part.attribute() {
             Some(attribute) => Some(resolver.expand_attr(attribute.as_str()).await?),
             None => None,
         };

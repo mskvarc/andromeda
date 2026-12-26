@@ -30,7 +30,7 @@ use crate::{
 };
 use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_entity::{admitted_write::AdmittedEntity, write_admission::EntityWriteAdmission, write_kind::CreateEntity};
-use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest};
+use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest, written_part::WrittenPart};
 use andromeda_http_extraction::{
     context_target::ExistingTargetedTenantState,
     resource_location::{ResourceCollection, ResourceLocator},
@@ -124,12 +124,11 @@ pub(crate) async fn create(
         resource: ProvisionResource::Entities,
         entity_id: &entity_id,
         entity_type_selector: entity_type.as_ref(),
-        attribute_name: None,
+        part: WrittenPart::Whole,
         dataset: None,
         method: Method::POST,
         context: &context,
         operation: ForwardingOperation::CreateEntity,
-        path_suffix: None,
         query_string: None,
         triggering: TriggeringRequest {
             via: incoming_via.as_ref(),

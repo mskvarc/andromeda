@@ -28,7 +28,7 @@ use crate::{
 };
 use andromeda_context_commit::registration_fence::RegistrationFence;
 use andromeda_entity::{write_kind::MergeEntity, write_target::WriteTarget};
-use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest};
+use andromeda_federation::{forwarded_content::ForwardedContent, request::TriggeringRequest, written_part::WrittenPart};
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
 use andromeda_jsonld::user_context_admission::admit_user_context;
 use andromeda_ngsi_ld_entity::admission::written_families::WrittenFamilies;
@@ -92,12 +92,11 @@ pub(crate) async fn merge(
         resource: ProvisionResource::Entities,
         entity_id: &id,
         entity_type_selector: params.entity_type.as_ref(),
-        attribute_name: None,
+        part: WrittenPart::Whole,
         dataset: None,
         method: Method::PATCH,
         context: &context,
         operation: ForwardingOperation::MergeEntity,
-        path_suffix: None,
         query_string: uri.query(),
         triggering: TriggeringRequest {
             via: incoming_via.as_ref(),

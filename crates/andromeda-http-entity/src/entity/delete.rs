@@ -24,7 +24,7 @@ use crate::{
     forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
 };
 use andromeda_entity::write_target::WriteTarget;
-use andromeda_federation::{outcome::ForwardedWriteOutcome, request::TriggeringRequest};
+use andromeda_federation::{outcome::ForwardedWriteOutcome, request::TriggeringRequest, written_part::WrittenPart};
 use andromeda_http_extraction::{context_target, path_segment::EntityId};
 use andromeda_jsonld::user_context_admission::{SubmittedContext, admit_user_context};
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
@@ -74,12 +74,11 @@ pub(crate) async fn delete(
                 resource: ProvisionResource::Entities,
                 entity_id: &id,
                 entity_type_selector: params.entity_type.as_ref(),
-                attribute_name: None,
+                part: WrittenPart::Whole,
                 dataset: None,
                 method: Method::DELETE,
                 context: &context,
                 operation: ForwardingOperation::DeleteEntity,
-                path_suffix: None,
                 query_string: qs.as_deref(),
                 triggering: TriggeringRequest {
                     via: incoming_via.as_ref(),

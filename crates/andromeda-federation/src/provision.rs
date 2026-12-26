@@ -17,6 +17,7 @@ use crate::{
     registration_payload::forwarding_decision,
     request::ForwardProvisionRequest,
     term_resolver::TermResolver,
+    written_part::WrittenPart,
 };
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, entity_type_name::EntityTypeName};
@@ -158,7 +159,7 @@ impl FederationService {
 
         let planned = match content {
             None => None,
-            Some(ForwardedContent::Entity(document)) if request.attribute_name.is_none() => Some(PlannedContent::Entity(Box::new(narrowed_document(
+            Some(ForwardedContent::Entity(document)) if request.part.attribute().is_none() => Some(PlannedContent::Entity(Box::new(narrowed_document(
                 document,
                 &csr,
                 coverage.entity_types,
@@ -216,7 +217,7 @@ impl FederationService {
         let decision = forwarding_decision(csr, request.context, presence)?;
         let naming = decision.context.naming(request.context);
         let names = ForwardedNames::prepare(&self.engine, resolver, &naming, decision.context.rewording()).await?;
-        let spelled_attribute = match request.attribute_name {
+        let spelled_attribute = match request.part.attribute() {
             Some(attribute) => Some(names.attr(attribute).await?),
             None => None,
         };
@@ -224,9 +225,9 @@ impl FederationService {
         // 6.18.3.1); every other write addresses the entity itself, and the
         // attribute segment of its path is spelled for the source.
         let mut path = request.resource.segments().to_vec();
-        if !(request.method == reqwest::Method::POST && request.path_suffix.is_none()) {
+        if !(request.method == reqwest::Method::POST && matches!(request.part, WrittenPart::Whole)) {
             path.push(request.entity_id.as_str());
-            path.extend(spelled_suffix(request.path_suffix, spelled_attribute.as_ref()));
+            path.extend(request.part.segments(spelled_attribute.as_ref()));
         }
         let query_string = match request.query_string {
             Some(raw) => Some(names.query_string(raw).await?),
@@ -234,33 +235,6 @@ impl FederationService {
         };
         forwarding_url(csr.access.endpoint.url(), &path, query_string.as_deref())
     }
-}
-
-/// The collection segment an attribute path hangs below (clauses 6.6 to 6.7
-/// and 6.20 to 6.22).
-const ATTRIBUTES_SEGMENT: &str = "attrs";
-
-/// The segments of a path suffix below the entity, with the attribute segment
-/// (the one right after the `attrs` collection) replaced by `spelled`.
-///
-/// The attribute is found by its position rather than by its name, so an
-/// attribute named like a collection (`attrs/attrs`) replaces only itself.
-fn spelled_suffix<'a>(suffix: Option<&'a str>, spelled: Option<&'a AttributeName>) -> Vec<&'a str> {
-    let mut segments = suffix
-        .into_iter()
-        .flat_map(|suffix| suffix.split('/'))
-        .filter(|segment| !segment.is_empty())
-        .collect::<Vec<_>>();
-    let attribute_position = segments
-        .iter()
-        .position(|segment| *segment == ATTRIBUTES_SEGMENT)
-        .map(|collection| collection + 1);
-    if let (Some(spelled), Some(position)) = (spelled, attribute_position)
-        && let Some(segment) = segments.get_mut(position)
-    {
-        *segment = spelled.as_str();
-    }
-    segments
 }
 
 /// Whether a registration is proxied (clause 4.3.6.3): its data is held
@@ -284,9 +258,10 @@ mod tests {
         forwarded_content::ForwardedContent,
         operation::{ForwardingOperation, ProvisionResource},
         outcome::{ForwardedWriteOutcome, ForwardedWriteResult},
-        provision::{WriteCoverage, spelled_suffix},
+        provision::WriteCoverage,
         request::{ForwardProvisionRequest, TriggeringRequest},
         term_resolver::TermResolver,
+        written_part::WrittenPart,
     };
     use andromeda_context_space::context_target::ContextTarget;
     use andromeda_http_headers::{received_protocol::ReceivedProtocol, via::Via};
@@ -370,12 +345,11 @@ mod tests {
             resource: ProvisionResource::Entities,
             entity_id: &entity_id,
             entity_type_selector: None,
-            attribute_name: None,
+            part: WrittenPart::Whole,
             dataset: None,
             method: reqwest::Method::POST,
             context: &context,
             operation: ForwardingOperation::CreateEntity,
-            path_suffix: None,
             query_string: None,
             triggering: TriggeringRequest { via, headers: None },
         };
@@ -391,27 +365,6 @@ mod tests {
     async fn a_write_no_registration_matches_is_not_forwarded() {
         let results = forward_create(&offline_service(Vec::new()), &vehicle_document(), None).await;
         assert!(results.is_empty(), "{:?}", results.iter().map(|result| &result.outcome).collect::<Vec<_>>());
-    }
-
-    /// The attribute segment is the one after the `attrs` collection, so an
-    /// attribute named `attrs` is spelled once and the collection stays as it
-    /// is.
-    #[test]
-    fn the_attribute_segment_is_replaced_by_its_position() {
-        let spelled: AttributeName = "velocity".parse().expect("an attribute name");
-        pretty_assertions::assert_eq!(spelled_suffix(Some("attrs/speed"), Some(&spelled)), vec!["attrs", "velocity"]);
-        let spelled_attrs: AttributeName = "https://example.org/attrs".parse().expect("an attribute name");
-        pretty_assertions::assert_eq!(
-            spelled_suffix(Some("attrs/attrs"), Some(&spelled_attrs)),
-            vec!["attrs", "https://example.org/attrs"]
-        );
-        pretty_assertions::assert_eq!(
-            spelled_suffix(Some("attrs/speed/urn:ngsi-ld:instance:1"), Some(&spelled)),
-            vec!["attrs", "velocity", "urn:ngsi-ld:instance:1"]
-        );
-        pretty_assertions::assert_eq!(spelled_suffix(Some("attrs"), Some(&spelled)), vec!["attrs"]);
-        pretty_assertions::assert_eq!(spelled_suffix(Some("attrs/speed"), None), vec!["attrs", "speed"]);
-        pretty_assertions::assert_eq!(spelled_suffix(None, Some(&spelled)), Vec::<&str>::new());
     }
 
     /// Clauses 5.6.1.4 and following: a proxied registration that advertises
@@ -468,12 +421,11 @@ mod tests {
             resource: ProvisionResource::Entities,
             entity_id: &entity_id,
             entity_type_selector: None,
-            attribute_name: None,
+            part: WrittenPart::Whole,
             dataset: None,
             method: reqwest::Method::POST,
             context: &context,
             operation: ForwardingOperation::CreateEntity,
-            path_suffix: None,
             query_string: None,
             triggering: TriggeringRequest { via: None, headers: None },
         };

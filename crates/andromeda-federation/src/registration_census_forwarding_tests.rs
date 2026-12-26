@@ -14,6 +14,7 @@ use crate::{
     result_budget::{ResultBudget, ResultLimits},
     source_reach::SourceReach,
     split_entities::SplitEntities,
+    written_part::WrittenPart,
 };
 use andromeda_configuration::schema::federation::FederationConfig;
 use andromeda_context_space::context_target::ContextTarget;
@@ -198,12 +199,11 @@ impl Tenant {
             resource: ProvisionResource::Entities,
             entity_id: &entity_id,
             entity_type_selector: None,
-            attribute_name: Some(&speed),
+            part: WrittenPart::Attribute(&speed),
             dataset: None,
             method: reqwest::Method::PATCH,
             context: &context,
             operation: ForwardingOperation::PartialUpdateAttribute,
-            path_suffix: Some("/attrs/speed"),
             query_string: None,
             triggering: TriggeringRequest::default(),
         };
