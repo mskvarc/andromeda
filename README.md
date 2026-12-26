@@ -19,11 +19,12 @@ It covers the whole API, from batch writes and geo-queries to subscriptions over
 The full documentation is at [andromeda.skvarc.com](https://andromeda.skvarc.com).
 
 <p>
-  <a href="../../releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/mskvarc/andromeda?label=release&amp;color=1769d5"></a>
-  <a href="#releases"><img alt="conformance: ngsi-ld v1.9.1" src="https://img.shields.io/badge/conformance-ngsi--ld_v1.9.1-1769d5"></a>
-  <a href="../../actions/workflows/ci.yaml?query=branch%3Amain"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/mskvarc/andromeda/ci.yaml?branch=main&amp;event=push&amp;label=ci"></a>
-  <a href="../../actions/workflows/suite.yaml"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/mskvarc/andromeda/suite.yaml?label=tests"></a>
-  <a href="LICENSE.md"><img alt="licence: eupl-1.2" src="https://img.shields.io/badge/licence-eupl--1.2-1769d5"></a>
+  <a href="../../releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/mskvarc/andromeda?label=release&amp;color=1769d5&amp;style=plastic"></a>
+  <a href="#releases"><img alt="conformance: ngsi-ld v1.9.1" src="https://img.shields.io/badge/conformance-ngsi--ld_v1.9.1-1769d5?style=plastic"></a>
+  <a href="../../actions/workflows/ci.yaml?query=branch%3Amain"><img alt="ci" src="https://img.shields.io/github/actions/workflow/status/mskvarc/andromeda/ci.yaml?branch=main&amp;event=push&amp;label=ci&amp;style=plastic"></a>
+  <a href="../../actions/workflows/suite.yaml"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/mskvarc/andromeda/suite.yaml?label=tests&amp;style=plastic"></a>
+  <a href="https://www.bestpractices.dev/projects/18801"><img alt="openssf best practices" src="https://img.shields.io/cii/level/18801?label=openssf&amp;style=plastic"></a>
+  <a href="LICENSE.md"><img alt="licence: eupl-1.2" src="https://img.shields.io/badge/licence-eupl--1.2-1769d5?style=plastic"></a>
 </p>
 
 **Start** &nbsp;[What&nbsp;is&nbsp;NGSI-LD](#what-is-ngsi-ld) · [Why&nbsp;Andromeda](#why-andromeda) · [Where&nbsp;it&nbsp;fits](#where-it-fits) · [Try&nbsp;it](#try-it)<br>
