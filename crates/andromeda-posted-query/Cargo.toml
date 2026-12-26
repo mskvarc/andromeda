@@ -20,10 +20,10 @@ andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-query.workspace = true
 andromeda-ngsi-ld-request.workspace = true
 andromeda-persistence-failure.workspace = true
-chrono = "0.4.45"
+chrono = "0.4.46"
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
@@ -32,4 +32,4 @@ andromeda-ngsi-ld-geometry.workspace = true
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread"] }

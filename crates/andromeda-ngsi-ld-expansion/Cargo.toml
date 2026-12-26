@@ -24,18 +24,18 @@ andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 cefact-units = "1.0.0"
-chrono = "0.4.45"
+chrono = "0.4.46"
 compact_str = "0.10.0"
 derive_more = { version = "2.1.1", features = ["as_ref"] }
 endonym = "0.2.0"
-indexmap = "2.14.2"
+indexmap = "2.15.0"
 iri-rs = "4.1.1"
 jsonld = "0.32.0"
 rdfx = "0.27.0"
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
@@ -45,5 +45,5 @@ andromeda-ngsi-ld-model = { workspace = true, features = ["test-support"] }
 pretty_assertions = "1.4.1"
 serde = { version = "1.0.230", features = ["derive"] }
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1.55.0", features = ["macros", "rt-multi-thread"] }
 url = "2.5.9"

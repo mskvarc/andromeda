@@ -29,7 +29,7 @@ andromeda-registration.workspace = true
 andromeda-tenancy.workspace = true
 axum = "0.8.9"
 futures = "0.3.34"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
@@ -38,5 +38,5 @@ andromeda-ngsi-ld-number.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
 andromeda-persistence-failure.workspace = true
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }
 tower = { version = "0.5.3", features = ["util"] }

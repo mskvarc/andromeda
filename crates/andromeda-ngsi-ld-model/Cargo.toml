@@ -31,22 +31,22 @@ andromeda-ngsi-ld-query-evaluation.workspace = true
 andromeda-ngsi-ld-representation.workspace = true
 andromeda-ngsi-ld-vocabulary.workspace = true
 cefact-units = { version = "1.0.0", features = ["serde"] }
-chrono = "0.4.45"
+chrono = "0.4.46"
 compact_str = { version = "0.10.0", features = ["serde"] }
 derive_more = { version = "2.1.1", features = ["as_ref", "deref", "deref_mut", "display", "from", "into"] }
 endonym = "0.2.0"
 foldhash = "0.2.0"
 geo = "0.34.0"
 http = "1.6.0"
-indexmap = { version = "2.14.2", features = ["serde"] }
+indexmap = { version = "2.15.0", features = ["serde"] }
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 mediatype = { version = "0.23.0", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_with = "3.25.0"
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-typed-builder = "0.23.2"
+thiserror = "2.0.24"
+typed-builder = "0.24.1"
 url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]

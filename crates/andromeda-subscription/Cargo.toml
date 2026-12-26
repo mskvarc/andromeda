@@ -38,17 +38,17 @@ andromeda-spatial-index.workspace = true
 andromeda-telemetry.workspace = true
 andromeda-tenancy.workspace = true
 async-trait = "0.1.92"
-chrono = "0.4.45"
+chrono = "0.4.46"
 dashmap = { version = "6.2.1", features = ["inline"] }
 derive_more = { version = "2.1.1", features = ["display", "is_variant"] }
 futures = "0.3.34"
 iri-rs = { version = "4.1.1", features = ["serde", "static"] }
 parking_lot = "0.13.0"
-rustc-hash = "2.1.4"
+rustc-hash = "2.1.5"
 sonic-rs = "0.5.12"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-tracing = "0.1.44"
+thiserror = "2.0.24"
+tracing = "0.1.45"
 url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]
@@ -60,7 +60,7 @@ criterion = "0.8.2"
 pretty_assertions = "1.4.1"
 proptest = "1.12.0"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }
 
 [[bench]]
 name = "subscription_matching"

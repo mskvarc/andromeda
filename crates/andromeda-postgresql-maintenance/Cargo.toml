@@ -24,16 +24,16 @@ andromeda-postgresql-seaquery.workspace = true
 andromeda-postgresql-stored-values.workspace = true
 andromeda-retry.workspace = true
 andromeda-telemetry.workspace = true
-chrono = "0.4.45"
+chrono = "0.4.46"
 dashmap = { version = "6.2.1", features = ["inline"] }
 derive_more = { version = "2.1.1", features = ["display", "from"] }
 sea-query = { version = "1.0.2", features = ["backend-postgres", "with-chrono"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "chrono"] }
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["macros"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["macros"] }
 tokio-util = "0.7.20"
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

@@ -17,11 +17,11 @@ andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-postgresql-schema.workspace = true
 bigdecimal = "0.4.11"
 cefact-units = "1.0.0"
-chrono = "0.4.45"
+chrono = "0.4.46"
 derive_more = { version = "2.1.1", features = ["display", "from"] }
 semver = "1.0.28"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 xxhash-rust = { version = "0.8.21", features = ["xxh3"] }
 
 [dev-dependencies]

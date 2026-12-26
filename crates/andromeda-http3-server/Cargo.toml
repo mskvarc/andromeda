@@ -22,11 +22,11 @@ h3-quinn = "0.0.10"
 h3-util = "0.0.6"
 humantime = "2.4.0"
 quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
-rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs", "std"] }
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["macros", "net", "rt", "sync", "time"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["macros", "net", "rt", "sync", "time"] }
 tower = { version = "0.5.3", features = ["util"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
@@ -35,5 +35,5 @@ bytes = "1.12.2"
 http = "1.6.0"
 pretty_assertions = "1.4.1"
 rustls-pki-types = "1.16.0"
-tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.55.0", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tower-http = { version = "0.7.1", features = ["normalize-path"] }

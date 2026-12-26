@@ -22,14 +22,14 @@ andromeda-postgresql-seaquery.workspace = true
 andromeda-postgresql-stored-values.workspace = true
 andromeda-telemetry.workspace = true
 async-trait = "0.1.92"
-chrono = "0.4.45"
+chrono = "0.4.46"
 moka = { version = "0.12.16", features = ["sync"] }
 sea-query = { version = "1.0.2", features = ["backend-postgres", "postgres-array", "with-bigdecimal", "with-chrono", "with-uuid"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "chrono", "uuid"] }
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 pretty_assertions = "1.4.1"
-tokio = { version = "1.54.1", features = ["macros", "rt"] }
+tokio = { version = "1.55.0", features = ["macros", "rt"] }

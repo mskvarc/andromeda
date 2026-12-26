@@ -44,7 +44,7 @@ andromeda-temporal.workspace = true
 andromeda-tenancy.workspace = true
 async-trait = "0.1.92"
 cefact-units = "1.0.0"
-chrono = "0.4.45"
+chrono = "0.4.46"
 derive_more = { version = "2.1.1", features = ["as_ref", "display", "from"] }
 endonym = "0.2.0"
 futures = "0.3.34"
@@ -53,8 +53,8 @@ sea-query = { version = "1.0.2", features = ["backend-postgres", "postgres-array
 sonic-rs = "0.5.12"
 sqlx = { version = "0.9.1", default-features = false, features = ["chrono", "derive", "postgres", "runtime-tokio", "uuid"] }
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
-uuid = { version = "1.29.3", features = ["v4"] }
+thiserror = "2.0.24"
+uuid = { version = "1.30.0", features = ["v4"] }
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
@@ -66,7 +66,7 @@ bigdecimal = "0.4.11"
 insta = "1.49.0"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["full"] }
+tokio = { version = "1.55.0", features = ["full"] }
 
 # Snapshot assertions reach insta through a macro that expands in this crate, which cargo-machete cannot see.
 [package.metadata.cargo-machete]

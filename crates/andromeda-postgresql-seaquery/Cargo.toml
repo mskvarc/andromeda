@@ -24,7 +24,7 @@ sqlformat = { version = "0.5.1", optional = true }
 sqlx = { version = "0.9.1", default-features = false, features = ["bigdecimal", "chrono", "migrate", "postgres", "runtime-tokio", "uuid"] }
 sqlx-core = "0.9.1"
 strum = { version = "0.28.0", features = ["derive"] }
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true

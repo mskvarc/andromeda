@@ -33,11 +33,11 @@ headers = "0.4.2"
 http-body = "1.1.0"
 http-body-util = "0.1.5"
 pin-project = "1.2.0"
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["time"] }
+thiserror = "2.0.24"
+tokio = { version = "1.55.0", features = ["time"] }
 tower = { version = "0.5.3", features = ["util"] }
 tower-http = { version = "0.7.1", features = ["compression-full", "cors", "csrf", "decompression-full", "map-response-body", "normalize-path", "request-id", "sensitive-headers", "trace"] }
-tracing = "0.1.44"
+tracing = "0.1.45"
 url = { version = "2.5.9", features = ["serde"] }
 
 [dev-dependencies]
@@ -46,6 +46,6 @@ andromeda-architecture-checks.workspace = true
 futures = "0.3.34"
 pretty_assertions = "1.4.1"
 sonic-rs = { version = "0.5.12", features = ["sort_keys"] }
-tokio = { version = "1.54.1", features = ["macros", "rt", "time"] }
+tokio = { version = "1.55.0", features = ["macros", "rt", "time"] }
 toml = "1.2.3"
-tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
+tracing-subscriber = { version = "0.3.24", features = ["fmt"] }
