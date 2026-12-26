@@ -30,7 +30,7 @@ use andromeda_ngsi_ld_model::{
     registration::ContextSourceRegistration,
     registration_matching::{entity_specification::EntitySpecification, match_specification::RegistrationMatchSpecification},
 };
-use andromeda_ngsi_ld_query::projection::purge::{DatasetPurgeScope, PurgeMode};
+use andromeda_ngsi_ld_query::projection::purge::PurgeMode;
 use andromeda_ngsi_ld_request::query::entity::parameters::EntityQueryParameters;
 use std::{collections::HashMap, slice};
 use tracing::debug;
@@ -41,15 +41,15 @@ pub struct ForwardPurgeRequest<'a> {
     /// The Query Entities selection the purge runs (clause 5.6.21.4), its
     /// identifiers already narrowed by a referenced Entity Map: its selector is
     /// matched by clause 5.12 and its Scope query against each registration's
-    /// `scope`.
+    /// `scope`. The `datasetId`s it may name, under the `purge_dataset_scope`
+    /// extension, restrict the sources: a registration listing `datasetId`s is
+    /// contacted for those of them it lists alone, as for Delete Attribute (clauses
+    /// 4.3.6.1 and 5.12).
     pub query: &'a EntityQueryParameters,
     /// The selection's context source filter and geoquery, expanded under
     /// `context`, which a registration has to pass to be contacted.
     pub filters: &'a ExpandedRegistrationFilters,
-    /// What the purge deletes of each entity. The one `datasetId` it may name, under
-    /// the `purge_dataset_scope` extension, restricts the sources: a registration
-    /// declaring `datasetId`s is contacted only when it lists it, as for Delete
-    /// Attribute (clause 5.12).
+    /// What the purge deletes of each entity.
     pub mode: &'a PurgeMode,
     /// The identifiers the query selected locally; a registration's failure is
     /// reported against the ones it covers.
@@ -82,9 +82,9 @@ pub struct ForwardedPurgeResult {
 
 /// The parameters of the client's query that every source is sent alike: all but
 /// `local`, which binds this broker's own forwarding decision (clause 6.3.18), and
-/// the `id`, `idPattern`, `type`, `drop` and `keep` its registration narrows.
+/// the `id`, `idPattern`, `type`, `drop`, `keep` and `datasetId` its registration narrows.
 fn unnarrowed_parameters(query_string: &str) -> String {
-    let is_kept = |name: &str| !matches!(name, "local" | "id" | "idPattern" | "type" | "drop" | "keep");
+    let is_kept = |name: &str| !matches!(name, "local" | "id" | "idPattern" | "type" | "drop" | "keep" | "datasetId");
     let mut serializer = form_urlencoded::Serializer::new(String::new());
     serializer.extend_pairs(form_urlencoded::parse(query_string.as_bytes()).filter(|(name, _)| is_kept(name)));
     serializer.finish()
@@ -148,7 +148,6 @@ impl FederationService {
         if request.entity_map.referenced().is_some() && request.query.id.as_deref().is_none_or(<[Identifier]>::is_empty) {
             return Ok(Vec::new());
         }
-        let dataset = request.mode.dataset_scope().and_then(DatasetPurgeScope::selector);
         let resolver = TermResolver::new(&self.engine, request.context);
         let client_query = ClientQuery::EntityQuery(request.query);
         // Clause 5.5.14 (and clause 5.12, last paragraph): a referenced map fixes
@@ -163,7 +162,7 @@ impl FederationService {
                     csf: request.filters.csf(),
                     scope_q: client_query.scope_q(),
                     geo: request.filters.geo(),
-                    dataset: dataset.map(slice::from_ref),
+                    dataset: client_query.dataset_ids(),
                     // A matching proxied registration that does not advertise
                     // `purgeEntity` is a Conflict (clause 5.6.21.4), so the
                     // operation is checked per registration below.
@@ -275,14 +274,14 @@ mod tests {
         .expect("valid registration")
     }
 
-    /// The registration narrows `id`, `idPattern`, `type`, `drop` and `keep`, and
-    /// `local` is this broker's own; every other parameter travels as the client wrote
-    /// it.
+    /// The registration narrows `id`, `idPattern`, `type`, `drop`, `keep` and
+    /// `datasetId`, and `local` is this broker's own; every other parameter travels as
+    /// the client wrote it.
     #[test]
     fn a_source_is_sent_every_parameter_its_registration_does_not_narrow() {
         pretty_assertions::assert_eq!(
-            unnarrowed_parameters("type=Vehicle&id=urn:v:1&idPattern=urn:v:.*&local=false&q=speed%3E5&drop=speed&datasetId=urn:d:1"),
-            "q=speed%3E5&datasetId=urn%3Ad%3A1"
+            unnarrowed_parameters("type=Vehicle&id=urn:v:1&idPattern=urn:v:.*&local=false&q=speed%3E5&drop=speed&datasetId=urn:d:1&deleteAll=false"),
+            "q=speed%3E5&deleteAll=false"
         );
         pretty_assertions::assert_eq!(unnarrowed_parameters("local=true&keep=speed"), "");
     }

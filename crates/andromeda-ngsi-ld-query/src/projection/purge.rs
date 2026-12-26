@@ -7,7 +7,7 @@ use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 ///
 /// The `Unfiltered` case is the standard Purge behaviour of clause 5.6.21: a
 /// bare `drop`/`keep` removes the whole attribute, every instance. `All` and
-/// `Selector` are the Andromeda `purge_dataset_scope` extension, adding the
+/// `Named` are the Andromeda `purge_dataset_scope` extension, adding the
 /// per-`datasetId` precision the single-entity Delete Attribute operation
 /// (clause 5.6.5) already has. Keeping `Unfiltered` distinct from `All`
 /// preserves the conformant default, where a bare `drop` still deletes the whole
@@ -21,8 +21,8 @@ pub enum DatasetPurgeScope {
     Unfiltered,
     /// Every instance, named explicitly by `deleteAll` (clause 5.6.13).
     All,
-    /// One instance, named by `datasetId` (`@none` selects the default one).
-    Selector(DatasetSelector),
+    /// The instances `datasetId` names, one or more (`@none` selects the default one).
+    Named(Vec<DatasetSelector>),
 }
 
 impl DatasetPurgeScope {
@@ -31,16 +31,6 @@ impl DatasetPurgeScope {
     #[must_use]
     pub const fn is_unfiltered(&self) -> bool {
         matches!(self, DatasetPurgeScope::Unfiltered)
-    }
-
-    /// The one `datasetId` the scope names, absent when it removes every
-    /// instance.
-    #[must_use]
-    pub const fn selector(&self) -> Option<&DatasetSelector> {
-        match self {
-            DatasetPurgeScope::Selector(selector) => Some(selector),
-            DatasetPurgeScope::Unfiltered | DatasetPurgeScope::All => None,
-        }
     }
 }
 
@@ -94,19 +84,7 @@ mod tests {
     fn the_unfiltered_scope_removes_the_whole_attribute() {
         assert!(DatasetPurgeScope::Unfiltered.is_unfiltered());
         assert!(!DatasetPurgeScope::All.is_unfiltered());
-        assert!(!DatasetPurgeScope::Selector(DatasetSelector::Default).is_unfiltered());
-    }
-
-    /// Only a scope naming one `datasetId` has a selector; the two that remove
-    /// every instance have none.
-    #[test]
-    fn only_a_named_scope_has_a_selector() {
-        assert_eq!(
-            DatasetPurgeScope::Selector(DatasetSelector::Default).selector(),
-            Some(&DatasetSelector::Default)
-        );
-        assert_eq!(DatasetPurgeScope::All.selector(), None);
-        assert_eq!(DatasetPurgeScope::Unfiltered.selector(), None);
+        assert!(!DatasetPurgeScope::Named(vec![DatasetSelector::Default]).is_unfiltered());
     }
 
     /// A `drop`/`keep` mode exposes its dataset scope; whole-entity deletion has

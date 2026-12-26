@@ -41,9 +41,8 @@ use std::{collections::HashSet, slice};
 
 /// The dataset scope of a purge, gated by the `purge_dataset_scope` extension.
 ///
-/// `deleteAll` removes every instance; a single `datasetId` names one
-/// (`purge datasetId` targets one instance, mirroring clause 5.6.5); absence of
-/// both is the standard whole-attribute Purge. When a dataset scope is asked for
+/// `deleteAll` removes every instance, and `datasetId` the instance of each dataset it
+/// lists; absence of both is the standard whole-attribute Purge. When a dataset scope is asked for
 /// while the extension is off, clause 6.3.12's pattern answers `InvalidRequest`.
 fn purge_dataset_scope(
     query: &EntityQueryParameters,
@@ -53,8 +52,8 @@ fn purge_dataset_scope(
 ) -> Result<DatasetPurgeScope, ProblemResponse> {
     let scope = if delete_all == Some(true) {
         DatasetPurgeScope::All
-    } else if let Some(selector) = query.dataset_id.as_deref().and_then(<[_]>::first) {
-        DatasetPurgeScope::Selector(selector.clone()) // clone: the compiled scope owns its selector
+    } else if let Some(named) = query.dataset_id.as_ref().filter(|named| !named.is_empty()) {
+        DatasetPurgeScope::Named(named.clone()) // clone: the scope outlives the query it is read from
     } else {
         DatasetPurgeScope::Unfiltered
     };

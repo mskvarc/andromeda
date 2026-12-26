@@ -128,12 +128,11 @@ async fn contacted(selecting: Selecting, query: &str, registrations: Vec<(Source
         Selecting::Purge => {
             let params: EntityQueryParameters = serde_urlencoded::from_str(query).expect("a valid entity query");
             let filters = expanded(&service, &context, params.csf.as_ref(), params.geo.0.as_ref()).await;
-            // The `purge_dataset_scope` extension removes the instances of the first
-            // `datasetId` the purge names.
-            let dataset = params.dataset_id.as_deref().and_then(<[_]>::first).cloned();
-            let mode = dataset.map_or(PurgeMode::DeleteEntities, |dataset| PurgeMode::Drop {
+            // The `purge_dataset_scope` extension removes the instances of the `datasetId`s
+            // the purge names.
+            let mode = params.dataset_id.clone().map_or(PurgeMode::DeleteEntities, |named| PurgeMode::Drop {
                 attributes: vec!["speed".parse().expect("a valid name")],
-                dataset: DatasetPurgeScope::Selector(dataset),
+                dataset: DatasetPurgeScope::Named(named),
             });
             service
                 .forward_purge(
@@ -500,6 +499,36 @@ async fn a_purge_names_only_what_the_registration_covers() {
         (json!([{"type": vehicle, "id": "urn:v:1"}]), "type=Vehicle&idPattern=urn:w:.*", "", vec![]),
     ] {
         pretty_assertions::assert_eq!(purged(&entities, query, acting).await, expected, "{entities} {query}{acting}");
+    }
+}
+
+/// Clause 4.3.6.1: a source is asked for the named `datasetId`s its registration lists
+/// alone, and isn't asked where it lists none of them. A purge that names none says so to
+/// every source.
+#[tokio::test]
+async fn a_purge_names_only_the_datasets_the_registration_lists() {
+    let listing = |datasets: &[&str]| json!({"information": [{"entities": [{"type": default_name("Vehicle")}]}], "datasetId": datasets});
+    for (registered_as, asked, expected) in [
+        (
+            listing(&["urn:d:1"]),
+            "&datasetId=urn:d:1,urn:d:2",
+            vec!["type=Vehicle&drop=speed&datasetId=urn:d:1"],
+        ),
+        (
+            listing(&["@none", "urn:d:2"]),
+            "&datasetId=urn:d:1,urn:d:2,@none",
+            vec!["type=Vehicle&drop=speed&datasetId=urn:d:2,@none"],
+        ),
+        (listing(&["urn:d:3"]), "&datasetId=urn:d:1,urn:d:2", vec![]),
+        (
+            json!({}),
+            "&datasetId=urn:d:1,urn:d:2",
+            vec!["type=Vehicle&drop=speed&datasetId=urn:d:1,urn:d:2"],
+        ),
+        (listing(&["urn:d:1"]), "", vec!["type=Vehicle&drop=speed"]),
+    ] {
+        let sent = purged_under(&registered_as, &format!("type=Vehicle{asked}"), "&drop=speed").await;
+        pretty_assertions::assert_eq!(sent, expected, "{registered_as} {asked}");
     }
 }
 

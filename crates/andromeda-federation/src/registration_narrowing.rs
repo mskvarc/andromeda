@@ -11,11 +11,13 @@ use crate::{
     FederationService,
     error::FederationError,
     forwarded_names::ForwardedNames,
+    forwarded_parameter::ForwardedParameter,
     forwarded_query::{
         ForwardedQuery,
         block_queries::BlockQueries,
         client_purge::ClientPurge,
         client_query::ClientQuery,
+        dataset_ids::dataset_ids_parameter,
         purge_selection::PurgeSelection,
         registration_purges::RegistrationPurges,
     },
@@ -27,9 +29,9 @@ use crate::{
     term_resolver::TermResolver,
 };
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_model::registration::{ContextSourceRegistration, dataset_overlap::DatasetOverlap};
 use typed_builder::TypedBuilder;
-use url::Url;
+use url::{Url, form_urlencoded};
 
 /// What one forwarded read narrows for every registration it contacts.
 #[derive(TypedBuilder)]
@@ -167,9 +169,10 @@ impl FederationService {
 
     /// The purges the source of `registration` is sent for the entities `client`
     /// selects: each names those of them one block covers and what `purge` deletes of
-    /// them there, beside `rest`, the other parameters the client wrote, every name
-    /// spelled in the forwarding context of a request without a body (clauses 4.3.6.1 and
-    /// 4.3.6.6). There is none where the registration gives up nothing `purge` deletes,
+    /// them there, beside `rest`, the other parameters the client wrote, and those of its
+    /// `datasetId`s the registration lists, every name spelled in the forwarding context
+    /// of a request without a body (clauses 4.3.6.1 and 4.3.6.6). There is none where the
+    /// registration gives up nothing `purge` deletes, or lists none of the `datasetId`s,
     /// whether or not its context can be had.
     ///
     /// # Errors
@@ -186,13 +189,24 @@ impl FederationService {
         resolver: &TermResolver<'_>,
         rest: &str,
     ) -> Result<RegistrationPurges, FederationError> {
-        if !registration.coverage.information.iter().any(|block| purge.takes_from(block)) {
+        let datasets = registration.coverage.dataset_overlap(client.dataset_ids());
+        // A purge without the `datasetId`s it was given deletes every instance.
+        if !datasets.matches() || !registration.coverage.information.iter().any(|block| purge.takes_from(block)) {
             return Ok(RegistrationPurges::default());
         }
         let decision = forwarding_decision(registration, inbound, BodyPresence::Absent)?;
         let naming = decision.context.naming(inbound);
         let names = ForwardedNames::prepare(&self.engine, resolver, &naming, decision.context.rewording()).await?;
         let selections = PurgeSelection::of_registration(client, purge, registration, &names).await?;
-        Ok(RegistrationPurges::new(selections, names.query_string(rest).await?))
+        let mut rest = form_urlencoded::Serializer::new(names.query_string(rest).await?);
+        let dataset_ids = match datasets {
+            DatasetOverlap::Requested(_) | DatasetOverlap::Both { .. } => dataset_ids_parameter(datasets),
+            // A purge that names no `datasetId` deletes whole attributes (clause 5.6.21).
+            DatasetOverlap::Unnamed | DatasetOverlap::Listed(_) => None,
+        };
+        if let Some(dataset_ids) = dataset_ids {
+            rest.append_pair(&ForwardedParameter::DatasetId.to_string(), &dataset_ids);
+        }
+        Ok(RegistrationPurges::new(selections, rest.finish()))
     }
 }

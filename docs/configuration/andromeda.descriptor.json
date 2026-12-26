@@ -473,7 +473,7 @@
       "path": "extensions.purge_dataset_scope",
       "shape": "named",
       "presence": "default",
-      "description": "`datasetId` and `deleteAll` on Purge Entities. On, `DELETE /entities` gains the per-`datasetId` precision Delete Attribute already has. Off, a `datasetId` or `deleteAll` there is refused with `InvalidRequest`.",
+      "description": "`datasetId` and `deleteAll` on Purge Entities. On, `DELETE /entities` gains the per-`datasetId` precision Delete Attribute already has. A purge can name several `datasetId`s, and the instance of each is deleted. Off, a `datasetId` or `deleteAll` there is refused with `InvalidRequest`.",
       "stability": "experimental"
     },
     {

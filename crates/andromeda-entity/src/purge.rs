@@ -36,8 +36,8 @@ impl EntityService {
     /// - `Drop`: remove the listed attributes from each entity
     /// - `Keep`: retain only the listed attributes, removing all others
     ///
-    /// A `datasetId` selector removes only the instances it names of each
-    /// selected attribute; `deleteAll`, like no selector, removes every
+    /// A list of `datasetId`s removes only the instances it names of each
+    /// selected attribute; `deleteAll`, like no list, removes every
     /// instance, which is the whole attribute.
     ///
     /// Returns the number of entities modified.
@@ -111,10 +111,15 @@ fn purged_state(previous: &EntityState, mode: &PurgeMode, attributes: &[Attribut
     let mut purged = EntityState::clone(previous);
     let outcome = match mode.dataset_scope()? {
         // `deleteAll` removes every instance, which is the whole attribute, so
-        // it is the standard whole-attribute purge; only a `datasetId`
-        // selector removes single instances, through the clause 5.6.5 rule.
+        // it is the standard whole-attribute purge; only named `datasetId`s
+        // remove single instances, each through the clause 5.6.5 rule.
         DatasetPurgeScope::Unfiltered | DatasetPurgeScope::All => purged.purge_attributes(purge),
-        DatasetPurgeScope::Selector(selector) => purged.purge_dataset_instances(purge, selection_of(selector)),
+        DatasetPurgeScope::Named(named) => named.iter().fold(PurgeOutcome::Untouched, |outcome, selector| {
+            match purged.purge_dataset_instances(purge, selection_of(selector)) {
+                PurgeOutcome::Purged => PurgeOutcome::Purged,
+                PurgeOutcome::Untouched => outcome,
+            }
+        }),
     };
     match outcome {
         PurgeOutcome::Untouched => None,
@@ -183,13 +188,29 @@ mod tests {
         assert!(history.iter().all(|record| matches!(record, HistoryRecord::Tombstone(_))));
     }
 
-    /// A `datasetId` selector removes only the instance it names.
+    fn dataset(name: &str) -> DatasetSelector {
+        DatasetSelector::Id(format!("urn:ngsi-ld:Dataset:{name}").parse().expect("a valid identifier"))
+    }
+
+    /// Named `datasetId`s remove the instance of each, one tombstone for every one the
+    /// entity held, whichever of the names it holds nothing under.
     #[test]
-    fn a_dataset_purge_tombstones_only_the_selected_instance() {
-        let selector = DatasetSelector::Id("urn:ngsi-ld:Dataset:a".parse().expect("a valid identifier"));
-        let (purged, history) = purged_state(&vehicle(), &drop(DatasetPurgeScope::Selector(selector)), &speed()).expect("one instance is purged");
-        pretty_assertions::assert_eq!(purged.attributes().get("https://example.org/speed").map(AttributeInstances::len), Some(1));
-        pretty_assertions::assert_eq!(history.len(), 1);
+    fn a_dataset_purge_tombstones_the_instance_of_each_named_dataset() {
+        for (named, left) in [
+            (vec![dataset("a")], Some(1)),
+            (vec![dataset("a"), dataset("z")], Some(1)),
+            (vec![dataset("z"), dataset("a")], Some(1)),
+            (vec![DatasetSelector::Default, dataset("a")], None),
+        ] {
+            let mode = drop(DatasetPurgeScope::Named(named.clone()));
+            let (purged, history) = purged_state(&vehicle(), &mode, &speed()).expect("an instance is purged");
+            pretty_assertions::assert_eq!(
+                purged.attributes().get("https://example.org/speed").map(AttributeInstances::len),
+                left,
+                "{named:?}"
+            );
+            pretty_assertions::assert_eq!(history.len(), 2 - left.unwrap_or_default(), "{named:?}");
+        }
     }
 
     /// Clause 4.18 ends a Scope's validity at the operation that removes it,
@@ -217,8 +238,8 @@ mod tests {
 
     #[test]
     fn a_purge_selecting_nothing_writes_nothing() {
-        let selector = DatasetSelector::Id("urn:ngsi-ld:Dataset:z".parse().expect("a valid identifier"));
-        assert!(purged_state(&vehicle(), &drop(DatasetPurgeScope::Selector(selector)), &speed()).is_none());
+        let mode = drop(DatasetPurgeScope::Named(vec![dataset("y"), dataset("z")]));
+        assert!(purged_state(&vehicle(), &mode, &speed()).is_none());
         assert!(purged_state(&vehicle(), &PurgeMode::DeleteEntities, &speed()).is_none());
     }
 }
