@@ -45,25 +45,32 @@ impl StreamProbes<'_> {
         self.compiled.window.timeproperty
     }
 
-    /// The instant of the instance `offset` places past the first one `walk`
-    /// reaches among those `bound` admits, every part read in that order and
-    /// limited on its own before the parts are joined; no row when there are
-    /// not that many.
-    pub(crate) fn instant(&self, walk: Walk, bound: Option<&SimpleExpr>, offset: u64) -> SelectStatement {
+    /// The instants of the first `limit` instances `walk` reaches among those
+    /// `bound` admits in each part of the stream, every part read in that
+    /// order and limited on its own. They are every instant there is when they
+    /// number fewer than `limit`.
+    pub(crate) fn instants(&self, walk: Walk, bound: Option<&SimpleExpr>, limit: u64) -> SelectStatement {
         let column = axis_column(self.axis());
-        let candidates = over_parts(self.branch, |part| {
+        over_parts(self.branch, |part| {
             let mut candidate = admitted(part, self.condition);
             candidate.expr_as(Expr::col((Ah, column)), Instant).cond_where(axis_present(Ah, self.axis()));
             if let Some(bound) = bound {
                 candidate.and_where(bound.clone());
             }
-            candidate.order_by_expr(axis_order(Ah, self.axis()), walk.order()).limit(offset + 1);
+            candidate.order_by_expr(axis_order(Ah, self.axis()), walk.order()).limit(limit);
             candidate
-        });
+        })
+    }
+
+    /// The instant of the instance `offset` places past the first one `walk`
+    /// reaches among those `bound` admits, every part read in that order and
+    /// limited on its own before the parts are joined; no row when there are
+    /// not that many.
+    pub(crate) fn instant(&self, walk: Walk, bound: Option<&SimpleExpr>, offset: u64) -> SelectStatement {
         let mut instant = Query::select();
         instant
             .expr(Expr::col((Found, Instant)))
-            .from_subquery(candidates, Found)
+            .from_subquery(self.instants(walk, bound, offset + 1), Found)
             .order_by((Found, Instant), walk.order())
             .offset(offset)
             .limit(1);

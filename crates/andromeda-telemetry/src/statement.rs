@@ -60,7 +60,8 @@ pub enum ObservedStatement {
     /// The reified Scope events of one selected entity (clause 4.18).
     TemporalScopeHistory,
     /// The edge of every attribute stream of a page whose streams can be cut
-    /// (clause 6.3.10), read before any value.
+    /// (clause 6.3.10), read before any value, or the scan of its streams that
+    /// finds none of them fills the page.
     TemporalPageEdges,
     /// The instances each attribute stream of a page keeps of its common cut
     /// (clause 6.3.10).

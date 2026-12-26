@@ -1,7 +1,8 @@
 //! The edge of every attribute stream of a page of Entities (clause 6.3.10),
 //! read before any value of it.
 //!
-//! A page whose streams can be cut settles its common cut, its refusal of an
+//! A page holding a stream that fills it
+//! ([`page_fill`](crate::page_fill)) settles its common cut, its refusal of an
 //! edge group too large and its range from one row per stream, so the history
 //! it then reads is bounded by the cut and no stream is read past it. Each row
 //! holds the stream's first instant in the window, the edge of its page and
@@ -21,7 +22,7 @@ use crate::{
     stream_probes::{Instant, StreamProbes},
 };
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_page::DirectedPage, window::TimeInterval};
+use andromeda_ngsi_ld_query::temporal::{compiled::CompiledTemporalQuery, instance_page::DirectedPage};
 use andromeda_postgresql_query::{
     error::RenderError,
     history_source::{HistoryBranch, HistoryOf, axis::axis_bound},
@@ -122,21 +123,18 @@ fn stream_edges(
 /// The column is a `bigint` on every page, the type `COUNT(*)` answers: a
 /// bare `0` is an `integer`, which a reader of the count does not decode.
 fn lower_group(branch: &HistoryBranch, compiled: &CompiledTemporalQuery, condition: &Condition, walk: Walk, counting: InstanceCount) -> SimpleExpr {
-    match (walk, compiled.window.interval) {
-        (Walk::Forward, TimeInterval::After(lower) | TimeInterval::Between { from: lower, .. }) => {
-            let on_lower = axis_bound(Ah, compiled.window.timeproperty, |instant| instant.eq(lower));
-            Expr::case(
-                Expr::col((Opening, Instant)).eq(lower),
-                counted_instances(branch, condition, Some(&on_lower), counting),
-            )
-            .finally(no_instances())
-            .into()
-        }
-        (Walk::Forward, TimeInterval::Unbounded | TimeInterval::Before(_)) | (Walk::Backward, _) => no_instances(),
-    }
+    walk.uncounted_bound(compiled.window.interval).map_or_else(no_instances, |lower| {
+        let on_lower = axis_bound(Ah, compiled.window.timeproperty, |instant| instant.eq(lower));
+        Expr::case(
+            Expr::col((Opening, Instant)).eq(lower),
+            counted_instances(branch, condition, Some(&on_lower), counting),
+        )
+        .finally(no_instances())
+        .into()
+    })
 }
 
 /// A count of no instances, typed as a counted one is.
-fn no_instances() -> SimpleExpr {
+pub(crate) fn no_instances() -> SimpleExpr {
     cast(int_literal(0), PostgresType::Bigint)
 }

@@ -1,24 +1,27 @@
 //! The read of a page whose streams a common cut may end, over one snapshot of
 //! the store (clause 6.3.10).
 //!
-//! Every statement of the read runs on one connection in one `REPEATABLE READ`,
-//! `READ ONLY` transaction, so the history it hands over is the history the edges it was
-//! bounded by were read from, whatever is written meanwhile. The transaction
-//! carries no setting of its own: each statement reads a page of Entities as
-//! the history read does, under the plan cache's own choice
+//! Every statement of the read runs on one connection in one `REPEATABLE
+//! READ`, `READ ONLY` transaction, so the history it hands over is the history
+//! the edges it was bounded by were read from, whatever is written meanwhile.
+//! The transaction carries no setting of its own: each statement reads a page
+//! of Entities as the history read does, under the plan cache's own choice
 //! ([`ENTITY_READ_PLANNING`]), which settles on its generic plan, and drives
-//! its reads from a function scan no plan runs in parallel. The edges are read
-//! first, then on demand the instances each stream keeps of the cut and the
-//! family of each stream's first instance, then the Scope events of the page
-//! and its history bounded by the cut. The transaction is committed once the
-//! history's last row has been read, or when the read is finished without its
-//! history, and the connection goes back to its pool; a read let go of before
-//! either closes its connection, which ends the transaction.
+//! its reads from a function scan no plan runs in parallel. One scan of each
+//! stream tells first how far it fills the page. A page every stream of which
+//! holds fewer instances than it counts has no edge to read, and any other
+//! reads the edges of its streams. Then come on demand the instances each
+//! stream keeps of the cut and the family of each stream's first instance,
+//! then the Scope events of the page and its history bounded by the cut. The
+//! transaction is committed once the history's last row has been read, or when
+//! the read is finished without its history, and the connection goes back to
+//! its pool; a read let go of before either closes its connection, which ends
+//! the transaction.
 
 use crate::{
     error::TemporalStoreError,
     page_history_read::{entity_scope_events, scope_history_statement},
-    paged_history_rows::{decode_stream_count, decode_stream_edge, decode_stream_opening, entity_streams},
+    paged_history_rows::{decode_stream_count, decode_stream_edge, decode_stream_fill, decode_stream_opening, entity_streams, unfilled_edges},
     repo::TemporalRepository,
     streamed_history::HistoryGrouping,
 };
@@ -35,6 +38,7 @@ use andromeda_postgresql_temporal_query::{
     history::build_temporal_history_query,
     kept_counts::build_kept_counts_query,
     page_edges::build_page_edges_query,
+    page_fill::build_page_fill_query,
     stream_bound::StreamBound,
     stream_openings::build_stream_openings_query,
 };
@@ -70,13 +74,15 @@ struct SnapshotPagedRead {
 impl TemporalRepository {
     /// Open the read of the page of `entity_ids` in `branch` walked as
     /// `page`, over one snapshot, beside the edges of its streams it reads
-    /// first, each group counted up to one past `edge_group`.
+    /// first, each group counted up to one past `edge_group`. A page no stream
+    /// fills has its edge records from the scan of its streams alone; its
+    /// groups, smaller than the page, are counted whole.
     ///
     /// # Errors
     ///
     /// Returns [`TemporalError`] when a name lookup fails, no connection is
     /// free within the acquire deadline, the transaction cannot begin or the
-    /// edges cannot be read.
+    /// streams or their edges cannot be read.
     pub(crate) async fn open_page_snapshot(
         &self,
         branch: HistoryBranch,
@@ -86,15 +92,21 @@ impl TemporalRepository {
         edge_group: u32,
     ) -> Result<OpenedPagedHistory, TemporalError> {
         let names = self.resolve_query_names(compiled).await?;
-        let counting = InstanceCount::UpTo(u64::from(edge_group) + 1);
-        let statement = build_page_edges_query(&branch, entity_ids, compiled, &names, page, counting).map_err(TemporalStoreError::Render)?;
+        let statement = build_page_fill_query(&branch, entity_ids, compiled, &names, page).map_err(TemporalStoreError::Render)?;
         let mut read = self
             .reads
             .begin_snapshot(Isolation::RepeatableRead, ENTITY_READ_PLANNING)
             .await
             .map_err(TemporalStoreError::from)?;
         let rows = fetched(&mut read, ObservedStatement::TemporalPageEdges, &statement).await?;
-        let edges = entity_streams(&rows, decode_stream_edge)?;
+        let edges = if let Some(edges) = unfilled_edges(entity_streams(&rows, decode_stream_fill)?, page.size) {
+            edges
+        } else {
+            let counting = InstanceCount::UpTo(u64::from(edge_group) + 1);
+            let statement = build_page_edges_query(&branch, entity_ids, compiled, &names, page, counting).map_err(TemporalStoreError::Render)?;
+            let rows = fetched(&mut read, ObservedStatement::TemporalPageEdges, &statement).await?;
+            entity_streams(&rows, decode_stream_edge)?
+        };
         let read = SnapshotPagedRead {
             read,
             branch,

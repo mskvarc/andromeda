@@ -1,13 +1,14 @@
 //! The statements a page whose streams can be cut reads before and with its
-//! history (clause 6.3.10): the edge of every stream, the instances each keeps
-//! of a backward cut, the family of each stream's first instance, and the
-//! history bounded by the common cut.
+//! history (clause 6.3.10): how far every stream fills it, the edge of every
+//! stream, the instances each keeps of a backward cut, the family of each
+//! stream's first instance, and the history bounded by the common cut.
 
 use crate::{
     capped_count::InstanceCount,
     history::build_temporal_history_query,
     kept_counts::build_kept_counts_query,
     page_edges::build_page_edges_query,
+    page_fill::build_page_fill_query,
     stream_bound::StreamBound,
     stream_openings::build_stream_openings_query,
 };
@@ -24,8 +25,9 @@ use andromeda_ngsi_ld_query::{
 };
 use andromeda_ngsi_ld_representation::sys_attrs::SysAttrsInclusion;
 use andromeda_postgresql_query::{history_source::HistoryBranch, query_names::QueryNames};
-use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::statement_snapshot};
+use andromeda_postgresql_seaquery::{assert_statement_snapshot, statement_snapshot::statement_snapshot, unnest::UnnestAliased};
 use chrono::{DateTime, Utc};
+use sea_query::SelectStatement;
 use std::num::NonZeroU32;
 
 fn at(raw: &str) -> DateTime<Utc> {
@@ -75,6 +77,40 @@ fn directed(compiled: &CompiledTemporalQuery) -> DirectedPage {
 
 /// One past a `temporal.query.max_edge_group` of 100 000.
 const GROUP_CAP: InstanceCount = InstanceCount::UpTo(100_001);
+
+/// The statement finding how far each stream fills the page of `compiled`.
+fn fill(compiled: &CompiledTemporalQuery) -> UnnestAliased<SelectStatement> {
+    build_page_fill_query(&HistoryBranch::live_recorded(), &page(), compiled, &QueryNames::default(), directed(compiled)).expect("a renderable scan")
+}
+
+/// Clause 6.3.10 forwards over an `after` window: one scan of each stream from
+/// its least recent instant, limited to the 100 instances the page counts,
+/// finds the first of them, how many there are and how many lie on the
+/// inclusive lower bound (clause 4.11).
+#[test]
+fn the_fill_statement_of_a_forward_page_scans_each_stream_once_up_to_the_page() {
+    assert_statement_snapshot!(
+        "cut-page-statements-the-fill-statement-of-a-forward-page-after-an-instant",
+        fill(&forward_after())
+    );
+}
+
+/// Backwards each stream is scanned from its most recent instant, and no
+/// instance lies on a lower bound the page leaves uncounted.
+#[test]
+fn the_fill_statement_of_a_backward_page_scans_each_stream_from_its_most_recent_instant() {
+    assert_statement_snapshot!("cut-page-statements-the-fill-statement-of-a-backward-page", fill(&backward_before()));
+}
+
+/// The live branch reads a stream's queued entries beside its recorded rows,
+/// each part scanned up to the page, so fewer instants than the page counts
+/// are every one there is.
+#[test]
+fn the_fill_statement_scans_a_streams_queued_entries_beside_its_rows() {
+    let forward = forward_after();
+    let statement = build_page_fill_query(&HistoryBranch::live(), &page(), &forward, &QueryNames::default(), directed(&forward)).expect("a renderable scan");
+    assert_statement_snapshot!("cut-page-statements-the-fill-statement-over-queued-entries", statement);
+}
 
 /// Clause 6.3.10 forwards over an `after` window: each stream's first instant
 /// in the window, its edge, whether it runs on, its edge group and, for a

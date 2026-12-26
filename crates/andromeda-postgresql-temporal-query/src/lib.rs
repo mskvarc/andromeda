@@ -33,6 +33,7 @@ mod listed_period_page;
 pub mod merged_aggregation;
 mod nested_language_maps;
 pub mod page_edges;
+pub mod page_fill;
 mod period_edge;
 pub mod projected_members;
 pub mod recorded_shape;

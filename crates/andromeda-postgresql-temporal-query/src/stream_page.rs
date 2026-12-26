@@ -41,6 +41,7 @@ use andromeda_postgresql_seaquery::{
     literal::{false_literal, int_literal},
     open_instant::{or_end_of_time, or_start_of_time},
 };
+use chrono::{DateTime, Utc};
 use sea_query::{Alias, Asterisk, Condition, Expr, ExprTrait, Iden, IntoIden, JoinType, Order, Query, SelectStatement, SimpleExpr};
 use std::num::NonZeroU32;
 
@@ -109,6 +110,16 @@ impl Walk {
         }
     }
 
+    /// The instant whose instances the walk reads over `interval` without
+    /// counting them: the inclusive lower bound of `after` and `between`
+    /// (clause 4.11) forwards, `None` over any other interval and backwards.
+    pub(crate) const fn uncounted_bound(self, interval: TimeInterval) -> Option<DateTime<Utc>> {
+        match (self, interval) {
+            (Walk::Forward, TimeInterval::After(lower) | TimeInterval::Between { from: lower, .. }) => Some(lower),
+            (Walk::Forward, TimeInterval::Unbounded | TimeInterval::Before(_)) | (Walk::Backward, _) => None,
+        }
+    }
+
     /// The bound a walk keeps the instances on the held side of `edge` by:
     /// forwards those at or before it, backwards those at or after it.
     pub(crate) fn held_side(self, axis: SimpleExpr, edge: SimpleExpr) -> SimpleExpr {
@@ -164,11 +175,8 @@ pub(crate) fn stream_edge(branch: &HistoryBranch, compiled: &CompiledTemporalQue
     let candidates = over_parts(branch, |part| {
         let mut candidate = admitted(part, condition);
         candidate.expr_as(Expr::col((Ah, axis_column(timeproperty))), Edge);
-        match (walk, compiled.window.interval) {
-            (Walk::Forward, TimeInterval::After(lower) | TimeInterval::Between { from: lower, .. }) => {
-                candidate.and_where(axis_bound(Ah, timeproperty, |instant| instant.gt(lower)));
-            }
-            (Walk::Forward, TimeInterval::Unbounded | TimeInterval::Before(_)) | (Walk::Backward, _) => {}
+        if let Some(lower) = walk.uncounted_bound(compiled.window.interval) {
+            candidate.and_where(axis_bound(Ah, timeproperty, |instant| instant.gt(lower)));
         }
         candidate.order_by_expr(axis_order(Ah, timeproperty), walk.order()).limit(u64::from(size));
         candidate
