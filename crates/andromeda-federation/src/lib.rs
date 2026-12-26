@@ -102,6 +102,8 @@ mod forwarded_query_string;
 mod forwarded_subscription;
 /// Sending forwarded writes and classifying their answers.
 mod forwarded_write;
+/// The query string a write is forwarded with.
+pub mod forwarded_write_query;
 /// The HTTP client forwarded requests are sent with.
 mod forwarding_client;
 /// The one context a forwarded request is expressed against.

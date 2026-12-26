@@ -25,7 +25,7 @@ use crate::temporal::{
     local_temporal_outcome,
     provision_response,
 };
-use andromeda_federation::written_part::WrittenPart;
+use andromeda_federation::{forwarded_write_query::forwarded_write_query, written_part::WrittenPart};
 use andromeda_http_extraction::{
     context_target,
     path_segment::{AttrId, EntityId},
@@ -59,14 +59,7 @@ pub(crate) async fn delete_attr(
         return Ok(StatusCode::NO_CONTENT.into_response());
     }
 
-    let mut query_parts = Vec::new();
-    if delete_all {
-        query_parts.push("deleteAll=true".to_string());
-    }
-    if let Some(dataset_id) = &params.dataset_id {
-        query_parts.push(format!("datasetId={dataset_id}"));
-    }
-    let query_string = if query_parts.is_empty() { None } else { Some(query_parts.join("&")) };
+    let query_string = forwarded_selection(&params);
     let forwarded = state
         .forwarding
         .forward_removal(
@@ -105,4 +98,53 @@ pub(crate) async fn delete_attr(
         LocalOutcome::NothingRemained
     };
     provision_response(&id, &forwarded, &local, StatusCode::NO_CONTENT.into_response(), &uri)
+}
+
+/// The query string that names the instances to delete at a context source
+/// (Table 6.21.3.1-1), `None` for the default instance.
+fn forwarded_selection(params: &DeleteAttrParams) -> Option<String> {
+    forwarded_write_query([
+        params.delete_all.unwrap_or(false).then(|| ("deleteAll", "true".to_owned())),
+        params.dataset_id.as_ref().map(|dataset_id| ("datasetId", dataset_id.to_string())),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::temporal::{DeleteAttrParams, delete_attribute::forwarded_selection};
+    use pct::form;
+
+    /// The query string a context source is asked with, for the one the client sent.
+    fn forwarded(sent: &str) -> Option<String> {
+        let params: DeleteAttrParams = form::from_str(sent).expect("the client's parameters parse");
+        forwarded_selection(&params)
+    }
+
+    /// A `datasetId` is a URI (clause 4.5.5), which may hold every delimiter of a query
+    /// string, and it stays the value of its one parameter.
+    #[test]
+    fn a_dataset_id_with_query_delimiters_is_forwarded_as_one_value() {
+        for selection in [
+            "datasetId=urn%3Angsi-ld%3ADataset%3Aa%2Bb",
+            "datasetId=urn%3Angsi-ld%3ADataset%3Aa%2520b",
+            "datasetId=https%3A%2F%2Fexample.org%2Fd%3Fx%3D1%26deleteAll%3Dtrue",
+        ] {
+            pretty_assertions::assert_eq!(forwarded(selection).as_deref(), Some(selection));
+        }
+    }
+
+    #[test]
+    fn delete_all_is_forwarded_beside_a_dataset_id() {
+        pretty_assertions::assert_eq!(forwarded("deleteAll=true").as_deref(), Some("deleteAll=true"));
+        pretty_assertions::assert_eq!(
+            forwarded("datasetId=urn:ngsi-ld:Dataset:a&deleteAll=true").as_deref(),
+            Some("deleteAll=true&datasetId=urn%3Angsi-ld%3ADataset%3Aa")
+        );
+    }
+
+    #[test]
+    fn a_deletion_of_the_default_instance_is_forwarded_without_a_query_string() {
+        pretty_assertions::assert_eq!(forwarded(""), None);
+        pretty_assertions::assert_eq!(forwarded("deleteAll=false"), None);
+    }
 }

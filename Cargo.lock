@@ -721,7 +721,6 @@ dependencies = [
  "headers",
  "iri-rs",
  "jsonld-syntax",
- "pct 5.1.0",
  "pretty_assertions",
  "sonic-rs",
  "strum",

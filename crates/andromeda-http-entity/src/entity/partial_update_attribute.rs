@@ -22,12 +22,12 @@ use crate::{
         scoped_provision::ScopedProvision,
         update_result::{LocalAttributeWrite, attribute_write_response},
     },
-    forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
     written_payload_admission::admit_written_attribute,
 };
 use andromeda_entity::{write_kind::PartialUpdateAttribute, write_target::WriteTarget};
 use andromeda_federation::{
     forwarded_content::{AttributeWrite, ForwardedContent},
+    forwarded_write_query::{forwarded_type_parameter, forwarded_write_query},
     request::TriggeringRequest,
     written_part::WrittenPart,
 };
