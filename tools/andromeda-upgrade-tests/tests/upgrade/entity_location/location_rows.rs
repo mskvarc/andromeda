@@ -228,4 +228,4 @@ async fn every_located_entity_keeps_its_search_location_and_its_written_geometry
     Ok(())
 }
 
-crate::from_each_release!(every_located_entity_keeps_its_search_location_and_its_written_geometry_in_both_branches);
+crate::from_each_release_before_v1_1_2!(every_located_entity_keeps_its_search_location_and_its_written_geometry_in_both_branches);

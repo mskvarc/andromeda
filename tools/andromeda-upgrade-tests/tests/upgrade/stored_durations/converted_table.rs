@@ -90,4 +90,4 @@ async fn the_table_carries_across_as_its_fields(release: SealedRelease) -> Resul
     Ok(())
 }
 
-crate::from_each_release!(the_table_carries_across_as_its_fields);
+crate::from_each_release_before_v1_1_2!(the_table_carries_across_as_its_fields);

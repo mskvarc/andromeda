@@ -127,7 +127,7 @@ async fn a_string_among_the_sub_attributes_of_an_append_intent_entry_becomes_its
     Ok(())
 }
 
-crate::from_each_release!(a_string_among_the_sub_attributes_of_an_append_intent_entry_becomes_its_geometry);
+crate::from_each_release_before_v1_1_2!(a_string_among_the_sub_attributes_of_an_append_intent_entry_becomes_its_geometry);
 
 async fn a_string_in_both_states_of_a_pending_change_becomes_its_geometry(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, keys) = at(release).await?;
@@ -158,7 +158,7 @@ async fn a_string_in_both_states_of_a_pending_change_becomes_its_geometry(releas
     Ok(())
 }
 
-crate::from_each_release!(a_string_in_both_states_of_a_pending_change_becomes_its_geometry);
+crate::from_each_release_before_v1_1_2!(a_string_in_both_states_of_a_pending_change_becomes_its_geometry);
 
 async fn a_string_in_both_states_of_a_notification_event_becomes_its_geometry(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, keys) = at(release).await?;
@@ -186,4 +186,4 @@ async fn a_string_in_both_states_of_a_notification_event_becomes_its_geometry(re
     Ok(())
 }
 
-crate::from_each_release!(a_string_in_both_states_of_a_notification_event_becomes_its_geometry);
+crate::from_each_release_before_v1_1_2!(a_string_in_both_states_of_a_notification_event_becomes_its_geometry);

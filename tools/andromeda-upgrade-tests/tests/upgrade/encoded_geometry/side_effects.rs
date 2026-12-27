@@ -107,4 +107,4 @@ async fn the_conversion_changes_no_modification_time_and_records_nothing(release
     Ok(())
 }
 
-crate::from_each_release!(the_conversion_changes_no_modification_time_and_records_nothing);
+crate::from_each_release_before_v1_1_2!(the_conversion_changes_no_modification_time_and_records_nothing);

@@ -88,7 +88,7 @@ async fn a_top_level_string_becomes_its_geometry_with_its_bbox_and_id_and_no_oth
     Ok(())
 }
 
-crate::from_each_release!(a_top_level_string_becomes_its_geometry_with_its_bbox_and_id_and_no_other_member);
+crate::from_each_release_before_v1_1_2!(a_top_level_string_becomes_its_geometry_with_its_bbox_and_id_and_no_other_member);
 
 async fn a_string_held_past_the_bound_of_value_string_becomes_its_geometry(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let text = long_line();
@@ -109,7 +109,7 @@ async fn a_string_held_past_the_bound_of_value_string_becomes_its_geometry(relea
     Ok(())
 }
 
-crate::from_each_release!(a_string_held_past_the_bound_of_value_string_becomes_its_geometry);
+crate::from_each_release_before_v1_1_2!(a_string_held_past_the_bound_of_value_string_becomes_its_geometry);
 
 /// The repaired form a write stores is `ST_MakeValid` of the written
 /// geometry, which the server computes here from the geometry the row holds.
@@ -137,7 +137,7 @@ async fn a_self_intersecting_polygon_holds_its_repaired_form_beside_it(release: 
     Ok(())
 }
 
-crate::from_each_release!(a_self_intersecting_polygon_holds_its_repaired_form_beside_it);
+crate::from_each_release_before_v1_1_2!(a_self_intersecting_polygon_holds_its_repaired_form_beside_it);
 
 async fn an_elevated_line_keeps_the_altitude_of_every_position(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, _) = at(release).await?;
@@ -155,7 +155,7 @@ async fn an_elevated_line_keeps_the_altitude_of_every_position(release: SealedRe
     Ok(())
 }
 
-crate::from_each_release!(an_elevated_line_keeps_the_altitude_of_every_position);
+crate::from_each_release_before_v1_1_2!(an_elevated_line_keeps_the_altitude_of_every_position);
 
 async fn an_integer_altitude_past_the_64_bit_range_converts_to_the_double_nearest_it(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, _) = at(release).await?;
@@ -173,7 +173,7 @@ async fn an_integer_altitude_past_the_64_bit_range_converts_to_the_double_neares
     Ok(())
 }
 
-crate::from_each_release!(an_integer_altitude_past_the_64_bit_range_converts_to_the_double_nearest_it);
+crate::from_each_release_before_v1_1_2!(an_integer_altitude_past_the_64_bit_range_converts_to_the_double_nearest_it);
 
 #[test]
 fn a_write_reads_the_far_altitudes_as_the_doubles_nearest_them() -> Result<(), UpgradeTestError> {

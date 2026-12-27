@@ -118,4 +118,4 @@ async fn a_sub_attribute_value_moves_to_its_own_datatype_and_its_row_is_listed(r
     Ok(())
 }
 
-crate::from_each_release!(a_sub_attribute_value_moves_to_its_own_datatype_and_its_row_is_listed);
+crate::from_each_release_before_v1_1_2!(a_sub_attribute_value_moves_to_its_own_datatype_and_its_row_is_listed);

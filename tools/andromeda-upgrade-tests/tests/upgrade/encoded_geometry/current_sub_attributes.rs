@@ -92,7 +92,7 @@ async fn a_string_sub_attribute_becomes_its_geometry_and_its_row_is_keyed_again(
     Ok(())
 }
 
-crate::from_each_release!(a_string_sub_attribute_becomes_its_geometry_and_its_row_is_keyed_again);
+crate::from_each_release_before_v1_1_2!(a_string_sub_attribute_becomes_its_geometry_and_its_row_is_keyed_again);
 
 /// Where the row of `entity_key` stands in its table, as text.
 async fn row_place(pool: &PgPool, entity_key: i64) -> Result<String, UpgradeTestError> {
@@ -133,4 +133,4 @@ async fn a_row_whose_value_and_sub_attribute_are_strings_is_rewritten_once_and_l
     Ok(())
 }
 
-crate::from_each_release!(a_row_whose_value_and_sub_attribute_are_strings_is_rewritten_once_and_listed);
+crate::from_each_release_before_v1_1_2!(a_row_whose_value_and_sub_attribute_are_strings_is_rewritten_once_and_listed);

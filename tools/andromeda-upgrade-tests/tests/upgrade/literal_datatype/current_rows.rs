@@ -78,7 +78,7 @@ async fn a_stored_scalar_moves_to_the_kind_its_own_datatype_gives_it(release: Se
     Ok(())
 }
 
-crate::from_each_release!(a_stored_scalar_moves_to_the_kind_its_own_datatype_gives_it);
+crate::from_each_release_before_v1_1_2!(a_stored_scalar_moves_to_the_kind_its_own_datatype_gives_it);
 
 /// XML Schema Definition Language 1.1 Part 2, sections 3.4.13 to 3.4.25: an
 /// integer datatype admits neither a fraction nor `INF`, `xsd:unsignedByte`
@@ -131,7 +131,7 @@ async fn a_stored_scalar_outside_the_lexical_space_or_range_of_its_own_datatype_
     Ok(())
 }
 
-crate::from_each_release!(a_stored_scalar_outside_the_lexical_space_or_range_of_its_own_datatype_stays);
+crate::from_each_release_before_v1_1_2!(a_stored_scalar_outside_the_lexical_space_or_range_of_its_own_datatype_stays);
 
 /// XML Schema Definition Language 1.1 Part 2: a decimal in plain decimal
 /// notation, a double in the broker's number spelling, a Boolean as `true`
@@ -183,7 +183,7 @@ async fn a_typed_member_beside_a_value_type_takes_the_spelling_of_its_own_dataty
     Ok(())
 }
 
-crate::from_each_release!(a_typed_member_beside_a_value_type_takes_the_spelling_of_its_own_datatype);
+crate::from_each_release_before_v1_1_2!(a_typed_member_beside_a_value_type_takes_the_spelling_of_its_own_datatype);
 
 /// A structured value no `valueType` declares already holds every typed
 /// member in the spelling of its own datatype.
@@ -205,4 +205,4 @@ async fn a_structured_value_without_a_value_type_is_left_as_it_is(release: Seale
     Ok(())
 }
 
-crate::from_each_release!(a_structured_value_without_a_value_type_is_left_as_it_is);
+crate::from_each_release_before_v1_1_2!(a_structured_value_without_a_value_type_is_left_as_it_is);

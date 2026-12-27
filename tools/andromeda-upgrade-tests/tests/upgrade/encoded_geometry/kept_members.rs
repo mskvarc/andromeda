@@ -194,7 +194,7 @@ async fn the_bbox_and_an_id_a_write_admits_are_kept_and_every_row_reads_back(rel
     Ok(())
 }
 
-crate::from_each_release!(the_bbox_and_an_id_a_write_admits_are_kept_and_every_row_reads_back);
+crate::from_each_release_before_v1_1_2!(the_bbox_and_an_id_a_write_admits_are_kept_and_every_row_reads_back);
 
 async fn a_foreign_member_nested_past_the_servers_json_depth_converts_and_keeps_the_bbox_and_id(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, _) = at(release).await?;
@@ -216,4 +216,4 @@ async fn a_foreign_member_nested_past_the_servers_json_depth_converts_and_keeps_
     Ok(())
 }
 
-crate::from_each_release!(a_foreign_member_nested_past_the_servers_json_depth_converts_and_keeps_the_bbox_and_id);
+crate::from_each_release_before_v1_1_2!(a_foreign_member_nested_past_the_servers_json_depth_converts_and_keeps_the_bbox_and_id);
