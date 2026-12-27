@@ -159,7 +159,7 @@ pub(super) fn construct_services(
     let subscription_admission = subscription_filter_admission(&config.request_limits, &config.extensions);
     let subscription_steps = SubscriptionSteps::new(StepTiming::new(
         config.request_limits.timeout.duration(),
-        config.federation.forwarding.request_timeout(),
+        config.federation.config.forwarding.request_timeout(),
     ));
     let subscriptions = compose_subscription_services(storage, signals, dispatcher, edge, &entity_query, subscription_admission, &subscription_steps);
     let expiring_subscriptions = compose_expiring_subscriptions(storage, signals, subscription_admission, subscriptions.forwarding.as_ref());

@@ -8,6 +8,7 @@ pub mod routes;
 andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: [
         "andromeda-component-report",
+        "andromeda-federation",
         "andromeda-http-component-report",
         "andromeda-http-context-registry",
         "andromeda-http-entity",
@@ -30,6 +31,7 @@ andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dev_dependencies: [
         "andromeda-configuration",
         "andromeda-extensions",
+        "andromeda-federation",
         "andromeda-health",
         "andromeda-http-headers",
         "andromeda-ngsi-ld-lexicon",

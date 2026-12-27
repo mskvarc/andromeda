@@ -1,6 +1,6 @@
 use crate::{
     FederationService,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     forwarded_query::client_query::ClientQuery,
     local_source::LocalSource,
     mock_source::{answer_in_turn, endpoint, received},
@@ -71,7 +71,7 @@ fn service(registration: ContextSourceRegistration) -> FederationService {
             ContextSourceAliases::new(ContextSourceAlias::new("probing-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }
@@ -127,6 +127,23 @@ async fn a_source_without_an_identity_is_undescribed() {
     let service = service(registration(&source, &["retrieveTemporal"], &json!({})));
 
     assert_eq!(configurations(&service).await, vec![SourceConfiguration::Undescribed]);
+}
+
+/// An identity describes a broker and holds no data, so one of a megabyte is
+/// read and a longer one is not, whatever one answer of data may hold.
+#[tokio::test]
+async fn an_identity_past_a_megabyte_leaves_its_source_undescribed() {
+    let megabyte = 1024 * 1024;
+    for (bytes, described) in [(megabyte, true), (megabyte + 1, false)] {
+        let source = source().await;
+        let mut text = json!({"id": "urn:ngsi-ld:ContextSourceIdentity:peer", "contextSourceExtras": {"note": "long"}}).to_string();
+        text.push_str(&" ".repeat(bytes - text.len()));
+        let answer = ResponseTemplate::new(StatusCode::OK).set_body_raw(text, "application/json");
+        answer_in_turn(&source, "GET", IDENTITY_PATH, [answer]).await;
+        let service = service(registration(&source, &["retrieveTemporal"], &json!({})));
+        let is_described = matches!(configurations(&service).await.as_slice(), [SourceConfiguration::Described(Some(_))]);
+        assert_eq!(is_described, described, "{bytes} bytes");
+    }
 }
 
 /// A source's configuration is asked once and reused, not asked again for

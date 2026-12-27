@@ -24,6 +24,7 @@ use crate::{
             notification_schedule::{register_notification_schedule, register_periodic_wake},
             notification_worker_failure::ChangeChannel,
             periodic_evaluation::periodic_pass,
+            queued_evaluation::QueuedEvaluation,
             subscription_cache_reconcile::register_subscription_cache_reconcile,
         },
         tenant_stores::TenantStores,
@@ -199,7 +200,8 @@ pub(super) fn register_notification_workers(
         },
     )?;
     register_subscription_cache_reconcile(supervisor, Arc::clone(&processor))?;
-    register_notification_delivery(supervisor, delivery_queue(&storage.background), &config.delivery, processor, drive)
+    let transport = Arc::new(QueuedEvaluation(processor));
+    register_notification_delivery(supervisor, delivery_queue(&storage.background), &config.delivery, transport, drive)
 }
 
 /// What the periodic sweep reads and delivers through beside the tenant's

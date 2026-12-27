@@ -88,6 +88,7 @@ impl FederationService {
             partial_pages,
             late,
             filtering,
+            held,
         } = answer;
         let source = registration_id.as_ref().map_or_default(ToString::to_string);
         let spelled_in = if entities.iter().any(|contextual| contextual.context.is_none()) {
@@ -133,6 +134,7 @@ impl FederationService {
             partial_pages,
             late,
             filtering,
+            held,
         }
     }
 

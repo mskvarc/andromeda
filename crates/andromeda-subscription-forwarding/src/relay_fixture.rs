@@ -8,6 +8,7 @@ use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngin
 use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
 use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, received_state::ReceivedDocument};
 use andromeda_ngsi_ld_model::received::{ReceivedElement, ReceivedEntities};
+use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection;
 use andromeda_ngsi_ld_render::{
     notification_entity::NotificationEntity,
@@ -16,6 +17,7 @@ use andromeda_ngsi_ld_render::{
 };
 use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
 use sonic_rs::Value;
+use std::num::NonZeroUsize;
 
 /// An engine that resolves only what is embedded, never the network.
 pub(crate) fn offline_engine() -> JsonLdEngine {
@@ -46,7 +48,9 @@ pub(crate) async fn relay_outcome(entity: &Value, inbound: &ContextSpec, format:
         [ReceivedElement::Refused(refusal)] => return Err(refusal.to_string()),
         other => panic!("one element was notified: {other:?}"),
     };
-    let received = read_notified(&engine, &expansion, contextual).await.map_err(|refusal| refusal.to_string())?;
+    let received = read_notified(&engine, &expansion, contextual, JsonValueLimit::new(NonZeroUsize::MAX))
+        .await
+        .map_err(|refusal| refusal.to_string())?;
     written(&engine, &received, format, language).await
 }
 
@@ -84,7 +88,9 @@ pub(crate) async fn received(engine: &JsonLdEngine, notified: &Value) -> Receive
     let [ReceivedElement::Read(contextual)] = elements.0.as_slice() else {
         panic!("the notified entity reads");
     };
-    read_notified(engine, &inbound, contextual).await.expect("the notified entity expands")
+    read_notified(engine, &inbound, contextual, JsonValueLimit::new(NonZeroUsize::MAX))
+        .await
+        .expect("the notified entity expands")
 }
 
 /// `received` written in `format` for a local subscriber asking for

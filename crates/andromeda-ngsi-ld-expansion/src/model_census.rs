@@ -29,14 +29,22 @@
 //! written for the processor, with no decoded value, and is counted all the
 //! same, before anything is expanded. An instance carrying an inline Linked
 //! Entity, which no write keeps, is refused before it is expanded.
+//!
+//! A document a peer sent is counted by the same rules, its output-only members
+//! with it ([`output_members`]), and a Temporal Evolution instance by instance.
 
 use crate::{
     decline::Decline,
     error::ExpansionError,
     literal_values::{ListedValue, count_literal, count_literal_under},
-    model_census::inline_entity::{refuse_inline_entity, typed_inline},
+    model_census::{inline_entity::refuse_inline_entity, output_members::DocumentOrigin},
     term_scope::TermScope,
-    typed_walk::{attribute_scope, instance::expanded, member_census},
+    typed_walk::{
+        attribute_scope,
+        instance::{count_instance, expanded},
+        member_census,
+    },
+    value_count::CountSpan,
     written_member::{WrittenMember, WrittenMemberRef},
 };
 use andromeda_jsonld::engine::expansion_context::ExpansionContext;
@@ -60,8 +68,9 @@ use andromeda_ngsi_ld_representation::{compact_node::context_reading::ContextRea
 
 mod held_members;
 mod inline_entity;
+pub(crate) mod output_members;
 
-/// The count of one write's values against the entity value limit.
+/// The count of one document's values against the entity value limit.
 pub(crate) struct ModelCensus<'c> {
     /// The values counted so far.
     tally: ValueTally,
@@ -74,6 +83,8 @@ pub(crate) struct ModelCensus<'c> {
     /// The most positions a geometry held as written may hold; `None` holds
     /// it to nothing.
     positions: Option<GeometryPositionLimit>,
+    /// Who wrote the document.
+    origin: DocumentOrigin,
 }
 
 impl<'c> ModelCensus<'c> {
@@ -85,7 +96,13 @@ impl<'c> ModelCensus<'c> {
             root: TermScope::root(context).ok(),
             reading: context.reading(),
             positions,
+            origin: DocumentOrigin::Written,
         }
+    }
+
+    /// The same census, of a document of `origin`.
+    pub(crate) const fn of(self, origin: DocumentOrigin) -> ModelCensus<'c> {
+        ModelCensus { origin, ..self }
     }
 
     /// Count an entity.
@@ -101,6 +118,24 @@ impl<'c> ModelCensus<'c> {
         entity
             .attribute_members()
             .try_for_each(|(name, member)| self.named_member(scope.as_ref(), name, member))
+    }
+
+    /// Count the Temporal Evolution of an entity, the values of each instance on
+    /// their own: a history grows with every instance recorded.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PayloadBudgetExceeded::EntityJsonValues`] once the count of
+    /// one instance passes the limit.
+    pub(crate) fn temporal(&self, entity: &Entity<AttributeValue>) -> Result<(), ExpansionError> {
+        let scope = self.root.and_then(|root| attribute_scope(root, Some(&entity.type_)));
+        self.held_entity_members::<AttributeValue>(scope.as_ref(), &entity.redefined)?;
+        entity.attribute_members().try_for_each(|(name, member)| {
+            member.instances().try_for_each(|instance| {
+                self.tally.restart();
+                self.named_instance(scope.as_ref(), name, instance)
+            })
+        })
     }
 
     /// Count an entity fragment.
@@ -135,8 +170,20 @@ impl<'c> ModelCensus<'c> {
             return self.member(None, name, member);
         };
         self.walked_or_written(
-            |tally| expanded(member, &scope.counting_into(Some(tally)), name).map(|_expanded| ()),
+            |tally| expanded(member, &scope.counting_into(Some(tally), CountSpan::Document), name).map(|_expanded| ()),
             || self.member(Some(scope), name, member),
+        )
+    }
+
+    /// Count one instance written under `name`, as [`ModelCensus::named_member`]
+    /// counts the member holding it.
+    fn named_instance(&self, scope: Option<&TermScope<'_>>, name: &str, instance: &Attribute) -> Result<(), ExpansionError> {
+        let Some(scope) = scope else {
+            return self.instance(None, name, instance);
+        };
+        self.walked_or_written(
+            |tally| count_instance(&scope.counting_into(Some(tally), CountSpan::Document), name, instance),
+            || self.instance(Some(scope), name, instance),
         )
     }
 
@@ -197,10 +244,11 @@ impl<'c> ModelCensus<'c> {
     }
 
     /// Count one attribute instance written under `name` in `parent`: its own
-    /// family's value, decoded or held as written, then its sub-attributes.
+    /// family's value, decoded or held as written, and its output-only members,
+    /// then its sub-attributes.
     fn instance(&self, parent: Option<&TermScope<'_>>, name: &str, instance: &Attribute) -> Result<(), ExpansionError> {
-        refuse_inline_entity(parent, name, typed_inline(instance), &instance.common().redefined)?;
         let scope = instance_scope(parent, name);
+        self.output_members(parent, scope.as_ref(), name, instance)?;
         match instance {
             Attribute::Property(property) => property.value.read().map_or(Ok(()), |value| self.literal(scope.as_ref(), value)),
             Attribute::Relationship(relationship) => self.admit(relationship.object.read().map_or(0, member_census::listed)),

@@ -1,6 +1,6 @@
 use crate::{
     FederationService,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     forwarded_query::client_query::ClientQuery,
     local_source::LocalSource,
     mock_source::{answer_in_turn, endpoint, received},
@@ -67,7 +67,7 @@ async fn query_over(source: &MockServer, registration: ContextSourceRegistration
             ContextSourceAliases::new(ContextSourceAlias::new(CONFIGURED_ALIAS).expect("a valid alias")),
             tenant,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds");
     let query: EntityQueryParameters = form::from_str("type=Vehicle").expect("a valid query");

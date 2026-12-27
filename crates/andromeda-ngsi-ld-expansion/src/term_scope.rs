@@ -8,7 +8,10 @@
 //! whether the part it covers is a value the write's value count reaches
 //! ([`crate::value_count`]).
 
-use crate::{decline::Decline, value_count::ValueCount};
+use crate::{
+    decline::Decline,
+    value_count::{CountSpan, ValueCount},
+};
 use andromeda_jsonld::engine::expansion_context::ExpansionContext;
 use andromeda_ngsi_ld_number::json_value::value_census::ValueTally;
 use iri_rs::IriBuf;
@@ -66,15 +69,25 @@ impl<'c> TermScope<'c> {
     }
 
     /// The same scope, the values of the document it starts counted into
-    /// `tally`; `None` counts nothing.
-    pub(crate) const fn counting_into<'t>(self, tally: Option<&'t ValueTally>) -> TermScope<'t>
+    /// `tally`, those of each `span` together; `None` counts nothing.
+    pub(crate) const fn counting_into<'t>(self, tally: Option<&'t ValueTally>, span: CountSpan) -> TermScope<'t>
     where
         'c: 't,
     {
         TermScope {
             active: self.active,
             root: self.root,
-            values: ValueCount::into_tally(tally),
+            values: ValueCount::into_tally(tally, span),
+        }
+    }
+
+    /// The same scope at one attribute instance, whose values are counted apart
+    /// where the count is taken over each instance.
+    pub(crate) fn at_instance(&self) -> TermScope<'c> {
+        TermScope {
+            active: self.active,
+            root: self.root,
+            values: self.values.at_instance(),
         }
     }
 

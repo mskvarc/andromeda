@@ -152,8 +152,11 @@ impl ConfigKey {
             | ConfigKey::NotificationsPeriodicMaxPollInterval
             | ConfigKey::FederationForwardingConnectTimeout
             | ConfigKey::FederationForwardingRequestTimeout
+            | ConfigKey::FederationForwardingMaxAnswerBody
+            | ConfigKey::FederationForwardingMaxAnswersInFlight
             | ConfigKey::FederationQueryMaxEntities
             | ConfigKey::FederationQueryMaxSourceRows
+            | ConfigKey::FederationResponseCacheMaxSize
             | ConfigKey::FederationCooldownRetryInterval
             | ConfigKey::FederationCooldownMaxRetryInterval
             | ConfigKey::PostedQueryLifetime

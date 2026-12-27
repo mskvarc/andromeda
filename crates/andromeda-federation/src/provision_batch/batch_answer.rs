@@ -62,21 +62,21 @@ mod tests {
         outcome::{ForwardedWriteOutcome, TransportFailure},
         provision_batch::{batch_answer::batch_outcomes, registration_fixture::uri},
     };
+    use bytes::Bytes;
     use sonic_rs::json;
-    use std::{collections::HashMap, sync::Arc, time::Duration};
+    use std::{collections::HashMap, time::Duration};
 
     #[test]
     fn a_forwarded_batch_answer_is_read_entity_by_entity() {
         let ids = [uri("urn:ngsi-ld:Vehicle:1"), uri("urn:ngsi-ld:Vehicle:2")];
+        let refused = json!({"status": 409, "type": "https://uri.etsi.org/ngsi-ld/errors/AlreadyExists", "title": "exists"});
+        let answered = json!({
+            "success": ["urn:ngsi-ld:Vehicle:2"],
+            "errors": [{"entityId": "urn:ngsi-ld:Vehicle:1", "error": refused}]
+        });
         let multi_status = ForwardedWriteOutcome::Completed {
             status: 207,
-            body: AnswerBody::Text(Arc::from(
-                json!({
-                    "success": ["urn:ngsi-ld:Vehicle:2"],
-                    "errors": [{"entityId": "urn:ngsi-ld:Vehicle:1", "error": {"status": 409, "type": "https://uri.etsi.org/ngsi-ld/errors/AlreadyExists", "title": "exists"}}]
-                })
-                .to_string(),
-            )),
+            body: AnswerBody::Text(Bytes::from(answered.to_string()).into()),
         };
         let outcomes = batch_outcomes(&ids, &multi_status).into_iter().collect::<HashMap<_, _>>();
         assert!(matches!(outcomes[&ids[0]], ForwardedWriteOutcome::RemoteHttpFailure { status: 409, .. }));

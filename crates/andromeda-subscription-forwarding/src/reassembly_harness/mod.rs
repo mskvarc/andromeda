@@ -56,7 +56,7 @@ use andromeda_entity::{
     query::{EntityQueryService, remote_linked::RemoteLinkedEntitySource},
     spatial_acceleration::SpatialAcceleration,
 };
-use andromeda_federation::{FederationService, local_source::LocalSource};
+use andromeda_federation::{FederationService, federation_settings::FederationSettings, local_source::LocalSource};
 use andromeda_http_headers::via::Via;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::entity_state::EntityState;
@@ -212,6 +212,13 @@ pub(crate) fn companion_subscription() -> Identifier {
 /// no Entity held locally and only embedded contexts resolved, `splitEntities`
 /// defaulting to `split_default`.
 fn federation_over(store: &Arc<ScriptedRegistrations>, split_default: SplitEntitiesDefault) -> FederationService {
+    let config = FederationConfig {
+        query: FederatedQueryConfig {
+            split_entities: split_default,
+            ..FederatedQueryConfig::default()
+        },
+        ..FederationConfig::default()
+    };
     FederationService::new(
         Arc::clone(store) as Arc<dyn RegistrationDirectory>,
         Arc::clone(store) as Arc<dyn RegistrationRouting>,
@@ -222,13 +229,7 @@ fn federation_over(store: &Arc<ScriptedRegistrations>, split_default: SplitEntit
             ContextSourceAliases::new(ContextSourceAlias::new(OWN_ALIAS).expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig {
-            query: FederatedQueryConfig {
-                split_entities: split_default,
-                ..FederatedQueryConfig::default()
-            },
-            ..FederationConfig::default()
-        },
+        &FederationSettings::configured(config, &RequestLimitsConfig::default()).expect("the settings hold"),
     )
     .expect("the federation service builds")
 }

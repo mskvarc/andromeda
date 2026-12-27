@@ -10,6 +10,7 @@
 use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
+    answer_limits::AnswerContent,
     error::FederationError,
     forward_deadline::ForwardDeadline,
     forwarded_payload::OutgoingBody,
@@ -278,8 +279,11 @@ impl FederationService {
             Err(error) => return unreachable(error),
         };
         let timeout = self.time_given(registration, deadline);
-        match self.send_request_within(registration, request, ActedOnAnswer::NoErrorAnswer, timeout).await {
-            Ok(sent) => ForwardedWriteOutcome::of_sent(&registration.id, &sent),
+        // `timeout` may be the registration's own, which nothing caps, so a source
+        // that stalls holds little of the budget meanwhile.
+        let sent = self.send_request_within(registration, request, ActedOnAnswer::NoErrorAnswer, timeout, AnswerContent::Acknowledgement);
+        match sent.await {
+            Ok(sent) => ForwardedWriteOutcome::of_sent(&registration.id, sent),
             Err(failure) => ForwardedWriteOutcome::Transport(failure),
         }
     }
@@ -296,8 +300,8 @@ mod tests {
         subscription::{ForwardedSubscription, SubscriptionForwardAdmission, reads_member_deletions},
     };
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+    use bytes::Bytes;
     use sonic_rs::json;
-    use std::sync::Arc;
 
     fn registration_advertising(operations: &[&str]) -> ContextSourceRegistration {
         sonic_rs::from_value(&json!({
@@ -361,9 +365,12 @@ mod tests {
     fn a_refused_forward_reports_the_status_and_the_problem_detail_of_the_source() {
         let refused = forwarded(ForwardedWriteOutcome::RemoteHttpFailure {
             status: 400,
-            body: AnswerBody::Text(Arc::from(
-                r#"{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","detail":"entities or watchedAttributes must be present"}"#,
-            )),
+            body: AnswerBody::Text(
+                Bytes::from_static(
+                    br#"{"type":"https://uri.etsi.org/ngsi-ld/errors/BadRequestData","detail":"entities or watchedAttributes must be present"}"#,
+                )
+                .into(),
+            ),
         });
         pretty_assertions::assert_eq!(
             refused.failure().map(|failure| failure.to_string()).as_deref(),

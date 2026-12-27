@@ -52,6 +52,7 @@ andromeda_architecture_checks::dependency_boundary! {
     ],
     allow_workspace_dev_dependencies: [
         "andromeda-configuration",
+        "andromeda-federation",
         "andromeda-linked-retrieval",
         "andromeda-ngsi-ld-geometry",
         "andromeda-registration",

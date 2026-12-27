@@ -29,7 +29,7 @@ const REQUEST_BODY_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [9, 9];
 
 /// Allocations reading the Context Source's Entity whose `type` is an array of
 /// 2 and of 4 names: the same for either, as for the request body.
-const CONTEXT_SOURCE_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [7, 7];
+const CONTEXT_SOURCE_TYPE_ARRAY_ALLOCATIONS: [u64; 2] = [8, 8];
 
 /// An Entity of one Property whose `type` is an array of `types` names.
 fn entity_text(types: usize) -> String {
@@ -61,7 +61,11 @@ fn reading_a_context_source_entity_whose_type_is_an_array_makes_the_pinned_alloc
         let [ReceivedElement::Read(written)] = received.0.as_slice() else {
             panic!("the one Entity is received");
         };
-        let read = || written.entity(ContextReading::keyword_spellings()).expect("the Entity reads");
+        let read = || {
+            written
+                .entity(ContextReading::keyword_spellings(), JsonValueLimit::new(NonZeroUsize::MAX))
+                .expect("the Entity reads")
+        };
         drop(read());
         let mut entity = None;
         let measured = allocation_counter::measure(|| entity = Some(read()));

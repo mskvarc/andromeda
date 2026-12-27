@@ -48,6 +48,7 @@ url = "2.5.9"
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
 andromeda-configuration.workspace = true
+andromeda-federation = { workspace = true, features = ["test-support"] }
 andromeda-linked-retrieval.workspace = true
 andromeda-ngsi-ld-geometry.workspace = true
 andromeda-registration.workspace = true

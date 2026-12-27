@@ -37,6 +37,7 @@ use andromeda_ngsi_ld_expansion::{
 };
 use andromeda_ngsi_ld_lexicon::attribute_name::AttributeName;
 use andromeda_ngsi_ld_model::received::{ContextualEntity, ElementRefusal};
+use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
 use indexmap::{IndexMap, map::Entry};
 use thiserror::Error;
 
@@ -62,27 +63,35 @@ pub(crate) enum ReceivedEntityRefusal {
 /// Read one entity of an inbound notification under its own `@context` when
 /// it names one (JSON-LD 1.1: a node's context applies to that node), else
 /// under the notification's, `inbound`, its members read as the core terms
-/// that context says they stand for.
+/// that context says they stand for. It is held to `values` JSON values, as
+/// `inbound` is (clause 6.3.2).
 ///
 /// # Errors
 ///
 /// Returns [`ReceivedEntityRefusal`] when the entity's own context does not
-/// process, the entity is no entity under it, or it does not expand.
+/// process, the entity is no entity under it or holds more values than one may,
+/// or it does not expand.
 pub(crate) async fn read_notified(
     engine: &JsonLdEngine,
     inbound: &EntityExpansion<'_>,
     contextual: &ContextualEntity,
+    values: JsonValueLimit,
 ) -> Result<ReceivedDocument, ReceivedEntityRefusal> {
     match &contextual.context {
         None => {
-            let entity = contextual.entity(inbound.context().reading()).map_err(ReceivedEntityRefusal::Undecodable)?;
+            let entity = contextual
+                .entity(inbound.context().reading(), values)
+                .map_err(ReceivedEntityRefusal::Undecodable)?;
             Ok(inbound.notified(entity).await?)
         }
         Some(own) => {
             let expansion = EntityExpansion::prepare(engine, &ContextSpec::from_body(own.clone()))
                 .await
-                .map_err(ReceivedEntityRefusal::OwnContext)?;
-            let entity = contextual.entity(expansion.context().reading()).map_err(ReceivedEntityRefusal::Undecodable)?;
+                .map_err(ReceivedEntityRefusal::OwnContext)?
+                .bounded_as_received(values);
+            let entity = contextual
+                .entity(expansion.context().reading(), values)
+                .map_err(ReceivedEntityRefusal::Undecodable)?;
             Ok(expansion.notified(entity).await?)
         }
     }
@@ -216,10 +225,12 @@ mod tests {
     use andromeda_ngsi_ld_compaction::entity_compactor::EntityCompactor;
     use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
     use andromeda_ngsi_ld_model::received::{ReceivedElement, ReceivedEntities};
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_query::projection::expanded_projection::ExpandedProjection;
     use andromeda_ngsi_ld_render::{notification_entity::NotificationEntity, structural_projection::StructuralProjection};
     use andromeda_ngsi_ld_representation::response_format::ResponseFormat;
     use sonic_rs::{JsonValueTrait, json};
+    use std::num::NonZeroUsize;
 
     /// Table 5.2.12-1 `lang` and clause 4.15: a relayed `LanguageProperty` is
     /// reduced to the subscription's language, in every representation that
@@ -320,7 +331,9 @@ mod tests {
         let [ReceivedElement::Read(contextual)] = elements.0.as_slice() else {
             panic!("the notified entity reads");
         };
-        let received = read_notified(&engine, &inbound, contextual).await.expect("the notified entity expands");
+        let received = read_notified(&engine, &inbound, contextual, JsonValueLimit::new(NonZeroUsize::MAX))
+            .await
+            .expect("the notified entity expands");
 
         let local = ContextSpec::from_body(JsonLiteral::admit(r#"{"speed": "https://example.org/vocab/speed"}"#).expect("a context"));
         let local_compactor = engine.compactor(&local);
@@ -340,6 +353,32 @@ mod tests {
 
         pretty_assertions::assert_eq!(written["speed"], json!({"type": "Property", "value": 5}), "{written}");
         assert!(written.get("spd").is_none(), "{written}");
+    }
+
+    /// Clause 6.3.2: a notified entity holds no more values than one a client
+    /// writes, whichever context it is read under.
+    #[tokio::test]
+    async fn a_notified_entity_past_the_value_limit_is_refused_under_either_context() {
+        let engine = offline_engine();
+        let values = JsonValueLimit::new(NonZeroUsize::new(5).expect("a positive limit"));
+        let inbound = EntityExpansion::prepare(&engine, &ContextSpec::core_only())
+            .await
+            .expect("the core context processes")
+            .bounded_as_received(values);
+        for context in [None, Some(json!({"spd": "https://example.org/vocab/speed"}))] {
+            for (count, is_read) in [(5, true), (6, false)] {
+                let mut notified = json!({"id": "urn:ngsi-ld:Vehicle:1", "type": "Vehicle", "speed": {"type": "Property", "value": vec![7; count]}});
+                if let Some(context) = &context {
+                    notified["@context"] = context.clone();
+                }
+                let elements = ReceivedEntities::from_slice(notified.to_string().as_bytes()).expect("an entity");
+                let [ReceivedElement::Read(contextual)] = elements.0.as_slice() else {
+                    panic!("the notified entity is held");
+                };
+                let read = read_notified(&engine, &inbound, contextual, values).await;
+                pretty_assertions::assert_eq!(read.is_ok(), is_read, "{count} values: {read:?}");
+            }
+        }
     }
 
     /// What a relayed notification makes of every attribute member shape

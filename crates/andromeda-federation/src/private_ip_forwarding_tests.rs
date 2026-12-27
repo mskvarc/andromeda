@@ -4,7 +4,7 @@
 use crate::{
     FederationService,
     cache::Cacheability,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     local_source::LocalSource,
     mock_source::{endpoint, received},
     outcome::{ForwardGetOutcome, TransportFailure},
@@ -79,7 +79,7 @@ async fn read_under(registration: &ContextSourceRegistration, forwarding: Forwar
             ContextSourceAliases::new(ContextSourceAlias::new("guarded-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &config,
+        &settings(config),
     )
     .expect("the service builds");
     let context = ContextSpec::none();

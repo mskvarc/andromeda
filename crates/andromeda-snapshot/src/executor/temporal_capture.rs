@@ -72,14 +72,11 @@ use crate::{
     },
 };
 use andromeda_context_space::{context_target::ContextTarget, snapshot_target::SnapshotTarget};
-use andromeda_failure_classification::{
-    parameter_failure::classify_parameter_error,
-    query_failure::classify_query_error,
-    result_limit_failure::classify_result_budget_refusal,
-};
+use andromeda_failure_classification::{parameter_failure::classify_parameter_error, query_failure::classify_query_error};
 use andromeda_federation::{
     expanded_registration_filters::ExpandedRegistrationFilters,
     linked_pages::LinkedPages,
+    operation_answers::holding_answers,
     source_reach::SourceReach,
     split_entities::SplitEntities,
 };
@@ -220,7 +217,7 @@ impl SnapshotExecutor {
         let mut shortfall = SourceShortfall::default();
         let failure = match FilterGathering::of(&params, split) {
             FilterGathering::EachHolder => self.capture_in_passes(&capture, &mut shortfall, progress).await?,
-            FilterGathering::GatheredParts => self.capture_over_gathered_parts(&capture, &mut shortfall, progress).await?,
+            FilterGathering::GatheredParts => holding_answers(self.capture_over_gathered_parts(&capture, &mut shortfall, progress)).await?,
         };
         Ok(failure.unwrap_or_else(|| answered_detail(progress.captured.len(), &shortfall)))
     }
@@ -237,7 +234,7 @@ impl SnapshotExecutor {
         progress: &mut CaptureProgress,
     ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
         let mut sources = SourceInstanceWalk::new(capture.interval, capture.timeproperty(), capture.params.last_n);
-        if let Some(failure) = self.capture_first_pass(capture, &mut sources, shortfall, progress).await? {
+        if let Some(failure) = holding_answers(self.capture_first_pass(capture, &mut sources, shortfall, progress)).await? {
             return Ok(Some(failure));
         }
         if let Some(failure) = self.capture_resumed_source_passes(capture, sources, shortfall, progress).await? {
@@ -330,64 +327,6 @@ impl SnapshotExecutor {
             return Ok(Some(failure));
         }
         self.capture_held_elsewhere(capture, request, progress).await
-    }
-
-    /// Walk every source page again over the rest of the window past the cut
-    /// of the previous pass reached least far, until a pass holds no partial
-    /// answer.
-    ///
-    /// Each pass is read whole before it is stored, and a pass holding a source
-    /// entity is held to the entity limit with every entity met before it.
-    /// The sources that fail in a pass are recorded in `shortfall`.
-    ///
-    /// Returns the query's failure, or `None` once the sources answered the
-    /// whole window.
-    async fn capture_resumed_source_passes(
-        &self,
-        capture: &TemporalCapture<'_>,
-        mut sources: SourceInstanceWalk,
-        shortfall: &mut SourceShortfall,
-        progress: &mut CaptureProgress,
-    ) -> Result<Option<ExecutionResultDetails>, SnapshotError> {
-        let mut resumed: Option<AdmittedTemporalRequest> = None;
-        loop {
-            let Some(interval) = sources.next_pass() else {
-                return self.complete_late_scopes(capture, &sources, shortfall, progress).await;
-            };
-            // clone: each pass asks the sources the query as asked, over a resumed window
-            let params = resumed.get_or_insert_with(|| capture.params.clone());
-            params.read_on_over(interval);
-            let params: &AdmittedTemporalRequest = params;
-            // clone: the pass owns the names of the sources it holds to their word
-            let promised = LinkedPages::after_a_cut(sources.cut_short().cloned());
-            let mut pass = match self
-                .gather_source_pass(capture, params, SourceReach::Excluding(sources.stopped()), promised)
-                .await
-            {
-                Ok(pass) => pass,
-                Err(failure) => return Ok(Some(failure)),
-            };
-            if pass.holds_entities()
-                && let Err(exceeded) = pass.admit_collection(progress.met_with(&pass).len())
-            {
-                return Ok(Some(failure_detail(classify_result_budget_refusal(&exceeded).into_problem())));
-            }
-            pass.settle(&mut sources);
-            shortfall.record(pass.warnings());
-            progress.gather(pass);
-            let request = CapturePass {
-                params,
-                interval,
-                settled: sources.settled(),
-                verdict: &SplitVerdict::default(),
-            };
-            if let Some(failure) = self.capture_read_on(capture, request, progress).await? {
-                return Ok(Some(failure));
-            }
-            if let Some(failure) = self.capture_held_elsewhere(capture, request, progress).await? {
-                return Ok(Some(failure));
-            }
-        }
     }
 }
 

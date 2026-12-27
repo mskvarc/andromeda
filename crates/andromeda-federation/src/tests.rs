@@ -7,6 +7,7 @@ use crate::{
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::{attribute_name::AttributeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
+use bytes::Bytes;
 use sonic_rs::{Value, json};
 use std::sync::Arc;
 use url::Url;
@@ -163,7 +164,7 @@ fn collect_discovery_warnings_aggregates() {
         },
         ForwardedDiscoveryResult {
             registration_id: None,
-            body: Some(Arc::from(b"{}".as_slice())),
+            body: Some(Bytes::from_static(b"{}").into()),
             naming: ContextSpec::none(),
             warnings: Vec::new(),
         },

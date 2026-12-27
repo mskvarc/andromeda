@@ -1,10 +1,17 @@
 //! The `[federation.forwarding]` table: how requests are forwarded to Context
 //! Sources.
 
-use crate::{address_rule::AddressRule, comma_list::array_or_comma_list, human_duration::HumanDuration, schema::private_addresses::PrivateAddresses};
+use crate::{
+    address_rule::AddressRule,
+    comma_list::array_or_comma_list,
+    human_byte_size::HumanByteSize,
+    human_duration::HumanDuration,
+    schema::private_addresses::PrivateAddresses,
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{num::NonZeroUsize, time::Duration};
+use thiserror::Error;
 
 /// How requests are forwarded to Context Sources.
 #[derive(Deserialize, Serialize, JsonSchema, Debug, Clone, PartialEq, Eq)]
@@ -31,6 +38,20 @@ pub struct ForwardingConfig {
         description = "How long a forwarded request may take before it counts as failed, connecting and reading the answer included. A registration's own `management.timeout` takes precedence."
     )]
     pub request_timeout: HumanDuration,
+    /// The largest answer read of a Context Source, in human-readable form
+    /// (`"64 MiB"`). A larger one is read no further, and the source counts as
+    /// one whose answer cannot be used (clause 6.3.17).
+    #[schemars(
+        description = "The largest answer the broker reads of a context source. The broker stops reading a larger one and goes on without it: a query is answered from the other sources with an `NGSILD-Warning` that names the registration. A page also holds at most `request_limits.max_json_values` JSON values, and an entity of it at most `request_limits.max_entity_json_values`, as a client's request does. Raise it when a context source answers with larger pages, as an Andromeda broker does whose `request_limits.max_page_body` was raised."
+    )]
+    pub max_answer_body: HumanByteSize,
+    /// The most bytes of Context Source answers held at once, over every request
+    /// of every tenant, in human-readable form (`"256 MiB"`). At least
+    /// `max_answer_body`.
+    #[schemars(
+        description = "The most bytes of context source answers the broker holds at once, over every request of every tenant. An answer counts from its first byte until the request that read it is answered. It counts for its bytes, or for 16 bytes for each of its JSON values where that is more. A Snapshot of long histories reads many answers before it stores them, so raise this where one is captured incomplete. An answer that would take the total past this is not read, and the broker goes on without it as it does without one larger than `federation.forwarding.max_answer_body`. The last eighth is kept for answers of at most 64 KiB, as far as `federation.forwarding.max_answer_body` leaves room for it. An answer costs the broker several times its size while it is decoded, so size this to the memory the broker may use."
+    )]
+    pub max_answers_in_flight: HumanByteSize,
     /// Whether a Context Source whose endpoint resolves into private or
     /// reserved address space is `allowed` or `refused`. Checked against the
     /// address actually resolved. Redirects are never followed.
@@ -59,6 +80,8 @@ impl Default for ForwardingConfig {
             max_concurrent: NonZeroUsize::MIN.saturating_add(15),
             connect_timeout: HumanDuration::from_secs(3),
             request_timeout: HumanDuration::from_secs(5),
+            max_answer_body: HumanByteSize::mib(64),
+            max_answers_in_flight: HumanByteSize::mib(256),
             private_addresses: PrivateAddresses::Allowed,
             allowed_addresses: Vec::new(),
             denied_addresses: Vec::new(),
@@ -66,7 +89,39 @@ impl Default for ForwardingConfig {
     }
 }
 
+/// A byte ceiling on Context Source answers does not fit the platform's address
+/// width.
+#[derive(Clone, Copy, Debug, Error, Eq, PartialEq)]
+pub enum ForwardingConfigError {
+    /// A ceiling beyond the platform address width would admit every answer.
+    #[error("federation.forwarding.max_answer_body does not fit the platform address width")]
+    MaxAnswerBodyExceedsAddressWidth,
+    /// A budget beyond the platform address width would hold every answer.
+    #[error("federation.forwarding.max_answers_in_flight does not fit the platform address width")]
+    MaxAnswersInFlightExceedsAddressWidth,
+}
+
 impl ForwardingConfig {
+    /// The largest answer read of a Context Source, in bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForwardingConfigError::MaxAnswerBodyExceedsAddressWidth`] when
+    /// `max_answer_body` does not fit a `usize`.
+    pub fn max_answer_body_bytes(&self) -> Result<usize, ForwardingConfigError> {
+        usize::try_from(self.max_answer_body.as_u64()).map_err(|_| ForwardingConfigError::MaxAnswerBodyExceedsAddressWidth)
+    }
+
+    /// The bytes of answers held at once.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForwardingConfigError::MaxAnswersInFlightExceedsAddressWidth`]
+    /// when `max_answers_in_flight` does not fit a `usize`.
+    pub fn max_answers_in_flight_bytes(&self) -> Result<usize, ForwardingConfigError> {
+        usize::try_from(self.max_answers_in_flight.as_u64()).map_err(|_| ForwardingConfigError::MaxAnswersInFlightExceedsAddressWidth)
+    }
+
     /// The connection deadline.
     #[must_use]
     pub const fn connect_timeout(&self) -> Duration {

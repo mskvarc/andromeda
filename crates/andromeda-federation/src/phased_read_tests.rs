@@ -1,7 +1,7 @@
 use crate::{
     FederationService,
     entity_result::contributions_of,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     forwarded_query::client_query::ClientQuery,
     local_source::LocalSource,
     mock_source::{answer_in_turn, endpoint, received},
@@ -54,7 +54,7 @@ fn service_over(store: &Arc<FixedRegistrationStore>) -> FederationService {
             ContextSourceAliases::new(ContextSourceAlias::new("phased-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }

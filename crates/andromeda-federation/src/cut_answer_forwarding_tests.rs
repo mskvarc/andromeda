@@ -4,7 +4,7 @@
 
 use crate::{
     FederationService,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     forwarded_query::client_query::{ClientQuery, TemporalTraversal},
     local_source::LocalSource,
     mock_source::{answer_in_turn, endpoint, received},
@@ -96,7 +96,7 @@ fn service(source: &MockServer) -> FederationService {
             ContextSourceAliases::new(ContextSourceAlias::new("reading-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }

@@ -44,8 +44,10 @@ use andromeda_entity::{
 };
 use andromeda_federation::{
     FederationService,
+    federation_settings::FederationSettings,
     local_entity_type::LocalEntityTypeResolver,
     local_source::LocalSource,
+    operation_answers::is_within_operation,
     outcome::ForwardedEntities,
     split_entities::{SplitEntities, resolve_split_entities},
 };
@@ -94,7 +96,11 @@ use sonic_rs::json;
 use std::{
     collections::HashMap,
     num::{NonZeroU32, NonZeroUsize},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc,
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -116,6 +122,8 @@ pub(super) struct CapturedBroker {
     pub(super) failures: Vec<LinkedResolutionFailure>,
     /// The Rooms each request asked for.
     pub(super) asked: Mutex<Vec<Vec<String>>>,
+    /// Whether every request was made within an operation.
+    pub(super) asked_within_operation: AtomicBool,
     /// The entities each write stored in the branch.
     pub(super) written: Mutex<Vec<Vec<String>>>,
 }
@@ -199,7 +207,7 @@ impl CapturedBroker {
                 ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
                 TenantRef::UnnamedDefault,
             ),
-            &FederationConfig::default(),
+            &FederationSettings::configured(FederationConfig::default(), &limits).expect("the settings hold"),
         )
         .expect("the federation service builds");
         SnapshotExecutor::new(
@@ -376,6 +384,7 @@ impl RemoteLinkedEntitySource for CapturedBroker {
     }
 
     async fn fetch_parts(&self, targets: &[&SplitTarget], _reader: TargetReader) -> Result<TargetAnswers, EntityError> {
+        self.asked_within_operation.fetch_and(is_within_operation(), Ordering::Relaxed);
         self.asked
             .lock()
             .expect("the log is not poisoned")

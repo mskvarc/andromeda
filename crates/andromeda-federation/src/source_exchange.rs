@@ -4,6 +4,7 @@
 use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
+    answer_limits::{AnswerContent, AnswerText},
     cooldown::{AnswerKind, FailureScope},
     forwarding_client::ForwardingClient,
     guarded_send::GuardedSendError,
@@ -54,8 +55,8 @@ pub(crate) struct SentResponse {
     /// `Content-Range` saying how far into each entity's history the answer
     /// reaches, or none it could be read from. `None` for any other status.
     pub(crate) partial_page: Option<PartialPage>,
-    /// The raw body.
-    pub(crate) body: Arc<[u8]>,
+    /// The raw body, or why it was not read.
+    pub(crate) body: AnswerText,
 }
 
 /// Why an exchange brought no answer, whichever registration it was made for.
@@ -99,8 +100,9 @@ impl ExchangeFailure {
 /// What one exchange with a Context Source ended in.
 pub(crate) type Exchanged = Result<SentResponse, ExchangeFailure>;
 
-/// Send `request` through `client` and read its answer to the end.
-pub(crate) async fn exchange(client: &ForwardingClient, request: reqwest::Request) -> Exchanged {
+/// Send `request`, which asks for `content`, through `client` and read its answer,
+/// as much of it as the client's limits allow.
+pub(crate) async fn exchange(client: &ForwardingClient, request: reqwest::Request, content: AnswerContent) -> Exchanged {
     let response = client.send_guarded(request).await?;
     let status = response.status();
     record_upstream_status(status.as_u16());
@@ -112,7 +114,7 @@ pub(crate) async fn exchange(client: &ForwardingClient, request: reqwest::Reques
         .and_then(|link| link.find_by_rel(RelationType::Next).next().map(|value| value.link().clone())); // clone: the answer outlives the header map it was read from
     let partial_page = (status == reqwest::StatusCode::PARTIAL_CONTENT)
         .then(|| headers::HeaderMapExt::typed_get::<NgsiLdContentRange>(response.headers()).map_or(PartialPage::Unranged, PartialPage::Ranged));
-    let body = response.bytes().await?;
+    let body = client.answers.read(response, content).await?;
     Ok(SentResponse {
         status,
         warning,
@@ -121,7 +123,7 @@ pub(crate) async fn exchange(client: &ForwardingClient, request: reqwest::Reques
         entity_map,
         next_page,
         partial_page,
-        body: Arc::from(&*body),
+        body,
     })
 }
 
@@ -137,7 +139,8 @@ enum RegistryEffect {
 /// Sort an attempt's outcome for the cooldown registry: a 404 is an answer
 /// clause 6.3.17 does not count as abnormal, neither is the error answer
 /// `acted_on` the operation follows up, and a transport failure is the
-/// endpoint's.
+/// endpoint's. An answer whose body was not read is one all the same: its size
+/// follows from what was asked for, and another request may ask for less.
 fn registry_effect(outcome: &Result<SentResponse, TransportFailure>, acted_on: ActedOnAnswer) -> RegistryEffect {
     match outcome {
         Ok(sent) if sent.status.is_success() || sent.status == reqwest::StatusCode::NOT_FOUND || acted_on.covers(sent.status) => {
@@ -167,24 +170,25 @@ impl FederationService {
     ) -> Result<SentResponse, TransportFailure> {
         let patient = beside.iter().map(|other| self.timeout_for(other));
         let timeout = patient.fold(self.timeout_for(registration), Duration::max);
-        let outcome = self.send_request_within(registration, request, acted_on, timeout).await;
+        let outcome = self.send_request_within(registration, request, acted_on, timeout, AnswerContent::Data).await;
         for other in beside {
             self.record_attempt(other, &outcome, acted_on).await;
         }
         outcome
     }
 
-    /// Send a request as [`Self::send_request`] does, waiting `timeout` for the
-    /// answer.
+    /// Send a request for `content` as [`Self::send_request`] does, waiting
+    /// `timeout` for the answer.
     pub(crate) async fn send_request_within(
         &self,
         registration: &ContextSourceRegistration,
         request: reqwest::RequestBuilder,
         acted_on: ActedOnAnswer,
         timeout: Duration,
+        content: AnswerContent,
     ) -> Result<SentResponse, TransportFailure> {
         let exchanged = match request.timeout(timeout).build() {
-            Ok(request) => exchange(&self.client, request).await,
+            Ok(request) => exchange(&self.client, request, content).await,
             Err(error) => Err(ExchangeFailure::from(error)),
         };
         let outcome = exchanged.map_err(|failure| failure.within(timeout));
@@ -214,7 +218,12 @@ impl FederationService {
         let timeout = self.timeout_for(registration);
         let outcome = match request.timeout(answers.longest_timeout()).build() {
             Ok(request) => match time::timeout(timeout, answers.answer_to(&self.client, request)).await {
-                Ok(exchanged) => exchanged.map_err(|failure| failure.within(timeout)),
+                Ok(exchanged) => exchanged
+                    .map(|sent| SentResponse {
+                        body: sent.body.and_then(|body| self.client.answers.for_one_reader(&body)),
+                        ..sent
+                    })
+                    .map_err(|failure| failure.within(timeout)),
                 Err(_elapsed) => Err(TransportFailure::TimedOut { after: timeout }),
             },
             Err(error) => Err(ExchangeFailure::from(error).within(timeout)),
@@ -258,11 +267,13 @@ impl FederationService {
 mod tests {
     use crate::{
         acted_on_answer::ActedOnAnswer,
+        answer_refusal::AnswerRefusal,
         cooldown::AnswerKind,
         outcome::TransportFailure,
         source_exchange::{ExchangeFailure, RegistryEffect, SentResponse, registry_effect},
     };
-    use std::{net::TcpListener, sync::Arc, time::Duration};
+    use andromeda_outbound_http::response_body::ResponseBody;
+    use std::{net::TcpListener, time::Duration};
 
     fn answered(status: reqwest::StatusCode) -> SentResponse {
         SentResponse {
@@ -273,7 +284,7 @@ mod tests {
             entity_map: None,
             next_page: None,
             partial_page: None,
-            body: Arc::default(),
+            body: Ok(ResponseBody::default()),
         }
     }
 
@@ -300,6 +311,22 @@ mod tests {
             registry_effect(&Ok(answered(reqwest::StatusCode::INTERNAL_SERVER_ERROR)), ActedOnAnswer::NoErrorAnswer),
             RegistryEffect::Answered(AnswerKind::ErrorStatus)
         );
+    }
+
+    /// The size of an answer follows from what was asked for, so a source whose
+    /// answer was not read has answered as its status says.
+    #[test]
+    fn an_answer_not_read_records_what_its_status_says() {
+        for (status, kind) in [
+            (reqwest::StatusCode::OK, AnswerKind::Succeeded),
+            (reqwest::StatusCode::BAD_GATEWAY, AnswerKind::ErrorStatus),
+        ] {
+            let unread = SentResponse {
+                body: Err(AnswerRefusal::TooLarge { limit: 1 }),
+                ..answered(status)
+            };
+            pretty_assertions::assert_eq!(registry_effect(&Ok(unread), ActedOnAnswer::NoErrorAnswer), RegistryEffect::Answered(kind));
+        }
     }
 
     #[test]

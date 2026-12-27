@@ -1,6 +1,7 @@
 //! What a context source's 404 to a forwarded read says of the data it holds (clause
 //! 6.3.17).
 
+use crate::answer_limits::AnswerText;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_ngsi_ld_problem_details::{
     batch_operation::{BatchErrorKind, BatchProblemDetail},
@@ -33,8 +34,11 @@ impl MissingResource {
     ///
     /// Clause 6.3.17 has a source without the data respond "with no data" and 404, and
     /// clause 5.5.2 names the error `ResourceNotFound`. Every other body is of a
-    /// resource the request did not ask for.
-    pub(crate) fn of(body: &[u8]) -> MissingResource {
+    /// resource the request did not ask for, and so is one that was not read.
+    pub(crate) fn of(body: &AnswerText) -> MissingResource {
+        let Ok(body) = body else {
+            return MissingResource::Other;
+        };
         let is_requested = body.is_empty()
             || BatchProblemDetail::from_answer(body).is_some_and(|problem| match problem.error_type {
                 BatchErrorKind::Known(classification) => classification.error_type() == NgsiLdErrorType::ResourceNotFound,
@@ -50,7 +54,9 @@ impl MissingResource {
 
 #[cfg(test)]
 mod tests {
-    use crate::not_found_answer::MissingResource;
+    use crate::{answer_refusal::AnswerRefusal, not_found_answer::MissingResource};
+    use andromeda_outbound_http::response_body::ResponseBody;
+    use bytes::Bytes;
 
     /// Clause 6.3.17: a source without the data responds "with no data" and 404, or
     /// names the `ResourceNotFound` of clause 5.5.2. A tenant it does not know, and the
@@ -66,7 +72,10 @@ mod tests {
             (r#"{"title":"no route"}"#.to_owned(), MissingResource::Other),
             ("[]".to_owned(), MissingResource::Other),
         ] {
-            pretty_assertions::assert_eq!(MissingResource::of(body.as_bytes()), missing, "{body}");
+            let read = Ok(ResponseBody::from(Bytes::from(body.clone())));
+            pretty_assertions::assert_eq!(MissingResource::of(&read), missing, "{body}");
         }
+        let refused = Err(AnswerRefusal::TooLarge { limit: 1 });
+        pretty_assertions::assert_eq!(MissingResource::of(&refused), MissingResource::Other);
     }
 }

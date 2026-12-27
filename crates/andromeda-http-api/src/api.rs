@@ -1,6 +1,7 @@
 //! Assembly of named state-complete fragments under the public API roots.
 
 use crate::{management::ManagementRoutes, routes::ApiRoutes};
+use andromeda_federation::operation_answers::holding_answers;
 use andromeda_http_extraction::{api_root::ConfiguredApiRoot, operation_hit_scope::OperationHitScopeLayer, request_links::RequestLinksGuard};
 use andromeda_http_middleware::request_guard::RequestGuardLayer;
 use andromeda_http_response::method_not_allowed::registered_on;
@@ -106,7 +107,11 @@ fn apply_api_scope(router: Router, stack: &HttpStack, configured_api_root: Optio
                 // `@context` several times internally (write screening, then the
                 // write itself); an operation scope makes those internal
                 // resolutions count as one use.
-                .layer(OperationHitScopeLayer),
+                .layer(OperationHitScopeLayer)
+                // The entities a request reads from Context Sources are held until
+                // it is answered, so their answers count against the budget of
+                // answers until then.
+                .map_future(holding_answers),
         )
         // `Router::layer` wraps the fallback as well as the routes, so the
         // fallback is reset: a path no route serves is answered by the plain
@@ -134,6 +139,7 @@ mod tests {
         request_limits::RequestLimitsConfig,
     };
     use andromeda_extensions::enabled::EnabledExtensions;
+    use andromeda_federation::operation_answers::is_within_operation;
     use andromeda_health::aggregate::Health;
     use andromeda_http_component_report::routes::ComponentReportRoutes;
     use andromeda_http_context_registry::{routes::ContextRegistryRoutes, state::ContextRegistryRouteServices};
@@ -1040,6 +1046,20 @@ mod tests {
         pretty_assertions::assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await?;
         pretty_assertions::assert_eq!(String::from_utf8(body.to_vec())?, "OffsetOnly");
+        Ok(())
+    }
+
+    /// What a request reads of Context Sources is held until it is answered, so every
+    /// route runs within an operation.
+    #[tokio::test]
+    async fn every_request_is_an_operation_that_holds_the_answers_it_reads() -> Result<(), Box<dyn Error>> {
+        let probe = Router::new().route("/ngsi-ld/v1/probe", get(async || is_within_operation().to_string()));
+        let routed = apply_api_scope(probe, &test_stack()?, None, PaginationPolicy::OffsetOnly);
+
+        let response = routed.oneshot(ngsi_request(&Method::GET, "/ngsi-ld/v1/probe", &[])?).await?;
+
+        let body = to_bytes(response.into_body(), usize::MAX).await?;
+        pretty_assertions::assert_eq!(String::from_utf8(body.to_vec())?, "true");
         Ok(())
     }
 }

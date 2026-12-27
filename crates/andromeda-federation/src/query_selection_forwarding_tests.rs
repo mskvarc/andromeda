@@ -7,7 +7,7 @@ use crate::{
     FederationService,
     entity_map::{EntityMapQuery, ForwardEntityMapRequest},
     expanded_registration_filters::ExpandedRegistrationFilters,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, generous_geo_admission},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, generous_geo_admission, settings},
     local_source::LocalSource,
     mock_source::{endpoint, received},
     provision_purge::{ForwardPurgeRequest, ForwardedPurgeResult},
@@ -99,7 +99,7 @@ pub(crate) fn service(store: Arc<FixedRegistrationStore>) -> FederationService {
             ContextSourceAliases::new(ContextSourceAlias::new("selecting-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }

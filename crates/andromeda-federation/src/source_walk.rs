@@ -350,7 +350,7 @@ fn pointer_continuation(registration: &ContextSourceRegistration, outcome: &Forw
 mod tests {
     use crate::{
         FederationService,
-        fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+        fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
         forwarded_query::client_query::ClientQuery,
         forwarding_url::offset_of,
         incomplete_answer::{IncompleteReason, incomplete_answer},
@@ -455,7 +455,7 @@ mod tests {
                 ContextSourceAliases::new(ContextSourceAlias::new("walking-broker").expect("a valid alias")),
                 TenantRef::UnnamedDefault,
             ),
-            config,
+            &settings(config.clone()),
         )
         .expect("the service builds")
     }

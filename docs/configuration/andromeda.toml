@@ -226,7 +226,7 @@ max_header_section = "32 KiB"
 # The most JSON values one request body may hold, counted before it is parsed.
 # Every object, array, string, number, boolean and `null` counts once, so the
 # count follows the cost of processing the body rather than its bytes. A body
-# over it is answered `413`.
+# over it is answered `413`. One answer of a context source is held to it too.
 #
 # Must be above zero.
 max_json_values = 4000000
@@ -234,8 +234,9 @@ max_json_values = 4000000
 # The most JSON values one entity may hold outside its geometries and JSON
 # literals, counted on the expanded document and on the entity a write stores,
 # so several writes cannot grow one entity past it. A write over it is answered
-# `413`. After the limit is lowered, an entity already over it can still be
-# shrunk or rewritten at its size, but not grown.
+# `413`. An entity of a context source's answer or notification is held to it
+# too, a history each instance. After the limit is lowered, an entity already
+# over it can still be shrunk or rewritten at its size, but not grown.
 #
 # Must be above zero.
 max_entity_json_values = 1000000
@@ -1560,6 +1561,36 @@ connect_timeout = "3s"
 # Must be above zero, and below `request_limits.timeout`.
 request_timeout = "5s"
 
+# The largest answer the broker reads of a context source. The broker stops
+# reading a larger one and goes on without it: a query is answered from the
+# other sources with an `NGSILD-Warning` that names the registration. A page
+# also holds at most `request_limits.max_json_values` JSON values, and an entity
+# of it at most `request_limits.max_entity_json_values`, as a client's request
+# does. Raise it when a context source answers with larger pages, as an
+# Andromeda broker does whose `request_limits.max_page_body` was raised.
+#
+# Must be above zero.
+#
+# It must fit the platform's address width.
+max_answer_body = "64 MiB"
+
+# The most bytes of context source answers the broker holds at once, over every
+# request of every tenant. An answer counts from its first byte until the
+# request that read it is answered. It counts for its bytes, or for 16 bytes for
+# each of its JSON values where that is more. A Snapshot of long histories reads
+# many answers before it stores them, so raise this where one is captured
+# incomplete. An answer that would take the total past this is not read, and the
+# broker goes on without it as it does without one larger than
+# `federation.forwarding.max_answer_body`. The last eighth is kept for answers
+# of at most 64 KiB, as far as `federation.forwarding.max_answer_body` leaves
+# room for it. An answer costs the broker several times its size while it is
+# decoded, so size this to the memory the broker may use.
+#
+# Must be at least `federation.forwarding.max_answer_body`.
+#
+# It must fit the platform's address width.
+max_answers_in_flight = "256 MiB"
+
 # Whether a context source whose endpoint resolves into private or reserved
 # address space is contacted. Checked against the address actually resolved, not
 # the host name. `federation.forwarding.allowed_addresses` exempts addresses
@@ -1660,6 +1691,14 @@ aggregation = "overlapping-instances"
 #
 # Must be above zero.
 max_entries = 1024
+
+# The most bytes of answers each tenant's cache holds. A cache that has no room
+# for an answer, by this or by `federation.response_cache.max_entries`, keeps
+# none until one it holds expires, and the context source is asked again
+# meanwhile.
+#
+# Must be above zero.
+max_size = "256 MiB"
 
 # How a context source is held back after a failed forwarded request.
 [federation.cooldown]

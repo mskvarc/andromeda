@@ -16,6 +16,7 @@ use crate::{
     answer_body::AnswerBody,
     error::FederationError,
     federation_invariant::FederationInvariant,
+    operation_answers::hold_on,
     outcome::{ForwardedWriteOutcome, TransportFailure},
     source_exchange::SentResponse,
 };
@@ -31,6 +32,7 @@ use andromeda_ngsi_ld_problem_details::{
     error_type::NgsiLdErrorType,
     problem_detail::ProblemClassification,
 };
+use andromeda_outbound_http::response_body::ResponseBody;
 use serde::de::IgnoredAny;
 use std::{str::FromStr, sync::Arc};
 use tracing::warn;
@@ -40,12 +42,12 @@ const MULTI_STATUS: u16 = 207;
 
 /// Read the body a source sent: absent when empty, refused to operators when
 /// it is no JSON.
-fn answer_body(registration: &Identifier, status: u16, bytes: &[u8]) -> AnswerBody {
-    if bytes.is_empty() {
+fn answer_body(registration: &Identifier, status: u16, body: ResponseBody) -> AnswerBody {
+    if body.is_empty() {
         return AnswerBody::Absent;
     }
-    match json_text(bytes).and_then(|text| sonic_rs::from_str::<IgnoredAny>(text).map(|IgnoredAny| text)) {
-        Ok(text) => AnswerBody::Text(Arc::from(text)),
+    match json_text(&body).and_then(sonic_rs::from_str::<IgnoredAny>) {
+        Ok(IgnoredAny) => AnswerBody::Text(body),
         Err(error) => {
             warn!(registration = %registration, status, error = %JsonErrorText::new(&error), "context source answered a forwarded write with a body that is not JSON");
             AnswerBody::Absent
@@ -61,10 +63,21 @@ impl ForwardedWriteOutcome {
     /// holds: a body that is not JSON cannot carry the clause 5.2.18
     /// `UpdateResult` or the problem detail it would add, so the outcome stands
     /// on its status alone, and the unreadable body is reported to operators
-    /// with its typed parse failure.
-    pub(crate) fn of_sent(registration: &Identifier, sent: &SentResponse) -> ForwardedWriteOutcome {
+    /// with its typed parse failure. A body that was not read is reported the
+    /// same way, but for a 207: it says that part of the operation failed and
+    /// leaves it to the body which.
+    pub(crate) fn of_sent(registration: &Identifier, sent: SentResponse) -> ForwardedWriteOutcome {
         let status = sent.status.as_u16();
-        let body = answer_body(registration, status, &sent.body);
+        let body = match sent.body {
+            Ok(body) => answer_body(registration, status, body),
+            Err(refusal) => {
+                warn!(%registration, status, %refusal, "a context source's answer to a forwarded write was not read");
+                if status == MULTI_STATUS {
+                    return ForwardedWriteOutcome::Transport(TransportFailure::AnswerRefused(refusal));
+                }
+                AnswerBody::Absent
+            }
+        };
         if sent.status.is_success() {
             ForwardedWriteOutcome::Completed { status, body }
         } else {
@@ -89,8 +102,11 @@ pub(crate) async fn with_full_update_result_names(engine: &JsonLdEngine, forward
         return outcome;
     };
     let prepared = engine.prepare_term_context(forwarding);
-    let read = match sonic_rs::from_str::<UpdateResult>(&text) {
-        Ok(result) => full_update_result_names(engine, &prepared, result).await,
+    let read = match json_text(&text).and_then(sonic_rs::from_str::<UpdateResult>) {
+        Ok(result) => {
+            hold_on([text.hold()]);
+            full_update_result_names(engine, &prepared, result).await
+        }
         Err(error) => Err(FederationError::MultiStatusUnreadable(error)),
     };
     match read {
@@ -112,12 +128,15 @@ pub(crate) fn with_batch_result(outcome: ForwardedWriteOutcome) -> ForwardedWrit
     let ForwardedWriteOutcome::Completed { status: MULTI_STATUS, body } = outcome else {
         return outcome;
     };
-    let text = match &body {
-        AnswerBody::Text(text) => text.as_ref(),
-        AnswerBody::Absent | AnswerBody::UpdateResult(_) | AnswerBody::BatchResult(_) | AnswerBody::Problem(_) => "",
+    let text: &[u8] = match &body {
+        AnswerBody::Text(text) => text,
+        AnswerBody::Absent | AnswerBody::UpdateResult(_) | AnswerBody::BatchResult(_) | AnswerBody::Problem(_) => b"",
     };
-    match sonic_rs::from_str::<BatchOperationResult>(text) {
+    match json_text(text).and_then(sonic_rs::from_str::<BatchOperationResult>) {
         Ok(mut result) => {
+            if let AnswerBody::Text(text) = &body {
+                hold_on([text.hold()]);
+            }
             result.errors.retain(leaves_something);
             ForwardedWriteOutcome::Completed {
                 status: MULTI_STATUS,
@@ -169,8 +188,8 @@ mod tests {
     };
     use andromeda_json_literal::JsonLiteral;
     use andromeda_jsonld::{context_spec::ContextSpec, engine::processor::JsonLdEngine};
+    use bytes::Bytes;
     use sonic_rs::json;
-    use std::sync::Arc;
 
     fn engine() -> JsonLdEngine {
         JsonLdEngine::builder().allow_remote(false).build().expect("engine builds")
@@ -186,7 +205,7 @@ mod tests {
     }
 
     fn text(body: &sonic_rs::Value) -> AnswerBody {
-        AnswerBody::Text(Arc::from(body.to_string()))
+        AnswerBody::Text(Bytes::from(body.to_string()).into())
     }
 
     /// Clause 6.3.6: a 207 body carries Fully Qualified Names, so the names a

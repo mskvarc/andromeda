@@ -13,7 +13,9 @@
 //! proxy resolves the host the resolver has to see ([`client`]), and the
 //! redirect policy that vets every hop of a client that follows them
 //! ([`redirect_policy`]). A request of a safe method whose connection closed
-//! before any answer began is sent once more ([`safe_resend`]).
+//! before any answer began is sent once more ([`safe_resend`]). A body is read
+//! no further than the broker holds of one ([`response_body`]), and the bodies
+//! held at once share one budget ([`response_budget`]).
 //!
 //! Every HTTP request the broker binary sends goes out on a client built here,
 //! the `health` command's probe over the local socket included, so each of them
@@ -26,6 +28,8 @@ pub mod endpoint_guard;
 pub mod endpoint_refusal;
 pub mod redirect_policy;
 pub mod resolver;
+pub mod response_body;
+pub mod response_budget;
 pub mod safe_resend;
 pub mod user_agent;
 
@@ -33,7 +37,7 @@ pub mod user_agent;
 andromeda_architecture_checks::dependency_boundary! {
     allow_workspace_dependencies: ["andromeda-configuration"],
     allow_workspace_dev_dependencies: [],
-    allow_production_dependencies: ["reqwest", "tokio"],
+    allow_production_dependencies: ["bytes", "reqwest", "tokio"],
 }
 
 #[cfg(test)]

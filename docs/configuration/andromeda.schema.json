@@ -830,6 +830,24 @@
                 "type": "string"
               }
             },
+            "max_answer_body": {
+              "title": "size",
+              "description": "The largest answer the broker reads of a context source. The broker stops reading a larger one and goes on without it: a query is answered from the other sources with an `NGSILD-Warning` that names the registration. A page also holds at most `request_limits.max_json_values` JSON values, and an entity of it at most `request_limits.max_entity_json_values`, as a client's request does. Raise it when a context source answers with larger pages, as an Andromeda broker does whose `request_limits.max_page_body` was raised.",
+              "type": [
+                "string",
+                "integer"
+              ],
+              "minimum": 0
+            },
+            "max_answers_in_flight": {
+              "title": "size",
+              "description": "The most bytes of context source answers the broker holds at once, over every request of every tenant. An answer counts from its first byte until the request that read it is answered. It counts for its bytes, or for 16 bytes for each of its JSON values where that is more. A Snapshot of long histories reads many answers before it stores them, so raise this where one is captured incomplete. An answer that would take the total past this is not read, and the broker goes on without it as it does without one larger than `federation.forwarding.max_answer_body`. The last eighth is kept for answers of at most 64 KiB, as far as `federation.forwarding.max_answer_body` leaves room for it. An answer costs the broker several times its size while it is decoded, so size this to the memory the broker may use.",
+              "type": [
+                "string",
+                "integer"
+              ],
+              "minimum": 0
+            },
             "max_concurrent": {
               "description": "The most forwarded requests one operation has in flight at once. A `join` of whole entities also fetches at most this many linked entities of one level from context sources at once, each through a forwarded retrieval held to the same bound. A `q` that crosses a relationship, and a `join` of split entities, ask for up to 100 linked entities in one query, and for one at a time of a context source that takes no query. At most this many of these queries and retrievals are under way at once, each query held to the same bound over the context sources it goes to.",
               "type": "integer",
@@ -952,6 +970,15 @@
               "type": "integer",
               "format": "uint",
               "minimum": 1
+            },
+            "max_size": {
+              "title": "size",
+              "description": "The most bytes of answers each tenant's cache holds. A cache that has no room for an answer, by this or by `federation.response_cache.max_entries`, keeps none until one it holds expires, and the context source is asked again meanwhile.",
+              "type": [
+                "string",
+                "integer"
+              ],
+              "minimum": 0
             }
           },
           "additionalProperties": false
@@ -2436,7 +2463,7 @@
           "minimum": 0
         },
         "max_entity_json_values": {
-          "description": "The most JSON values one entity may hold outside its geometries and JSON literals, counted on the expanded document and on the entity a write stores, so several writes cannot grow one entity past it. A write over it is answered `413`. After the limit is lowered, an entity already over it can still be shrunk or rewritten at its size, but not grown.",
+          "description": "The most JSON values one entity may hold outside its geometries and JSON literals, counted on the expanded document and on the entity a write stores, so several writes cannot grow one entity past it. A write over it is answered `413`. An entity of a context source's answer or notification is held to it too, a history each instance. After the limit is lowered, an entity already over it can still be shrunk or rewritten at its size, but not grown.",
           "type": "integer",
           "format": "uint",
           "minimum": 1,
@@ -2460,7 +2487,7 @@
           "x-andromeda-replica-consistent": true
         },
         "max_json_values": {
-          "description": "The most JSON values one request body may hold, counted before it is parsed. Every object, array, string, number, boolean and `null` counts once, so the count follows the cost of processing the body rather than its bytes. A body over it is answered `413`.",
+          "description": "The most JSON values one request body may hold, counted before it is parsed. Every object, array, string, number, boolean and `null` counts once, so the count follows the cost of processing the body rather than its bytes. A body over it is answered `413`. One answer of a context source is held to it too.",
           "type": "integer",
           "format": "uint",
           "minimum": 1,

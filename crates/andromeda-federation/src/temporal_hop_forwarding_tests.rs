@@ -3,7 +3,7 @@
 
 use crate::{
     FederationService,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     incomplete_answer::history_cut_short,
     instance_budget::InstanceBudget,
     local_source::LocalSource,
@@ -106,7 +106,7 @@ fn service(registrations: Vec<ContextSourceRegistration>) -> FederationService {
             ContextSourceAliases::new(ContextSourceAlias::new("following-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }

@@ -231,6 +231,7 @@ mod tests {
             &BrokerConfig::new(PostgresConnection::new(url!("postgres://andromeda@unreachable.invalid:5432/andromeda"))),
             ContextSourceAlias::new("broker.example.com").expect("a valid alias"),
         )
+        .expect("the settings hold")
     }
 
     /// A pool over `url` that never connects.

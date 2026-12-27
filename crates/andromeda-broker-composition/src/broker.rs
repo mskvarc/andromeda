@@ -28,7 +28,11 @@ use crate::{
     tenant_factory::{BrokerTenantFactory, open_record::TenantOpenRecord},
     unprovisioned_admissions::UnprovisionedAdmissions,
 };
-use andromeda_configuration::{broker_config::BrokerConfig, load::LoadedConfiguration, schema::feature_mode::FeatureMode};
+use andromeda_configuration::{
+    broker_config::BrokerConfig,
+    load::LoadedConfiguration,
+    schema::{feature_mode::FeatureMode, federation::forwarding::ForwardingConfigError},
+};
 use andromeda_extensions::{
     enabled::EnabledExtensions,
     startup_log::{log_conformance_override, log_extension_stability},
@@ -123,6 +127,9 @@ enum BrokerStartupError {
     /// The identity in effect is not one the broker can report.
     #[error(transparent)]
     Identity(#[from] SourceIdentityError),
+    /// What is read of context source answers does not fit the platform.
+    #[error(transparent)]
+    Forwarding(#[from] ForwardingConfigError),
     /// The engine creating requests to tenants not provisioned yet are judged
     /// with could not be built from the `[jsonld]` table.
     #[error("the JSON-LD engine for tenants not provisioned yet could not be built: {0}")]
@@ -307,7 +314,7 @@ async fn construct(
         process_tasks.clone(),
         Arc::clone(&forwarded_subscription_router),
         open_record,
-    ));
+    )?);
     let tenants = start_tenancy(
         &config.tenancy,
         &process_tasks,

@@ -189,13 +189,12 @@ mod tests {
     };
     use andromeda_ngsi_ld_problem_details::error_type::NgsiLdErrorType;
     use axum::{
-        body::to_bytes,
+        body::{Bytes, to_bytes},
         http::Uri as HttpUri,
         response::{IntoResponse, Response},
     };
     use pretty_assertions::assert_eq;
     use sonic_rs::{Array, JsonContainerTrait, JsonValueTrait, Value, json};
-    use std::sync::Arc;
 
     const REGISTRATION: &str = "urn:ngsi-ld:ContextSourceRegistration:1";
 
@@ -384,7 +383,7 @@ mod tests {
             ForwardingMode::Redirect,
             ForwardedWriteOutcome::RemoteHttpFailure {
                 status: 500,
-                body: AnswerBody::Text(Arc::from(problem.to_string())),
+                body: AnswerBody::Text(Bytes::from(problem.to_string()).into()),
             },
             &["https://example.org/speed"],
         );

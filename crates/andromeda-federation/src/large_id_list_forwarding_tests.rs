@@ -1,6 +1,6 @@
 use crate::{
     FederationService,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     forwarded_query::{client_query::ClientQuery, id_chunks::FORWARDED_URL_BUDGET},
     local_source::LocalSource,
     mock_source::{answer_in_turn, endpoint, received},
@@ -66,7 +66,7 @@ async fn three_thousand_identifiers_reach_a_query_entity_source_in_urls_within_t
             ContextSourceAliases::new(ContextSourceAlias::new("chunking-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds");
     let ids = (0..IDENTIFIERS).map(|number| format!("urn:ngsi-ld:Vehicle:{number:05}")).collect::<Vec<_>>();

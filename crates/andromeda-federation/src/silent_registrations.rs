@@ -35,6 +35,7 @@ impl SilentRegistrations {
             }
             TransportFailure::Unprepared(_)
             | TransportFailure::Unreadable(_)
+            | TransportFailure::AnswerRefused(_)
             | TransportFailure::PassedOver
             | TransportFailure::HeldBack
             | TransportFailure::Untold(_) => failure,

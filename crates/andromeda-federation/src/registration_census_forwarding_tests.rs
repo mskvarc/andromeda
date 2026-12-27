@@ -5,7 +5,7 @@
 
 use crate::{
     FederationService,
-    fixed_registration_store::FixedRegistrationStore,
+    fixed_registration_store::{FixedRegistrationStore, settings},
     forwarded_query::client_query::ClientQuery,
     local_entity_type::LocalEntityTypeResolver,
     local_source::LocalSource,
@@ -126,7 +126,7 @@ impl Tenant {
                 ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
                 TenantRef::UnnamedDefault,
             ),
-            &FederationConfig::default(),
+            &settings(FederationConfig::default()),
         )
         .expect("the service builds");
         Tenant { store, local_types, service }

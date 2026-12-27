@@ -17,6 +17,7 @@ mod notification_worker_failure;
 mod periodic_evaluation;
 mod placement_resumption;
 mod pool_gauges;
+mod queued_evaluation;
 mod retention;
 mod snapshot;
 pub(super) mod snapshot_preparation_start;

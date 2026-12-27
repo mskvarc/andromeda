@@ -22,6 +22,7 @@ use crate::{
     forwarding_context::BodyPresence,
     forwarding_url::{build_entity_map_url, build_temporal_entity_map_url},
     operation::ForwardingOperation,
+    operation_answers::hold_on,
     outcome::{ForwardGetOutcome, ForwardReadOutcome},
     read_fan_out::{ForwardedGetConditions, ForwardedRead, LinkedAnswer, SourceAnswer, expand_registration_targets, is_failed_lone_source, read_outcome},
     registration_narrowing::{Narrowing, get_reads},
@@ -308,7 +309,10 @@ fn creation_answer(registration: &ContextSourceRegistration, outcome: ForwardGet
     };
     let (map, warnings) = match outcome {
         ForwardGetOutcome::Success(response) => match json_text(&response.body).and_then(sonic_rs::from_str::<EntityMap>) {
-            Ok(map) => (Some(map), response.warnings),
+            Ok(map) => {
+                hold_on([response.body.hold()]);
+                (Some(map), response.warnings)
+            }
             Err(error) => {
                 warn!("Context source {} returned an invalid EntityMap: {}", registration.id, error);
                 let mut warnings = response.warnings;

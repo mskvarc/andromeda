@@ -10,12 +10,19 @@ mod alike_reads;
 pub mod answer_body;
 /// Whether what a context source answered a read with is all it holds of it.
 mod answer_extent;
+/// An answer past a limit is left out, and every other is read.
+#[cfg(test)]
+mod answer_limit_forwarding_tests;
+/// How much of the answers of context sources is read and held.
+pub mod answer_limits;
 /// What the pages of a context source's answer are of.
 mod answer_pages;
 /// How far a walk has read into a source's paged answer (clauses 5.5.9.1 and 6.3.10).
 mod answer_position;
 /// Reading a context source's answer of entities into the model.
 mod answer_reading;
+/// Why a context source's answer is not read, although it came.
+pub mod answer_refusal;
 /// How a context source stands after a forwarded read.
 mod answer_standing;
 /// Whether a context source's error answer is its verdict on the request as sent.
@@ -79,6 +86,8 @@ mod explicit_page;
 pub mod federation_invariant;
 /// The concrete reasons a single registered source cannot serve an operation.
 pub mod federation_operation_unsupported;
+/// What the federation services of every tenant are configured with.
+pub mod federation_settings;
 /// A fixed in-memory registration store for the forwarding tests.
 #[cfg(test)]
 mod fixed_registration_store;
@@ -154,6 +163,8 @@ mod multi_status_body;
 mod not_found_answer;
 /// NGSI-LD operation capability matching.
 pub mod operation;
+/// The room the answers of one operation take in the budget of answers.
+pub mod operation_answers;
 /// Whether a read's answer may be ordered (clauses 4.23.1, 5.7.2.4, 5.7.4.4).
 pub mod ordering_admission;
 /// Typed forwarding outcomes.
@@ -201,6 +212,8 @@ mod query_selection_forwarding_tests;
 pub mod read_binding;
 /// The fan-out shared by forwarded reads.
 pub mod read_fan_out;
+/// What a tenant's service holds its reads to.
+mod read_limits;
 /// Entity versions in the model, for the merge tests.
 #[cfg(test)]
 mod received_fixture;
@@ -305,13 +318,14 @@ use crate::{
     cooldown_policy::CooldownPolicy,
     error::FederationError,
     federation_invariant::FederationInvariant,
+    federation_settings::FederationSettings,
     forwarding_client::ForwardingClient,
     local_entity_type::LocalEntityTypeResolver,
     local_source::LocalSource,
     result_budget::ResultLimits,
     source_identity::SourceIdentityCache,
 };
-use andromeda_configuration::schema::federation::{FederationConfig, query::SplitEntitiesDefault};
+use andromeda_configuration::schema::federation::query::SplitEntitiesDefault;
 use andromeda_http_headers::received_protocol::ReceivedProtocol;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_registration::{
@@ -379,9 +393,9 @@ impl FederationService {
     /// # Errors
     ///
     /// Returns [`FederationError::Internal`] when the forwarding HTTP client
-    /// cannot be built from `config`, when the `Received-Protocol` token the
+    /// cannot be built from `settings`, when the `Received-Protocol` token the
     /// forwarded `Via` header carries cannot be constructed, or when the
-    /// cooldown policy of `config` does not validate.
+    /// cooldown policy of `settings` does not validate.
     pub fn new(
         directory: Arc<dyn RegistrationDirectory>,
         routing: Arc<dyn RegistrationRouting>,
@@ -389,9 +403,10 @@ impl FederationService {
         local_entity_types: Arc<dyn LocalEntityTypeResolver>,
         engine: JsonLdEngine,
         local: LocalSource,
-        config: &FederationConfig,
+        settings: &FederationSettings,
     ) -> Result<FederationService, FederationError> {
-        let client = ForwardingClient::configured(&config.forwarding)?;
+        let FederationSettings { config, answers } = settings;
+        let client = ForwardingClient::configured(&config.forwarding, answers.clone())?;
         let received_protocol = ReceivedProtocol::try_from("1.1").map_err(|error| FederationError::from(FederationInvariant::ForwardingProtocol(error)))?;
         Ok(FederationService {
             client,
@@ -407,7 +422,7 @@ impl FederationService {
             cooldowns: CooldownRegistry::new(
                 CooldownPolicy::try_from(&config.cooldown).map_err(|error| FederationError::from(FederationInvariant::CooldownPolicy(error)))?,
             ),
-            cache: ForwardedGetCache::new(config.response_cache.max_entries.get()),
+            cache: ForwardedGetCache::configured(&config.response_cache),
             source_identities: SourceIdentityCache::default(),
             split_entities_default: config.query.split_entities,
             result_limits: ResultLimits {
@@ -417,38 +432,6 @@ impl FederationService {
             max_query_instances: config.query.max_instances,
             aggregation_gathering: AggregationGathering::configured(config.query.aggregation),
         })
-    }
-
-    /// The most forwarded requests one operation has in flight at once
-    /// (`federation.forwarding.max_concurrent`).
-    #[must_use]
-    pub const fn forwarding_concurrency(&self) -> NonZeroUsize {
-        self.csr_concurrency
-    }
-
-    /// The limits one federated query is held to before it is refused with
-    /// `TooManyResults` (clause 4.12): the distinct entities it gathers from
-    /// the local store and its context sources together, and the rows its
-    /// sources send, duplicates included.
-    #[must_use]
-    pub const fn result_limits(&self) -> ResultLimits {
-        self.result_limits
-    }
-
-    /// Most attribute instances one federated temporal query gathers from the
-    /// context sources whose history it reads to the end, before it is refused
-    /// with `TooManyResults` (clause 4.12).
-    #[must_use]
-    pub const fn max_query_instances(&self) -> NonZeroU32 {
-        self.max_query_instances
-    }
-
-    /// How a distributed temporal query asking for an aggregated
-    /// representation gathers the instances of the entities held in more than
-    /// one part (clause 5.7.4.4).
-    #[must_use]
-    pub const fn aggregation_gathering(&self) -> AggregationGathering {
-        self.aggregation_gathering
     }
 
     /// The JSON-LD engine forwarding expands and compacts with.

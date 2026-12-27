@@ -19,6 +19,7 @@ use andromeda_ngsi_ld_model::{
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode},
     temporal::{temporal_attribute::TemporalAttribute, temporal_body::TemporalBody},
 };
+use andromeda_outbound_http::response_body::ResponseHold;
 use chrono::{DateTime, Utc};
 use tracing::warn;
 
@@ -51,6 +52,9 @@ pub(crate) struct ReceivedTemporalAnswer<E> {
     pub(crate) late: Vec<Identifier>,
     /// Where the filters of the query leave out instances of what is answered.
     pub(crate) filtering: InstanceFiltering,
+    /// The room the entities take in the budget of answers, as the text they are
+    /// held in and once they are read.
+    pub(crate) held: Vec<ResponseHold>,
 }
 
 /// Where the filters of a temporal query leave out instances of a source's part.
@@ -84,6 +88,7 @@ impl<E> ReceivedTemporalAnswer<E> {
             partial_pages: Vec::new(),
             late: Vec::new(),
             filtering: InstanceFiltering::AtTheSource,
+            held: Vec::new(),
         }
     }
 }
@@ -156,6 +161,7 @@ impl WalkedAnswer for ReceivedTemporalAnswer<ContextualEntity> {
         self.warnings.extend(page.warnings);
         self.dropped.absorb(page.dropped);
         self.partial_pages.extend(page.partial_pages);
+        self.held.extend(page.held);
     }
 }
 
@@ -170,7 +176,7 @@ impl FederationService {
         registration: &ContextSourceRegistration,
         outcome: ForwardGetOutcome,
     ) -> ReadPage<ReceivedTemporalAnswer<ContextualEntity>> {
-        let answered = |naming, entities, warnings, dropped, linked_map, partial_page: Option<PartialPage>| {
+        let answered = |naming, entities, warnings, dropped, linked_map, partial_page: Option<PartialPage>, held| {
             Some(ReceivedTemporalAnswer {
                 registration_id: Some(registration.id.clone()),
                 mode: registration.access.mode.unwrap_or_default(),
@@ -182,6 +188,7 @@ impl FederationService {
                 partial_pages: partial_page.into_iter().collect(),
                 late: Vec::new(),
                 filtering: InstanceFiltering::AtTheSource,
+                held,
             })
         };
         match outcome {
@@ -207,7 +214,7 @@ impl FederationService {
                         }
                     }
                     ReadPage {
-                        answer: answered(naming, entities, warnings, dropped, entity_map, partial_page),
+                        answer: answered(naming, entities, warnings, dropped, entity_map, partial_page, vec![body.hold()]),
                         sent,
                     }
                 }
@@ -220,7 +227,7 @@ impl FederationService {
                         }
                         .into_warning(),
                     );
-                    ReadPage::empty(answered(naming, Vec::new(), warnings, DroppedEntities::default(), None, None))
+                    ReadPage::empty(answered(naming, Vec::new(), warnings, DroppedEntities::default(), None, None, Vec::new()))
                 }
             },
             // A 404 is not abnormal (clause 6.3.17), but the warnings the
@@ -231,7 +238,15 @@ impl FederationService {
             other @ (ForwardGetOutcome::ErrorStatus(_) | ForwardGetOutcome::Transport(_) | ForwardGetOutcome::LoopDetected) => {
                 ReadPage::empty(other.warning(&registration.id).and_then(|warning| {
                     warn!("Temporal forwarding to context source {} failed: {}", registration.id, warning);
-                    answered(Box::new(ContextSpec::none()), Vec::new(), vec![warning], DroppedEntities::default(), None, None)
+                    answered(
+                        Box::new(ContextSpec::none()),
+                        Vec::new(),
+                        vec![warning],
+                        DroppedEntities::default(),
+                        None,
+                        None,
+                        Vec::new(),
+                    )
                 }))
             }
         }

@@ -327,12 +327,21 @@ pub enum ConfigKey {
     /// `federation.forwarding.request_timeout`.
     #[display("federation.forwarding.request_timeout")]
     FederationForwardingRequestTimeout,
+    /// `federation.forwarding.max_answer_body`.
+    #[display("federation.forwarding.max_answer_body")]
+    FederationForwardingMaxAnswerBody,
+    /// `federation.forwarding.max_answers_in_flight`.
+    #[display("federation.forwarding.max_answers_in_flight")]
+    FederationForwardingMaxAnswersInFlight,
     /// `federation.query.max_entities`.
     #[display("federation.query.max_entities")]
     FederationQueryMaxEntities,
     /// `federation.query.max_source_rows`.
     #[display("federation.query.max_source_rows")]
     FederationQueryMaxSourceRows,
+    /// `federation.response_cache.max_size`.
+    #[display("federation.response_cache.max_size")]
+    FederationResponseCacheMaxSize,
     /// `federation.cooldown.mode`.
     #[display("federation.cooldown.mode")]
     FederationCooldownMode,
