@@ -154,6 +154,7 @@ mod tests {
             json!({"datasetId": ["urn:ngsi-ld:Dataset:a"]}),
             json!({"contextSourceInfo": [{"key": "ngsildConformance", "value": "1.5"}]}),
             json!({"contextSourceAlias": "broker-b"}),
+            json!({"management": {"localOnly": true}}),
             json!({"https://example.org/tier": {"type": "Property", "value": "gold"}}),
         ] {
             pretty_assertions::assert_eq!(

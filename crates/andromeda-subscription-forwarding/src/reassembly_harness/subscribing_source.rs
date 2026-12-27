@@ -4,7 +4,7 @@
 
 use crate::reassembly_harness::default_iri;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
-use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+use andromeda_ngsi_ld_model::{registration::ContextSourceRegistration, registration_management::LocalScope};
 use andromeda_ngsi_ld_number::json_value::json_text::json_text;
 use http::Method;
 use sonic_rs::{Value, json};
@@ -147,6 +147,14 @@ impl SubscribingSource {
         sonic_rs::from_value(&registration).expect("a valid registration")
     }
 
+    /// The registration as the registration store keeps it, with a `management`
+    /// that sets `localOnly` to what `scope` is (clause 5.2.34).
+    pub(crate) fn stored_scoped(&self, scope: LocalScope) -> ContextSourceRegistration {
+        let mut registration = self.registration.clone();
+        registration["management"] = json!({"localOnly": bool::from(scope)});
+        sonic_rs::from_value(&registration).expect("a valid registration")
+    }
+
     /// The registration as the registration store keeps it, under the
     /// identifier `id`, so one source stands behind several registrations.
     pub(crate) fn stored_under(&self, id: &Identifier) -> ContextSourceRegistration {
@@ -233,6 +241,18 @@ impl SubscribingSource {
             .await
             .iter()
             .map(|request| request.url.path().to_owned())
+            .collect()
+    }
+
+    /// The query string of each request the source received, in the order they
+    /// arrived, `None` for one without.
+    pub(crate) async fn queries(&self) -> Vec<Option<String>> {
+        self.server
+            .received_requests()
+            .await
+            .expect("the source records its requests")
+            .iter()
+            .map(|request| request.url.query().map(ToOwned::to_owned))
             .collect()
     }
 

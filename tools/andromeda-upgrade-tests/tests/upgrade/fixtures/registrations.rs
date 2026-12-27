@@ -2,7 +2,7 @@
 //! Property document this build writes for each.
 
 use crate::fixtures::{
-    statements::{document, insert, name, smallint},
+    statements::{document, insert, instant, name, smallint},
     test_error::UpgradeTestError,
 };
 use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
@@ -78,6 +78,26 @@ pub(crate) async fn insert_registration(pool: &PgPool, id: &str, properties: &Va
             ("mode", smallint(1)),
             ("is_management_declared", Expr::val(false)),
             ("context_source_properties", document(properties)),
+        ],
+    )
+    .await
+}
+
+/// Inserts the row of a registration `id` whose `management` sets `localOnly`,
+/// written at `modified_at`, with nothing else declared.
+pub(crate) async fn insert_local_only_registration(pool: &PgPool, id: &str, modified_at: &str) -> Result<(), UpgradeTestError> {
+    insert(
+        pool,
+        "context_source_registrations",
+        vec![
+            ("id", Expr::val(id)),
+            ("endpoint", Expr::val("https://source.example.com/")),
+            ("mode", smallint(1)),
+            ("is_management_declared", Expr::val(true)),
+            ("management_local_only", Expr::val(true)),
+            ("created_at", instant(modified_at)),
+            ("modified_at", instant(modified_at)),
+            ("context_source_properties", document(&json!({}))),
         ],
     )
     .await

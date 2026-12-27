@@ -67,6 +67,9 @@ mod lifecycle_hook;
 /// The lifecycle steps of one local subscription, run one after the other.
 #[cfg(test)]
 mod lifecycle_step_tests;
+/// What a source registered with `localOnly` is sent of a subscription.
+#[cfg(test)]
+mod local_only_source_tests;
 /// The identifier mappings the distributed side keeps.
 pub mod mapping;
 /// The identifier this broker mints for a subscription it hands to a peer.

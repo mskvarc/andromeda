@@ -45,6 +45,8 @@ pub enum CopyMember {
     Throttling,
     /// `expiresAt`.
     ExpiresAt,
+    /// `localOnly`.
+    LocalOnly,
 }
 
 /// The members a request names, by what it does to each.
@@ -88,6 +90,7 @@ fn named_members(request: &SubscriptionRequest) -> NamedMembers {
         DatasetId: dataset_id,
         Throttling: throttling,
         ExpiresAt: expires_at,
+        LocalOnly: local_only,
     );
     named
 }
@@ -131,7 +134,8 @@ mod tests {
                 "csf",
                 "datasetId",
                 "throttling",
-                "expiresAt"
+                "expiresAt",
+                "localOnly"
             ]
         );
         let read: EnumSet<CopyMember> = names.iter().filter_map(|name| name.parse::<CopyMember>().ok()).collect();

@@ -266,7 +266,7 @@ impl FederationService {
             Ok(payload) => payload,
             Err(error) => return unreachable(error),
         };
-        let request = match self.build_request(ForwardedRequest {
+        let request = match self.build_unscoped_request(ForwardedRequest {
             method,
             url,
             payload: &payload,

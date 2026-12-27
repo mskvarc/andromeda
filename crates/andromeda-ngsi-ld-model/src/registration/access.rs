@@ -3,7 +3,7 @@
 use crate::{
     key_value_pair::KeyValuePair,
     registration::{forwarding_mode::ForwardingMode, operation::CsrOperation},
-    registration_management::RegistrationManagementInfo,
+    registration_management::{LocalScope, RegistrationManagementInfo},
 };
 use andromeda_ngsi_ld_lexicon::{context_source_pseudonym::ContextSourcePseudonym, dereferenceable_uri::DereferenceableUri, duration::Iso8601Duration};
 use mediatype::MediaTypeBuf;
@@ -50,4 +50,16 @@ pub struct ContextSourceAccess {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[builder(default = Default::default())]
     pub context_source_alias: Option<ContextSourcePseudonym>,
+}
+
+impl ContextSourceAccess {
+    /// The scope an operation sent to the Context Source is given: local when
+    /// `management` sets `localOnly`, and cascading otherwise (clause 5.2.34).
+    #[must_use]
+    pub fn local_scope(&self) -> LocalScope {
+        self.management
+            .as_ref()
+            .and_then(|management| management.local_only)
+            .unwrap_or(LocalScope::Cascading)
+    }
 }
