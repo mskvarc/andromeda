@@ -94,17 +94,26 @@ fn append_pairs<N: AsRef<str>, V: AsRef<str>>(url: &mut Url, pairs: impl IntoIte
     }
 }
 
-/// Append `local=true` (clause 6.3.18) to a forwarded URL, which is how clause
-/// 5.5.13's local scope binds in HTTP when a registration sets `localOnly`.
+/// The forwarded URL limited to the local scope by `local=true` (clause 6.3.18), which
+/// is how clause 5.5.13's local scope binds in HTTP when a registration sets `localOnly`.
 ///
-/// A URL already naming the local scope is left as it is: the next-page
-/// pointer a source hands back (clause 6.3.10) repeats the parameters of the
-/// request that produced it, and a second `local` would be a malformed
-/// repetition of a single-valued parameter.
+/// The registration decides the scope whatever the client asked of this broker, so any
+/// other `local` gives way. A URL already naming the local scope is left as it is: the
+/// next-page pointer a source hands back (clause 6.3.10) repeats the parameters of the
+/// request that produced it, and a second `local` would be a malformed repetition of a
+/// single-valued parameter.
 pub(crate) fn with_local_scope(mut url: Url) -> Url {
-    if parameter_of(&url, LOCAL_PARAMETER).is_none() {
-        append_pairs(&mut url, [(LOCAL_PARAMETER, "true")]);
+    if parameters_of(&url)
+        .filter(|(name, _)| name == LOCAL_PARAMETER)
+        .map(|(_, value)| value)
+        .eq(["true"])
+    {
+        return url;
     }
+    if parameter_of(&url, LOCAL_PARAMETER).is_some() {
+        url = with_parameters(&url, parameters_of(&url).filter(|(name, _)| name != LOCAL_PARAMETER));
+    }
+    append_pairs(&mut url, [(LOCAL_PARAMETER, "true")]);
     url
 }
 
@@ -291,11 +300,28 @@ mod tests {
     }
 
     /// A next-page pointer repeats the local scope of the request that produced
-    /// it, and the scope is not written a second time.
+    /// it, and is asked for as the source wrote it.
     #[test]
-    fn the_local_scope_is_not_repeated_on_a_url_already_naming_it() {
-        let paged = url("http://peer/ngsi-ld/v1/entities?type=Vehicle&local=true&offset=1000");
-        pretty_assertions::assert_eq!(with_local_scope(paged).query_pairs().filter(|(name, _)| name == "local").count(), 1);
+    fn a_url_already_naming_the_local_scope_is_left_as_written() {
+        let paged = "http://peer/ngsi-ld/v1/entities?type=Vehicle&local=true&cursor=a%20b%2Bc&offset=1000";
+        pretty_assertions::assert_eq!(with_local_scope(url(paged)).as_str(), paged);
+    }
+
+    /// Clause 5.5.13: the registration specifies the local scope, and a client's
+    /// `local=false` limits nothing at the source.
+    #[test]
+    fn the_local_scope_replaces_any_other_the_url_names() {
+        for (named, scoped) in [
+            ("local=false", "local=true"),
+            (
+                "options=keyValues&local=false&type=Vehicle%7CCar",
+                "options=keyValues&type=Vehicle%7CCar&local=true",
+            ),
+            ("local=true&type=Vehicle&local=false", "type=Vehicle&local=true"),
+        ] {
+            let asked = with_local_scope(url(&format!("http://peer/ngsi-ld/v1/types?{named}")));
+            pretty_assertions::assert_eq!(asked.query(), Some(scoped), "{named}");
+        }
     }
 
     /// Clause 6.3.10: a page is requested by its start, replacing the start the
