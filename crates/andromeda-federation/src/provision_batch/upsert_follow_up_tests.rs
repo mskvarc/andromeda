@@ -3,7 +3,7 @@
 
 use crate::{
     FederationService,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     local_source::LocalSource,
     mock_source::{answer_in_turn, endpoint, received},
     outcome::{ForwardedWriteOutcome, TransportFailure},
@@ -66,7 +66,7 @@ fn service(registration: &ContextSourceRegistration) -> FederationService {
             ContextSourceAliases::new(ContextSourceAlias::new("upsert-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }

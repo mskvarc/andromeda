@@ -3,6 +3,7 @@
 use crate::{
     answer_body::AnswerBody,
     answer_extent::answer_extent,
+    answer_refusal::AnswerRefusal,
     error::FederationError,
     matched_sources::MatchedSources,
     not_found_answer::NotFoundAnswer,
@@ -22,7 +23,7 @@ use andromeda_ngsi_ld_model::{
     temporal::temporal_history::TemporalHistory,
 };
 use andromeda_ngsi_ld_query::temporal::instance_page::PageDirection;
-use andromeda_outbound_http::endpoint_refusal::EndpointRefusal;
+use andromeda_outbound_http::{endpoint_refusal::EndpointRefusal, response_body::ResponseBody};
 use chrono::{DateTime, Utc};
 use std::{sync::Arc, time::Duration};
 use thiserror::Error;
@@ -69,6 +70,9 @@ pub enum TransportFailure {
     /// Names (clauses 4.3.6.6 and 6.3.6).
     #[error("the context source's answer could not be read: {0}")]
     Unreadable(Arc<FederationError>),
+    /// The source answered, and its answer was not read.
+    #[error("the context source's answer was not read: {0}")]
+    AnswerRefused(#[source] AnswerRefusal),
     /// Another request of the reading got no response for the registration, and stands for this one.
     #[error("the context source did not respond to another request")]
     PassedOver,
@@ -110,7 +114,9 @@ impl TransportFailure {
             | TransportFailure::PassedOver
             | TransportFailure::HeldBack
             | TransportFailure::Untold(_) => RemoteEffect::Untouched,
-            TransportFailure::TimedOut { .. } | TransportFailure::Undelivered(_) | TransportFailure::Unreadable(_) => RemoteEffect::Possible,
+            TransportFailure::TimedOut { .. } | TransportFailure::Undelivered(_) | TransportFailure::Unreadable(_) | TransportFailure::AnswerRefused(_) => {
+                RemoteEffect::Possible
+            }
         }
     }
 }
@@ -119,7 +125,7 @@ impl TransportFailure {
 #[derive(Debug, Clone)]
 pub(crate) struct ForwardedResponse {
     /// The body, as the source wrote it.
-    pub(crate) body: Arc<[u8]>,
+    pub(crate) body: ResponseBody,
     /// The context the source's answer is spelled in: the forwarding context
     /// the request was expressed against (clause 4.3.6.6). Boxed: a context
     /// specification is several times the size of every other member.
@@ -165,6 +171,10 @@ impl ForwardGetOutcome {
                 warn!(%registration, %error, "the request forwarded to a context source could not be prepared");
                 SourceReadWarning::Unprepared { registration }
             }
+            ForwardGetOutcome::Transport(TransportFailure::AnswerRefused(refusal)) => SourceReadWarning::AnswerRefused {
+                registration,
+                refusal: *refusal,
+            },
             ForwardGetOutcome::Transport(failure) => SourceReadWarning::Transport { registration, failure },
             ForwardGetOutcome::LoopDetected => SourceReadWarning::LoopDetected { registration },
         };
@@ -368,6 +378,7 @@ impl ForwardedWriteResult {
                 | TransportFailure::Undelivered(_)
                 | TransportFailure::Refused(_)
                 | TransportFailure::Unreadable(_)
+                | TransportFailure::AnswerRefused(_)
                 | TransportFailure::PassedOver
                 | TransportFailure::HeldBack
                 | TransportFailure::Untold(_),

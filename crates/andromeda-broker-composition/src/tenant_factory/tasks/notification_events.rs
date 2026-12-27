@@ -27,6 +27,7 @@ use crate::{
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
+use andromeda_federation::operation_answers::holding_answers;
 use andromeda_jsonld::operation_hit_scope::run_in_operation_scope;
 use andromeda_notification::{
     error::NotificationError,
@@ -145,7 +146,7 @@ fn live_evaluation_lanes(evaluation: &ChangeEvaluation, width: NonZeroUsize) -> 
                     // operation means the notification's own context
                     // resolutions count once for this change, distinct
                     // from the write that produced it.
-                    run_in_operation_scope(processor.apply_entity_change(change)).await;
+                    run_in_operation_scope(holding_answers(processor.apply_entity_change(change))).await;
                 }
             }))
         }

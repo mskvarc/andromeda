@@ -127,7 +127,7 @@ services:
   # reach each bound with a handful of entities or instances; the tests of the bounds forward to brokers B to E, so it
   # cannot be one of them. It captures a Snapshot two entities per page, so a capture writes pages before it reaches
   # a bound. It keeps at most two forwarded requests of one operation in flight, so a test reaches that bound with
-  # three sources.
+  # three sources, and reads at most 64 KiB of one source's answer, so one long string goes past it.
   broker-f:
     <<: *configured
     extends:
@@ -148,6 +148,7 @@ services:
       ANDROMEDA__FEDERATION__QUERY__MAX_SOURCE_ROWS: "15"
       ANDROMEDA__FEDERATION__QUERY__MAX_INSTANCES: "3"
       ANDROMEDA__FEDERATION__FORWARDING__MAX_CONCURRENT: "2"
+      ANDROMEDA__FEDERATION__FORWARDING__MAX_ANSWER_BODY: "64 KiB"
       ANDROMEDA__SNAPSHOT__PREPARATION__PAGE_SIZE: "2"
 
   runner:

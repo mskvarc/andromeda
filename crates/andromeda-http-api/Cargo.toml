@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 andromeda-component-report.workspace = true
+andromeda-federation.workspace = true
 andromeda-http-component-report.workspace = true
 andromeda-http-context-registry.workspace = true
 andromeda-http-entity.workspace = true
@@ -41,6 +42,7 @@ typed-builder = "0.24.1"
 andromeda-architecture-checks.workspace = true
 andromeda-configuration.workspace = true
 andromeda-extensions.workspace = true
+andromeda-federation = { workspace = true, features = ["test-support"] }
 andromeda-health.workspace = true
 andromeda-ngsi-ld-lexicon.workspace = true
 andromeda-telemetry.workspace = true

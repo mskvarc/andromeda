@@ -19,6 +19,7 @@ use crate::{
     term_scope::TermScope,
     typed_expansion::TypedExpansion,
     typed_walk::{entity_node, instance::expanded, patch_node},
+    value_count::CountSpan,
     written_member::WrittenMember,
 };
 use andromeda_jsonld::engine::expansion_context::ExpansionContext;
@@ -72,7 +73,7 @@ impl<'c> TypedExpander<'c> {
     /// expanded pass the limit the expander is bounded by.
     pub fn entity<M: WrittenMember>(&self, entity: &Entity<M>, normalization: Normalization) -> Result<TypedExpansion<EntityDocument>, ExpansionError> {
         prefixed_names::entity(self.context, entity)?;
-        self.document(|scope| entity_node(scope, entity, normalization), entity_document)
+        self.document(CountSpan::Document, |scope| entity_node(scope, entity, normalization), entity_document)
     }
 
     /// Expand an entity fragment the transport decoded into the typed compact
@@ -87,7 +88,7 @@ impl<'c> TypedExpander<'c> {
         normalization: Normalization,
     ) -> Result<TypedExpansion<EntityDocument>, ExpansionError> {
         prefixed_names::patch(self.context, patch)?;
-        self.document(|scope| patch_node(scope, patch, normalization), entity_document)
+        self.document(CountSpan::Document, |scope| patch_node(scope, patch, normalization), entity_document)
     }
 
     /// Expand the Temporal Evolution of an entity, which a peer answered with
@@ -95,12 +96,17 @@ impl<'c> TypedExpander<'c> {
     /// attribute `scope`, `system_times` being the entity's own clause 4.8
     /// times.
     ///
+    /// The history grows with every instance recorded, so the value limit the
+    /// expander is bounded by holds for each instance on its own.
+    ///
     /// # Errors
     ///
     /// Returns the [`EntityRefusal`] of an expanded document that is not a
-    /// write, and the value refusal of [`TypedExpander::entity`].
+    /// write, and the value refusal of [`TypedExpander::entity`] once the
+    /// values of one instance pass the limit.
     pub fn temporal(&self, entity: &Entity<AttributeValue>, system_times: EntitySystemTimes) -> Result<TypedExpansion<TemporalDocument>, ExpansionError> {
         self.document(
+            CountSpan::Instance,
             |scope| entity_node(scope, entity, Normalization::Entity),
             |node| temporal_document(node, system_times),
         )
@@ -119,31 +125,34 @@ impl<'c> TypedExpander<'c> {
     pub fn attribute<M: WrittenMember>(&self, attribute: &AttributeName, member: &M) -> Result<TypedExpansion<AttributeFragment>, ExpansionError> {
         prefixed_names::attribute(self.context, attribute, member)?;
         self.walk(
+            CountSpan::Document,
             |scope| expanded(member, scope, attribute.as_str())?.ok_or(Decline::MalformedJsonLd),
             |(name, items)| attribute_fragment(name.as_str(), items),
         )
     }
 
-    /// Walk a document with `walk` and assemble what it expanded to with
-    /// `assemble`.
+    /// Walk a document with `walk`, the values of each `span` counted
+    /// together, and assemble what it expanded to with `assemble`.
     fn document<T>(
         self,
+        span: CountSpan,
         walk: impl FnOnce(&TermScope<'_>) -> Result<Expanded, Decline>,
         assemble: impl FnOnce(Option<ExpandedNode>) -> Result<T, EntityRefusal>,
     ) -> Result<TypedExpansion<T>, ExpansionError> {
-        self.walk(|scope| walk(scope).and_then(entity_node_of), assemble)
+        self.walk(span, |scope| walk(scope).and_then(entity_node_of), assemble)
     }
 
-    /// Walk a request with `walk`, its values counted against the limit the
-    /// expander is bounded by, and assemble what it expanded to with
-    /// `assemble`.
+    /// Walk a request with `walk`, the values of each `span` counted against
+    /// the limit the expander is bounded by, and assemble what it expanded to
+    /// with `assemble`.
     fn walk<W, T>(
         self,
+        span: CountSpan,
         walk: impl FnOnce(&TermScope<'_>) -> Result<W, Decline>,
         assemble: impl FnOnce(W) -> Result<T, EntityRefusal>,
     ) -> Result<TypedExpansion<T>, ExpansionError> {
         let tally = self.value_limit.map(ValueTally::new);
-        let walked = TermScope::root(self.context).and_then(|scope| walk(&scope.counting_into(tally.as_ref())));
+        let walked = TermScope::root(self.context).and_then(|scope| walk(&scope.counting_into(tally.as_ref(), span)));
         match (walked, self.value_limit) {
             (Ok(walked), _) => Ok(TypedExpansion::Expanded(assemble(walked)?)),
             // Clause 6.3.2: the census of the document would refuse it, so it

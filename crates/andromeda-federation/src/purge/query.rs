@@ -24,6 +24,7 @@ use crate::{
     entity_read::query_read,
     forwarded_query::ForwardedQuery,
     not_found_answer::{MissingResource, NotFoundAnswer},
+    operation_answers::hold_on,
     outcome::{ForwardGetOutcome, ForwardedWriteOutcome, TransportFailure},
     provision_purge::ForwardPurgeRequest,
     purge::{obstacle::PurgeObstacle, source_purge::SourcePurge},
@@ -38,14 +39,14 @@ use andromeda_entity_map::contribution::AnswerExtent;
 use andromeda_fan_out::bounded::fan_out_ordered;
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_jsonld::context_spec::ContextSpec;
-use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
 use andromeda_ngsi_ld_lexicon::{entity_type_name::EntityTypeName, identifier::Identifier};
 use andromeda_ngsi_ld_model::{
     received::{ContextualEntity, ReceivedElement, ReceivedEntities},
     registration::ContextSourceRegistration,
 };
+use andromeda_outbound_http::response_body::ResponseHold;
 use futures::StreamExt;
-use std::sync::Arc;
+use std::{mem, sync::Arc};
 use thiserror::Error;
 use tracing::debug;
 
@@ -91,6 +92,9 @@ struct AnsweredEntities {
     warnings: Vec<NgsiLdWarning>,
     /// What the query came to where it got no answer that says which entities match.
     failure: Option<ForwardedWriteOutcome>,
+    /// The room the entities take, as the text they are held in, in the budget of
+    /// answers.
+    held: Vec<ResponseHold>,
 }
 
 impl AnsweredEntities {
@@ -171,6 +175,7 @@ impl WalkedAnswer for AnsweredEntities {
                 entities,
                 naming: Some(response.naming),
                 source_warnings: response.warnings,
+                held: vec![response.body.hold()],
                 ..AnsweredEntities::default()
             }),
             sent,
@@ -194,6 +199,7 @@ impl WalkedAnswer for AnsweredEntities {
         self.source_warnings.extend(page.source_warnings);
         self.warnings.extend(page.warnings);
         self.failure = self.failure.take().or(page.failure);
+        self.held.extend(page.held);
     }
 }
 
@@ -347,6 +353,7 @@ impl FederationService {
         for read in query_read(registration, query.query, query.binding) {
             let walked = self.walk_source::<AnsweredEntities>(registration, read, conditions, &budget).await;
             let mut told = walked.map_err(PurgeQueryFailure::TooLarge)?.entry.unwrap_or_default();
+            hold_on(mem::take(&mut told.held));
             if told.extent()? == AnswerExtent::InPart {
                 answer.extent = AnswerExtent::InPart;
             }
@@ -361,7 +368,7 @@ impl FederationService {
     /// The entities of `answered`, each with the types it carries.
     async fn with_their_types(&self, answered: AnsweredEntities) -> Vec<(Identifier, Vec<EntityTypeName>)> {
         let naming = answered.naming.unwrap_or_default();
-        let expansion = match EntityExpansion::prepare(&self.engine, &naming).await {
+        let expansion = match self.answer_expansion(&naming).await {
             Ok(expansion) => Some(expansion),
             Err(error) => {
                 debug!(%error, "the types of the entities a context source answered with can't be read");

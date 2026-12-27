@@ -127,11 +127,12 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::{identifier::Identifier, uri::Uri};
     use andromeda_ngsi_ld_problem_details::{batch_operation::BatchErrorKind, error_type::NgsiLdErrorType, problem_detail::ProblemClassification};
+    use axum::body::Bytes;
     use sonic_rs::json;
-    use std::{error::Error, sync::Arc, time::Duration};
+    use std::{error::Error, time::Duration};
 
     fn text(body: &sonic_rs::Value) -> AnswerBody {
-        AnswerBody::Text(Arc::from(body.to_string()))
+        AnswerBody::Text(Bytes::from(body.to_string()).into())
     }
 
     fn uri(raw: &str) -> Identifier {

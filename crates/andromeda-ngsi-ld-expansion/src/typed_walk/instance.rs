@@ -59,7 +59,7 @@ fn attribute_expanded(member: &AttributeValue, scope: &TermScope<'_>, key: &str)
     };
     let mut items = Vec::with_capacity(instances.len());
     for instance in instances {
-        items.extend(instance_items(scope, key, instance)?);
+        items.extend(instance_items(&scope.at_instance(), key, instance)?);
     }
     Ok(Some((name, expanded_member(scope, key, items, written)?)))
 }
@@ -89,6 +89,15 @@ pub(crate) fn add_member<M: WrittenMember>(node: &mut NodeBuilder, scope: &TermS
         node.add_expanded(name, items);
     }
     Ok(())
+}
+
+/// Expand one instance written under `key` in `parent`, for its values to be
+/// counted; one under a key expansion drops holds none.
+pub(crate) fn count_instance(parent: &TermScope<'_>, key: &str, instance: &Attribute) -> Result<(), Decline> {
+    match member_name(parent, key)? {
+        Some(_name) => instance_items(parent, key, instance).map(|_items| ()),
+        None => Ok(()),
+    }
 }
 
 /// Expand one instance written under `key` in `parent`.

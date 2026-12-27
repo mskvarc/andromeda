@@ -5,13 +5,14 @@
 use crate::{
     FederationService,
     forwarded_query::client_query::ClientQuery,
+    operation_answers::hold_on,
     outcome::{ForwardReadOutcome, ForwardedTemporalEntities},
     partial_page::says_where_it_stops,
     received_temporal_answer::ReceivedTemporalAnswer,
     source_answer_failure::SourceAnswerFailure,
     temporal_answer_reading::ReadTemporalEntity,
 };
-use andromeda_jsonld::context_spec::ContextSpec;
+use andromeda_jsonld::{context_spec::ContextSpec, engine::expansion_context::ExpansionContext};
 use andromeda_ngsi_ld_compaction::name_compaction::NameCompaction;
 use andromeda_ngsi_ld_expansion::entity_expansion::EntityExpansion;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
@@ -20,6 +21,7 @@ use andromeda_ngsi_ld_model::{
     temporal::{aggregated_entity::AggregatedTemporalEntity, temporal_body::TemporalBody, temporal_document::MergeMode, temporal_history::TemporalHistory},
 };
 use indexmap::{IndexMap, map::Entry};
+use std::sync::Arc;
 use tracing::warn;
 
 impl FederationService {
@@ -36,6 +38,12 @@ impl FederationService {
             read.push(self.answered_histories(answer, context, query).await);
         }
         ForwardReadOutcome { results: read, sources }
+    }
+
+    /// The expansion under `written_in` of the history a source answers, each
+    /// instance held to the values an entity may hold (clause 6.3.2).
+    fn history_expansion(&self, written_in: Arc<ExpansionContext>) -> EntityExpansion<'_> {
+        EntityExpansion::from_context(&self.engine, written_in).bounded_as_received(self.received_entity_values())
     }
 
     /// Read one source's entities into the model, the entities left out on
@@ -58,13 +66,14 @@ impl FederationService {
             partial_pages,
             late: _,
             filtering: _,
+            held,
         } = answer;
         let source = registration_id.as_ref().map_or_default(ToString::to_string);
         let mut gathered: IndexMap<Identifier, TemporalHistory> = IndexMap::with_capacity(entities.len());
         let mut client_names: Option<NameCompaction> = None;
         for ReadTemporalEntity { id, context: written_in, body } in entities {
             let history = match body {
-                TemporalBody::Evolution(entity) => match EntityExpansion::from_context(&self.engine, written_in).temporal(entity).await {
+                TemporalBody::Evolution(entity) => match self.history_expansion(written_in).temporal(entity).await {
                     Ok(mut document) => {
                         document.settle_versions(timeproperty);
                         TemporalHistory::Instances(document)
@@ -97,13 +106,14 @@ impl FederationService {
                 }
             };
             match history.id().cloned().map(|id| gathered.entry(id)) {
-                Some(Entry::Occupied(mut held)) => held.get_mut().merge(history, MergeMode::SameHolder, timeproperty),
+                Some(Entry::Occupied(mut known)) => known.get_mut().merge(history, MergeMode::SameHolder, timeproperty),
                 Some(Entry::Vacant(vacant)) => {
                     vacant.insert(history);
                 }
                 None => {}
             }
         }
+        hold_on(held);
         warnings.extend(registration_id.as_ref().and_then(|registration| dropped.warning(registration)));
         let mut entities: Vec<TemporalHistory> = gathered.into_values().collect();
         if !says_where_it_stops(&partial_pages) {

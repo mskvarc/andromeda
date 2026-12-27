@@ -123,7 +123,7 @@ impl SubscriptionForwardingService {
                     continue;
                 }
             };
-            let part = match read_notified(&self.engine, reading.inbound, contextual).await {
+            let part = match read_notified(&self.engine, reading.inbound, contextual, self.federation.received_entity_values()).await {
                 Ok(part) => part,
                 Err(refusal) => {
                     warn!(subscription = %local, %refusal, "inbound notification carried an entity that does not read");
@@ -241,7 +241,7 @@ impl SubscriptionForwardingService {
         // is written under the local context.
         let local_context = ContextSpec::for_subscription_context(subscription.delivery.jsonld_context.as_ref());
         let inbound = match EntityExpansion::prepare(&self.engine, context).await {
-            Ok(inbound) => inbound,
+            Ok(inbound) => inbound.bounded_as_received(self.federation.received_entity_values()),
             Err(error) => {
                 warn!(subscription = %local, %error, "inbound notification names a context its entities cannot be read under");
                 return Ok(());

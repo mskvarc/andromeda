@@ -104,6 +104,7 @@ thiserror = "2.0.24"
 
 [dev-dependencies]
 andromeda-architecture-checks.workspace = true
+andromeda-federation = { workspace = true, features = ["test-support"] }
 andromeda-server-tls = { workspace = true, features = ["test-identity"] }
 andromeda-subscription = { workspace = true, features = ["test-support"] }
 andromeda-tenancy = { workspace = true, features = ["resident-tenancy"] }

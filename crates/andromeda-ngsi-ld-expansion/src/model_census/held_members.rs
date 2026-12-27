@@ -31,6 +31,7 @@ use crate::{
     model_census::{ModelCensus, count_written, refusal, written_census},
     term_scope::TermScope,
     typed_walk::{instance::add_json, member_census},
+    value_count::CountSpan,
     written_member::WrittenMember,
 };
 use andromeda_json_literal::piece::JsonPiece;
@@ -149,7 +150,7 @@ impl ModelCensus<'_> {
             |tally| {
                 add_json(
                     &mut NodeBuilder::default(),
-                    &scope.counting_into(Some(tally)).in_value(),
+                    &scope.counting_into(Some(tally), CountSpan::Document).in_value(),
                     member.key().as_str(),
                     member.value().piece(),
                 )

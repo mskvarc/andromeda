@@ -86,6 +86,8 @@ mod prefixed_name_tests;
 #[cfg(test)]
 mod received_held_member_tests;
 #[cfg(test)]
+mod received_value_limit_tests;
+#[cfg(test)]
 mod redefined_member_refusal_tests;
 #[cfg(test)]
 mod reserved_name_tests;

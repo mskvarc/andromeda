@@ -177,10 +177,12 @@ impl FederationService {
             }
         }
         gathered.entities.clear();
+        gathered.held.clear();
         gathered.partial_pages.clear();
         gathered.filtering = InstanceFiltering::LeftToTheReader;
         for read in whole {
             gathered.entities.extend(read.entities);
+            gathered.held.extend(read.held);
             gathered.warnings.extend(read.warnings);
             gathered.dropped.absorb(read.dropped);
             gathered.partial_pages.extend(read.partial_pages);
@@ -269,6 +271,7 @@ impl FederationService {
             progress.bring(page.axis_instants(timeproperty).filter(|instant| pass.reads_on_to(*instant)).count());
             resumed = Some(pass);
             gathered.entities.extend(page.entities);
+            gathered.held.extend(page.held);
             gathered.warnings.extend(page.warnings);
             gathered.dropped.absorb(page.dropped);
             gathered.partial_pages.extend(page.partial_pages);

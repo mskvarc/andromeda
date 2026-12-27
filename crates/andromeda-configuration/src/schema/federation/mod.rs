@@ -7,7 +7,10 @@ pub mod forwarding;
 pub mod identity;
 pub mod query;
 
-use crate::schema::federation::{cooldown::CooldownConfig, forwarding::ForwardingConfig, identity::IdentityConfig, query::FederatedQueryConfig};
+use crate::{
+    human_byte_size::HumanByteSize,
+    schema::federation::{cooldown::CooldownConfig, forwarding::ForwardingConfig, identity::IdentityConfig, query::FederatedQueryConfig},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::num::NonZeroUsize;
@@ -22,12 +25,19 @@ pub struct ResponseCacheConfig {
         description = "The most forwarded `GET /entities` and `GET /entities/{id}` answers each tenant's cache holds, for registrations that set `management.cacheDuration`. An answer served from the cache carries a `110` warning."
     )]
     pub max_entries: NonZeroUsize,
+    /// The most bytes of responses one tenant's cache holds, in human-readable
+    /// form (`"256 MiB"`).
+    #[schemars(
+        description = "The most bytes of answers each tenant's cache holds. A cache that has no room for an answer, by this or by `federation.response_cache.max_entries`, keeps none until one it holds expires, and the context source is asked again meanwhile."
+    )]
+    pub max_size: HumanByteSize,
 }
 
 impl Default for ResponseCacheConfig {
     fn default() -> ResponseCacheConfig {
         ResponseCacheConfig {
             max_entries: NonZeroUsize::MIN.saturating_add(1023),
+            max_size: HumanByteSize::mib(256),
         }
     }
 }

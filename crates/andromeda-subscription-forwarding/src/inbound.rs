@@ -211,7 +211,12 @@ fn notification_data(data: JsonPiece<'_>) -> Result<InboundData, InboundError> {
 mod tests {
     use crate::inbound::{Inbound, InboundData, InboundError};
     use andromeda_ngsi_ld_model::{notification::CsrTriggerReason, received::ReceivedElement};
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::compact_node::context_reading::ContextReading;
+    use std::num::NonZeroUsize;
+
+    /// A limit no test entity reaches.
+    const ANY_VALUES: JsonValueLimit = JsonValueLimit::new(NonZeroUsize::MAX);
 
     const ENVELOPE: &str = r#""id":"urn:ngsi-ld:Notification:1","subscriptionId":"urn:ngsi-ld:Subscription:1","notifiedAt":"2024-06-15T12:30:00Z""#;
     const VEHICLE: &str = r#"{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","speed":{"type":"Property","value":1.10}}"#;
@@ -261,7 +266,7 @@ mod tests {
             .0
             .iter()
             .map(|element| match element {
-                ReceivedElement::Read(contextual) => contextual.entity(ContextReading::keyword_spellings()).is_ok(),
+                ReceivedElement::Read(contextual) => contextual.entity(ContextReading::keyword_spellings(), ANY_VALUES).is_ok(),
                 ReceivedElement::Refused(_) => false,
             })
             .collect();
@@ -340,7 +345,7 @@ mod tests {
         let [ReceivedElement::Read(contextual)] = entities.0.as_slice() else {
             panic!("one entity");
         };
-        let entity = contextual.entity(ContextReading::keyword_spellings()).expect("the entity reads");
+        let entity = contextual.entity(ContextReading::keyword_spellings(), ANY_VALUES).expect("the entity reads");
         let written = sonic_rs::to_string(&entity).expect("writes");
         assert!(written.contains("1.1"), "{written}");
     }

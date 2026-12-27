@@ -13,6 +13,7 @@
 //! held than the slowest of them is behind.
 
 use crate::{
+    answer_limits::AnswerContent,
     forwarding_client::ForwardingClient,
     request_identity::RequestIdentity,
     source_exchange::{Exchanged, exchange},
@@ -142,7 +143,7 @@ impl AnswerReader {
         let identity = RequestIdentity::of(&request);
         let start = || {
             let client = client.clone(); // clone: the exchange outlives the registration that started it
-            async move { exchange(&client, request).await }.boxed().shared()
+            async move { exchange(&client, request, AnswerContent::Data).await }.boxed().shared()
         };
         let joined = self.answers.reading().joined(self.reader, identity, start);
         joined.await
@@ -162,10 +163,11 @@ mod tests {
         shared_answers::{Reading, SharedExchange},
         source_exchange::SentResponse,
     };
+    use andromeda_outbound_http::response_body::ResponseBody;
     use futures::{FutureExt, future::ready};
     use pretty_assertions::assert_eq;
     use reqwest::{Client, StatusCode};
-    use std::{cell::Cell, collections::HashMap, sync::Arc};
+    use std::{cell::Cell, collections::HashMap};
 
     /// The request for page `number`.
     fn page(number: u32) -> RequestIdentity {
@@ -183,7 +185,7 @@ mod tests {
             entity_map: None,
             next_page: None,
             partial_page: None,
-            body: Arc::default(),
+            body: Ok(ResponseBody::default()),
         };
         ready(Ok(sent)).boxed().shared()
     }

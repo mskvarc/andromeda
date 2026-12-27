@@ -276,7 +276,7 @@ impl FederationService {
             Err(failure) => return ForwardedWriteOutcome::Transport(failure),
         };
 
-        let outcome = ForwardedWriteOutcome::of_sent(&registration.id, &sent);
+        let outcome = ForwardedWriteOutcome::of_sent(&registration.id, sent);
         match (naming, multi_status) {
             (Some(naming), _) => with_full_update_result_names(&self.engine, &naming, outcome).await,
             (None, MultiStatusBody::BatchResult) => with_batch_result(outcome),

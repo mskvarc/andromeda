@@ -181,6 +181,13 @@ impl ValueTally {
         Ok(())
     }
 
+    /// Forget what was counted, so the next part of a document is held to the
+    /// limit on its own.
+    pub fn restart(&self) {
+        self.counted.set(0);
+        self.exceeded.set(false);
+    }
+
     /// The values counted so far.
     #[must_use]
     pub const fn counted(&self) -> JsonValueCount {
@@ -334,6 +341,16 @@ mod tests {
         let tally = ValueTally::new(limit(5));
         pretty_assertions::assert_eq!(tally.admit(usize::MAX), Err(ValueLimitExceeded { limit: limit(5) }));
         pretty_assertions::assert_eq!(tally.admit(usize::MAX), Err(ValueLimitExceeded { limit: limit(5) }));
+    }
+
+    #[test]
+    fn a_restarted_tally_admits_as_many_values_again() {
+        let tally = ValueTally::new(limit(3));
+        pretty_assertions::assert_eq!(tally.admit(4), Err(ValueLimitExceeded { limit: limit(3) }));
+        tally.restart();
+        assert!(!tally.exceeded());
+        pretty_assertions::assert_eq!(tally.admit(3), Ok(()));
+        pretty_assertions::assert_eq!(tally.counted().get(), 3);
     }
 
     #[test]

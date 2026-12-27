@@ -1,6 +1,6 @@
 //! The clause 6.3.17 warnings of a forwarded read that failed or came back partial.
 
-use crate::outcome::TransportFailure;
+use crate::{answer_refusal::AnswerRefusal, outcome::TransportFailure};
 use andromeda_http_headers::ngsild_warning::{NgsiLdWarning, WarnCode};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use thiserror::Error;
@@ -35,6 +35,14 @@ pub(crate) enum SourceReadWarning<'a> {
         registration: &'a Identifier,
         /// Why no response arrived.
         failure: &'a TransportFailure,
+    },
+    /// The source answered, and its answer was not read.
+    #[error("the answer of context source {registration} was not read: {refusal}")]
+    AnswerRefused {
+        /// The registration that answered.
+        registration: &'a Identifier,
+        /// Why it was not read.
+        refusal: AnswerRefusal,
     },
     /// This broker could not build the request, so the source was never
     /// contacted. The cause is the broker's own and is logged, not reported.
@@ -78,6 +86,7 @@ impl SourceReadWarning<'_> {
         let code = match self {
             SourceReadWarning::ErrorStatus { .. } | SourceReadWarning::HopsNotServed { .. } => WarnCode::MiscellaneousPersistentWarning,
             SourceReadWarning::UnreadableContentRange { .. } => WarnCode::RevalidationFailed,
+            SourceReadWarning::AnswerRefused { refusal, .. } => refusal.warn_code(),
             SourceReadWarning::Transport { .. }
             | SourceReadWarning::Unprepared { .. }
             | SourceReadWarning::LoopDetected { .. }

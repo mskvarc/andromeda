@@ -1,7 +1,7 @@
 //! A fixed in-memory registration store, local-type resolver and geoquery terms for the forwarding tests. Registration matching reads candidates through [`RegistrationRouting::find_matching`], which answers the whole fixed list as the superset preselect it is allowed to be and records the specifications and the geoquery it was asked with, a read by identifier answers the fixed registration of that identifier as stored, expired or not, the committed change revision is the first one, and a listing of the active registrations answers the whole fixed list as its first page.
 
-use crate::{FederationService, local_entity_type::LocalEntityTypeResolver, local_source::LocalSource};
-use andromeda_configuration::schema::federation::FederationConfig;
+use crate::{FederationService, federation_settings::FederationSettings, local_entity_type::LocalEntityTypeResolver, local_source::LocalSource};
+use andromeda_configuration::schema::{federation::FederationConfig, request_limits::RequestLimitsConfig};
 use andromeda_context_space::context_target::ContextTarget;
 use andromeda_jsonld::engine::processor::JsonLdEngine;
 use andromeda_ngsi_ld_geometry::geometry_census::{GeometryCensusLimits, GeometryPositionLimit};
@@ -53,7 +53,7 @@ pub(crate) fn offline_service_over(store: Arc<FixedRegistrationStore>) -> Federa
             ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }
@@ -74,9 +74,14 @@ pub(crate) fn service_holding_entity_of(registrations: Vec<ContextSourceRegistra
             ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
+}
+
+/// The settings of a broker with `config` and the default request limits.
+pub(crate) fn settings(config: FederationConfig) -> FederationSettings {
+    FederationSettings::configured(config, &RequestLimitsConfig::default()).expect("the settings hold")
 }
 
 /// Geoquery terms no test geometry reaches, refusing a `near` with both

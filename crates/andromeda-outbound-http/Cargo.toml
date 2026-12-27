@@ -14,13 +14,15 @@ workspace = true
 
 [dependencies]
 andromeda-configuration.workspace = true
+bytes = "1.12.2"
+derive_more = { version = "2.1.1", features = ["deref", "eq"] }
 headers = "0.4.2"
 hyper = { version = "1.13.1", features = ["client", "http1"] }
 ip_network = "0.4.1"
 moka = { version = "0.12.16", features = ["future"] }
 reqwest = "0.13.5"
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", features = ["net"] }
+tokio = { version = "1.55.0", features = ["net", "sync"] }
 url = "2.5.9"
 
 [dev-dependencies]

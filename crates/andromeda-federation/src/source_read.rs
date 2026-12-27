@@ -31,7 +31,7 @@ use andromeda_http_headers::{
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{query::body::Query, registration::ContextSourceRegistration};
-use tracing::debug;
+use tracing::{debug, warn};
 use typed_builder::TypedBuilder;
 use url::Url;
 
@@ -144,9 +144,13 @@ impl FederationService {
         // terms.
         let cache_key = cache_duration.map(|_| CacheKey::new(registration, &url, payload.link_context.as_ref()));
         if let Some(key) = &cache_key
-            && let Some(response) = self.cache.lookup(key)
+            && let Some(cached) = self.cache.lookup(key)
         {
-            return FederationService::name_context(ForwardGetOutcome::Success(response), inbound, &decision);
+            let reused = match self.client.answers.for_one_reader(&cached.body) {
+                Ok(body) => ForwardGetOutcome::Success(ForwardedResponse { body, ..cached }),
+                Err(refusal) => ForwardGetOutcome::Transport(TransportFailure::AnswerRefused(refusal)),
+            };
+            return FederationService::name_context(reused, inbound, &decision);
         }
         let unanswered = |failure| {
             ForwardGetOutcome::Transport(match silent {
@@ -253,11 +257,11 @@ impl FederationService {
 }
 
 /// Read a forwarded read response into its clause 6.3.17 outcome: a 404 that
-/// contributes nothing, an error status, a stale/relayed warning set, or the
-/// parsed entities. The GET and the POST batch-query bindings answer the same
-/// way (clause 5.7.2.4), so both interpret their response here. `answered` is
-/// the URL the request was sent to, which the source's `next` pointer resolves
-/// against (clause 6.3.10).
+/// contributes nothing, an error status, a stale/relayed warning set, a body
+/// that was not read, or the body its reader parses. The GET and the POST
+/// batch-query bindings answer the same way (clause 5.7.2.4), so both interpret
+/// their response here. `answered` is the URL the request was sent to, which the
+/// source's `next` pointer resolves against (clause 6.3.10).
 fn interpret_read_response(registration: &ContextSourceRegistration, answered: &Url, sent: SentResponse) -> ForwardGetOutcome {
     let registration_id = &registration.id;
     if sent.status == reqwest::StatusCode::NOT_FOUND {
@@ -291,8 +295,15 @@ fn interpret_read_response(registration: &ContextSourceRegistration, answered: &
 
     // The body is read by the answer's own reader, which says why a body that
     // is not what it expects is refused.
+    let body = match sent.body {
+        Ok(body) => body,
+        Err(refusal) => {
+            warn!(registration = %registration_id, %refusal, "a context source's answer was not read");
+            return ForwardGetOutcome::Transport(TransportFailure::AnswerRefused(refusal));
+        }
+    };
     ForwardGetOutcome::Success(ForwardedResponse {
-        body: sent.body,
+        body,
         naming: Box::new(ContextSpec::none()),
         warnings,
         entity_map: sent.entity_map,

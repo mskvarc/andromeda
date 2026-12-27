@@ -22,7 +22,7 @@ use andromeda_configuration::{
         entity::EntityConfig,
         expiry::ExpiryConfig,
         extensions::ExtensionsConfig,
-        federation::FederationConfig,
+        federation::forwarding::ForwardingConfigError,
         jsonld::JsonLdConfig,
         link_field_layout::LinkFieldLayout,
         notifications::NotificationsConfig,
@@ -34,6 +34,7 @@ use andromeda_configuration::{
     },
 };
 use andromeda_delivery::mqtt::pool::MqttTransportPool;
+use andromeda_federation::federation_settings::FederationSettings;
 use andromeda_ngsi_ld_lexicon::{context_source_alias::ContextSourceAlias, tenant_database_name::TenantDatabaseName};
 use andromeda_postgresql_context_store::database_defaults::DatabaseDefaults;
 use andromeda_postgresql_pool::database_url::DatabaseUrl;
@@ -123,8 +124,9 @@ struct TenantFactoryConfig {
     expiry: ExpiryConfig,
     /// Entity batches, their side effects, and the spatial index.
     entity: EntityConfig,
-    /// Forwarding to Context Sources and this broker's identity.
-    federation: FederationConfig,
+    /// Forwarding to Context Sources, and the budget of their answers every
+    /// tenant shares.
+    federation: FederationSettings,
     /// How a tenant's `@context` documents are resolved.
     jsonld: JsonLdConfig,
     /// How a tenant's notifications are delivered.
@@ -156,14 +158,19 @@ struct TenantFactoryConfig {
 
 impl TenantFactoryConfig {
     /// The sections a tenant is built from, beside the alias in effect.
-    fn new(config: &BrokerConfig, source_alias: ContextSourceAlias) -> TenantFactoryConfig {
-        TenantFactoryConfig {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ForwardingConfigError`] for an answer size past the platform's
+    /// address width, which configuration loading refuses.
+    fn new(config: &BrokerConfig, source_alias: ContextSourceAlias) -> Result<TenantFactoryConfig, ForwardingConfigError> {
+        Ok(TenantFactoryConfig {
             database: config.database.clone(),
             database_defaults: database_defaults(config),
             request_limits: config.request_limits,
             expiry: config.expiry,
             entity: config.entity.clone(),
-            federation: config.federation.clone(),
+            federation: FederationSettings::configured(config.federation.clone(), &config.request_limits)?,
             jsonld: config.jsonld.clone(),
             notifications: config.notifications.clone(),
             snapshot: config.snapshot,
@@ -175,12 +182,16 @@ impl TenantFactoryConfig {
             public_url: config.server.public_url.clone(),
             placement_terms: placement_terms(&config.server, &config.federation.query),
             source_alias,
-        }
+        })
     }
 }
 
 impl BrokerTenantFactory {
     /// A factory over the broker's configuration.
+    ///
+    /// # Errors
+    ///
+    /// As the settings each tenant is built from are refused.
     pub(super) fn new(
         config: &BrokerConfig,
         source_alias: ContextSourceAlias,
@@ -189,16 +200,16 @@ impl BrokerTenantFactory {
         process_tasks: TaskSupervisor,
         subscription_router: Arc<dyn ForwardedSubscriptionRouter>,
         open_record: Arc<TenantOpenRecord>,
-    ) -> BrokerTenantFactory {
-        BrokerTenantFactory {
-            config: Arc::new(TenantFactoryConfig::new(config, source_alias)),
+    ) -> Result<BrokerTenantFactory, ForwardingConfigError> {
+        Ok(BrokerTenantFactory {
+            config: Arc::new(TenantFactoryConfig::new(config, source_alias)?),
             request_url,
             direct_url,
             default_mqtt_pool: OnceLock::new(),
             process_tasks,
             subscription_router,
             open_record,
-        }
+        })
     }
 
     /// The MQTT pool of the default tenant's runtime, once it has been built.

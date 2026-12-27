@@ -28,15 +28,26 @@ use andromeda_json_literal::{
     piece::{JsonKind, JsonPiece},
     raw_json::RawJson,
 };
+use andromeda_ngsi_ld_geometry::geometry_census::GeometryPositionLimit;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_number::json_value::{
     json_error_text::JsonErrorText,
     text_admission::{JsonTextRefusal, admit_json_text},
+    value_census::JsonValueLimit,
 };
-use andromeda_ngsi_ld_representation::compact_node::{CompactNode, context_reading::ContextReading};
+use andromeda_ngsi_ld_representation::{
+    compact_node::{CompactNode, bounded_piece::BoundedPiece, context_reading::ContextReading},
+    payload_budget::PayloadBudgetExceeded,
+    value_budget::ValueBudget,
+};
 use andromeda_ngsi_ld_vocabulary::keyword;
 use serde::de::DeserializeOwned;
+use std::num::NonZeroUsize;
 use thiserror::Error;
+
+/// The position limit a received geometry is read under, which none reaches: the
+/// limit on the values of a whole answer or notification bounds it already.
+const ANY_GEOMETRY: GeometryPositionLimit = GeometryPositionLimit::new(NonZeroUsize::MAX);
 
 /// One element of a received array, decoded on its own.
 #[derive(Debug)]
@@ -79,6 +90,9 @@ pub enum ElementRefusalReason {
     /// (clause 4.3.6.8), and a peer's data is judged as a client's is.
     #[error(transparent)]
     Inadmissible(JsonTextRefusal),
+    /// The entity holds more JSON values than one entity may.
+    #[error(transparent)]
+    OverBudget(PayloadBudgetExceeded),
 }
 
 /// Why a received document is not read at all.
@@ -112,14 +126,25 @@ pub struct ContextualEntity {
 
 impl ContextualEntity {
     /// The entity, read as `reading` reads a node written under its context,
-    /// its `@context` member not among its members.
+    /// its `@context` member not among its members. The members that grow
+    /// without bound are read no further than `values` JSON values, and so are those
+    /// of each Linked Entity nested in it, so an entity over the limit costs what the
+    /// limit does (clause 6.3.2).
     ///
     /// # Errors
     ///
-    /// Returns the [`ElementRefusal`] of an entity the model cannot hold,
-    /// naming the element and the `id` it names, located in the entity.
-    pub fn entity(&self, reading: ContextReading<'_>) -> Result<Entity, Box<ElementRefusal>> {
-        Entity::from_node(reading.read(self.written.piece())).map_err(|error| self.refusal(error))
+    /// Returns the [`ElementRefusal`] of an entity the model cannot hold, located
+    /// in the entity, and of one certain to hold more than `values` values, each
+    /// naming the element and the `id` it names.
+    pub fn entity(&self, reading: ContextReading<'_>, values: JsonValueLimit) -> Result<Entity, Box<ElementRefusal>> {
+        let budget = ValueBudget::new(values);
+        let bounded = BoundedPiece::new(self.written.piece(), ANY_GEOMETRY, &budget);
+        let entity =
+            Entity::from_node(reading.read(bounded)).map_err(|NodeReadError::Refused(refusal)| self.refused(ElementRefusalReason::Refused(refusal)))?;
+        if budget.is_exceeded() {
+            return Err(self.refused(ElementRefusalReason::OverBudget(PayloadBudgetExceeded::EntityJsonValues { limit: values })));
+        }
+        Ok(entity)
     }
 
     /// The Temporal Evolution, the instances of its attributes or the
@@ -132,18 +157,17 @@ impl ContextualEntity {
     /// Returns the [`ElementRefusal`] of an evolution the model cannot hold,
     /// naming the element and the `id` it names, located in the evolution.
     pub fn temporal(&self, reading: ContextReading<'_>, asked: EvolutionShape) -> Result<TemporalBody, Box<ElementRefusal>> {
-        TemporalBody::from_node(reading.read(self.written.piece()), asked).map_err(|error| self.refusal(error))
+        TemporalBody::from_node(reading.read(self.written.piece()), asked)
+            .map_err(|NodeReadError::Refused(refusal)| self.refused(ElementRefusalReason::Refused(refusal)))
     }
 
-    /// The refusal of the element as what `error` says it could not be read as.
-    fn refusal(&self, error: NodeReadError) -> Box<ElementRefusal> {
-        match error {
-            NodeReadError::Refused(refusal) => Box::new(ElementRefusal {
-                index: self.index,
-                id: self.id.clone(), // clone: the refusal outlives the entity it names
-                reason: ElementRefusalReason::Refused(refusal),
-            }),
-        }
+    /// The refusal of the element for `reason`.
+    fn refused(&self, reason: ElementRefusalReason) -> Box<ElementRefusal> {
+        Box::new(ElementRefusal {
+            index: self.index,
+            id: self.id.clone(), // clone: the refusal outlives the entity it names
+            reason,
+        })
     }
 }
 
@@ -296,11 +320,17 @@ mod tests {
         received::{ContextualEntity, ElementRefusalReason, ReceivedDocumentError, ReceivedElement, ReceivedEntities},
         temporal::temporal_body::{EvolutionShape, TemporalBody},
     };
+    use andromeda_ngsi_ld_number::json_value::value_census::JsonValueLimit;
     use andromeda_ngsi_ld_representation::{
         compact_node::context_reading::ContextReading,
         container_terms::{ContainerTerms, TermContainer},
         core_term_aliases::CoreTermAliases,
+        payload_budget::PayloadBudgetExceeded,
     };
+    use std::num::NonZeroUsize;
+
+    /// A limit no test entity reaches.
+    const ANY_VALUES: JsonValueLimit = JsonValueLimit::new(NonZeroUsize::MAX);
 
     fn read(text: &str) -> Vec<ReceivedElement<ContextualEntity>> {
         ReceivedEntities::from_slice(text.as_bytes()).expect("a document of entities").0
@@ -313,7 +343,7 @@ mod tests {
             .iter()
             .map(|element| match element {
                 ReceivedElement::Read(contextual) => contextual
-                    .entity(ContextReading::keyword_spellings())
+                    .entity(ContextReading::keyword_spellings(), ANY_VALUES)
                     .map(|entity| entity.id.to_string())
                     .map_err(|refusal| refusal.to_string()),
                 ReceivedElement::Refused(refusal) => Err(refusal.to_string()),
@@ -360,7 +390,7 @@ mod tests {
             panic!("one entity is held: {elements:?}");
         };
         pretty_assertions::assert_eq!(contextual.id.as_ref().map(ToString::to_string), Some("urn:ngsi-ld:Vehicle:9".to_owned()));
-        let entity = contextual.entity(ContextReading::keyword_spellings()).expect("the entity reads");
+        let entity = contextual.entity(ContextReading::keyword_spellings(), ANY_VALUES).expect("the entity reads");
         assert!(entity.attrs.contains_key("speed"), "{entity:?}");
     }
 
@@ -376,8 +406,61 @@ mod tests {
             panic!("one entity is read: {elements:?}");
         };
         pretty_assertions::assert_eq!(contextual.context.as_ref().map(ToString::to_string), Some(r#""https://x/c.jsonld""#.to_owned()));
-        let entity = contextual.entity(ContextReading::keyword_spellings()).expect("the entity reads");
+        let entity = contextual.entity(ContextReading::keyword_spellings(), ANY_VALUES).expect("the entity reads");
         assert!(entity.attrs.is_empty(), "@context is no attribute");
+    }
+
+    /// Clause 6.3.2: an entity is read no further than a client's would be, and
+    /// refused alone, naming it.
+    #[test]
+    fn an_entity_of_more_values_than_one_may_hold_is_refused_naming_it() {
+        let limit = JsonValueLimit::new(NonZeroUsize::new(50).expect("a positive limit"));
+        let related = |targets: usize| {
+            let objects: Vec<String> = (0..targets).map(|target| format!(r#""urn:ngsi-ld:Room:{target}""#)).collect();
+            format!(
+                r#"{{"id":"urn:ngsi-ld:Vehicle:1","type":"Vehicle","seen":{{"type":"Relationship","object":[{}]}}}}"#,
+                objects.join(",")
+            )
+        };
+        let elements = read(&format!("[{},{}]", related(40), related(60)));
+        let [ReceivedElement::Read(within), ReceivedElement::Read(past)] = elements.as_slice() else {
+            panic!("both entities are held: {elements:?}");
+        };
+        assert!(within.entity(ContextReading::keyword_spellings(), limit).is_ok());
+        let refusal = past.entity(ContextReading::keyword_spellings(), limit).expect_err("60 values pass 50");
+        pretty_assertions::assert_eq!(refusal.index, 1);
+        pretty_assertions::assert_eq!(refusal.id.as_ref().map(ToString::to_string), Some("urn:ngsi-ld:Vehicle:1".to_owned()));
+        assert!(
+            matches!(refusal.reason, ElementRefusalReason::OverBudget(PayloadBudgetExceeded::EntityJsonValues { limit: passed }) if passed == limit),
+            "{refusal}"
+        );
+    }
+
+    /// Clause 4.5.23: the Linked Entities `join` nests are entities of their own,
+    /// so together they may hold more than one of them, and one past the limit
+    /// refuses the entity it is nested in.
+    #[test]
+    fn each_linked_entity_nested_in_an_entity_is_held_to_the_limit_on_its_own() {
+        let limit = JsonValueLimit::new(NonZeroUsize::new(20).expect("a positive limit"));
+        let read_with = |attributes: usize| {
+            let linked = |number: usize| {
+                let members: Vec<String> = (0..attributes).map(|name| format!(r#","a{name}":{{"type":"Property","value":1}}"#)).collect();
+                let members = members.concat();
+                format!(r#"{{"id":"urn:ngsi-ld:Room:{number}","type":"Room"{members}}}"#)
+            };
+            let rooms = (0..9).map(linked).collect::<Vec<_>>().join(",");
+            let building = format!(
+                r#"{{"id":"urn:ngsi-ld:Building:1","type":"Building","rooms":{{"type":"ListRelationship","objectList":[{{"object":"urn:ngsi-ld:Room:0"}}],"entityList":[{rooms}]}}}}"#
+            );
+            let elements = read(&building);
+            let [ReceivedElement::Read(contextual)] = elements.as_slice() else {
+                panic!("the entity is held as written");
+            };
+            contextual.entity(ContextReading::keyword_spellings(), limit).map_err(|refusal| refusal.reason)
+        };
+        assert!(read_with(2).is_ok());
+        let refused = read_with(9);
+        assert!(matches!(refused, Err(ElementRefusalReason::OverBudget(_))), "{refused:?}");
     }
 
     /// A member the model cannot hold refuses the entity, naming the element,
@@ -425,7 +508,7 @@ mod tests {
         let [ReceivedElement::Read(contextual)] = elements.as_slice() else {
             panic!("one entity is read");
         };
-        let entity = contextual.entity(ContextReading::keyword_spellings()).expect("the entity reads");
+        let entity = contextual.entity(ContextReading::keyword_spellings(), ANY_VALUES).expect("the entity reads");
         let written = sonic_rs::to_string(&entity).expect("the entity writes");
         assert!(written.contains("1.1"), "{written}");
     }
@@ -583,7 +666,9 @@ mod tests {
         let mut containers = ContainerTerms::none();
         containers.contain("kind", TermContainer::Set);
         let contextual = held(r#"{"id":"urn:ngsi-ld:Vehicle:1","kind":["Vehicle"],"speed":{"kind":["Property"],"value":20}}"#);
-        let entity = contextual.entity(ContextReading::new(&aliases, &containers)).expect("the entity reads");
+        let entity = contextual
+            .entity(ContextReading::new(&aliases, &containers), ANY_VALUES)
+            .expect("the entity reads");
         assert!(entity.attrs.contains_key("speed"), "{entity:?}");
     }
 

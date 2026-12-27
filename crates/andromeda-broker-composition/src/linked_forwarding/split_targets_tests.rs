@@ -4,10 +4,13 @@
 use crate::linked_forwarding::{LinkedForwarding, split_targets::unread_for};
 use andromeda_configuration::{
     human_duration::HumanDuration,
-    schema::federation::{
-        FederationConfig,
-        forwarding::ForwardingConfig,
-        query::{FederatedQueryConfig, SplitEntitiesDefault},
+    schema::{
+        federation::{
+            FederationConfig,
+            forwarding::ForwardingConfig,
+            query::{FederatedQueryConfig, SplitEntitiesDefault},
+        },
+        request_limits::RequestLimitsConfig,
     },
 };
 use andromeda_context_space::context_target::ContextTarget;
@@ -23,6 +26,7 @@ use andromeda_entity::{
 use andromeda_federation::{
     FederationService,
     error::FederationError,
+    federation_settings::FederationSettings,
     local_entity_type::LocalEntityTypeResolver,
     local_source::LocalSource,
     query_forwarding_error::QueryForwardingError,
@@ -359,7 +363,7 @@ fn configured(registrations: Option<Vec<&Source>>, config: &FederationConfig) ->
             ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        config,
+        &FederationSettings::configured(config.clone(), &RequestLimitsConfig::default()).expect("the settings hold"),
     );
     LinkedForwarding::new(Arc::new(service.expect("the service builds")), ContextTarget::Live)
 }

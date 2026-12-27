@@ -105,6 +105,25 @@ async fn a_bad_entity_does_not_stop_the_others() {
     pretty_assertions::assert_eq!((scene.slots_claimed(), scene.deliveries_succeeded()), (1, 1));
 }
 
+/// Clause 6.3.2: a notified entity holds no more values than one a client may
+/// write, a million by default. One holding more leaves the copy as an entity
+/// that cannot be read does.
+#[tokio::test]
+async fn an_entity_past_the_value_limit_does_not_stop_the_others() {
+    let mut scene = ReassemblyScene::start(SceneSpec::default()).await;
+    let numbers = format!("[7{}]", ",7".repeat(1_000_000));
+    let numbers: Value = sonic_rs::from_str(&numbers).expect("an array");
+    let data = json!([
+        compact_vehicle("urn:ngsi-ld:Vehicle:1", &[("speed", property(&numbers))]),
+        compact_vehicle("urn:ngsi-ld:Vehicle:2", &[("speed", property(&json!(42)))])
+    ]);
+
+    scene.post(&notification(&data)).await.expect("the notification is handled");
+
+    let entities = relayed(&mut scene).await;
+    pretty_assertions::assert_eq!(ids(&entities), vec!["urn:ngsi-ld:Vehicle:2"]);
+}
+
 /// Clause 5.8.1.4: a local subscription whose `expiresAt` has been reached
 /// sends nothing, so a copy a source still notifies is dropped before its
 /// slot is claimed.

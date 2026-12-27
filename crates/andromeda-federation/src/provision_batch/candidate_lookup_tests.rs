@@ -4,7 +4,7 @@
 
 use crate::{
     FederationService,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     local_source::LocalSource,
     provision_batch::{
         BatchEntity,
@@ -54,7 +54,7 @@ fn service(store: &Arc<FixedRegistrationStore>, census: RegistrationCensus) -> F
             ContextSourceAliases::new(ContextSourceAlias::new("andromeda-test").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }

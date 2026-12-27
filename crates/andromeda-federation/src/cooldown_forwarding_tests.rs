@@ -5,7 +5,7 @@ use crate::{
     FederationService,
     acted_on_answer::ActedOnAnswer,
     cache::Cacheability,
-    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities},
+    fixed_registration_store::{FixedRegistrationStore, NoLocalEntities, settings},
     forward_deadline::ForwardDeadline,
     forwarded_write::{ForwardWrite, WritePayload},
     local_source::LocalSource,
@@ -70,7 +70,7 @@ fn service(registration: &ContextSourceRegistration) -> FederationService {
             ContextSourceAliases::new(ContextSourceAlias::new("cooling-broker").expect("a valid alias")),
             TenantRef::UnnamedDefault,
         ),
-        &FederationConfig::default(),
+        &settings(FederationConfig::default()),
     )
     .expect("the service builds")
 }

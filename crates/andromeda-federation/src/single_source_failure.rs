@@ -102,6 +102,7 @@ fn transport_failure(registration: Identifier, failure: &TransportFailure) -> Fe
         | TransportFailure::Undelivered(_)
         | TransportFailure::Refused(_)
         | TransportFailure::Unreadable(_)
+        | TransportFailure::AnswerRefused(_)
         | TransportFailure::PassedOver
         | TransportFailure::HeldBack
         | TransportFailure::Untold(_) => {
@@ -127,7 +128,8 @@ mod tests {
     };
     use andromeda_ngsi_ld_lexicon::identifier::Identifier;
     use andromeda_ngsi_ld_model::registration::forwarding_mode::ForwardingMode;
-    use std::{sync::Arc, time::Duration};
+    use bytes::Bytes;
+    use std::time::Duration;
 
     fn result(mode: ForwardingMode, outcome: ForwardedWriteOutcome) -> ForwardedWriteResult {
         ForwardedWriteResult {
@@ -177,7 +179,7 @@ mod tests {
             (
                 ForwardedWriteOutcome::RemoteHttpFailure {
                     status: 409,
-                    body: AnswerBody::Text(Arc::from(r#"{"type":"https://example.org/exists","detail":"exists"}"#)),
+                    body: AnswerBody::Text(Bytes::from_static(br#"{"type":"https://example.org/exists","detail":"exists"}"#).into()),
                 },
                 "remote conflict",
             ),
@@ -191,7 +193,7 @@ mod tests {
             (
                 ForwardedWriteOutcome::RemoteHttpFailure {
                     status: 403,
-                    body: AnswerBody::Text(Arc::from(r#"{"type":"https://example.org/denied","detail":"no access"}"#)),
+                    body: AnswerBody::Text(Bytes::from_static(br#"{"type":"https://example.org/denied","detail":"no access"}"#).into()),
                 },
                 "forbidden",
             ),

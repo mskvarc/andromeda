@@ -23,6 +23,7 @@ use crate::tenant_factory::{
     tasks::tenant_slots::register_tenant_slots,
 };
 use andromeda_context_commit::subscription_key::SubscriptionKey;
+use andromeda_federation::operation_answers::holding_answers;
 use andromeda_notification::{
     csource_interval::CsourceIntervalNotificationOperation,
     delivered_notification::DeliveredNotification,
@@ -177,7 +178,7 @@ where
 /// The report comes after the record, so a verdict `pacer` read before the
 /// record, which still holds the grid point due, does not outlive it.
 async fn evaluate<E: PeriodicEvaluation>(evaluation: &E, pacer: &BackgroundPacer, due: E::Due, cutoff: DateTime<Utc>) {
-    if let Some(prepared) = evaluation.prepare(due, cutoff).await {
+    if let Some(prepared) = holding_answers(evaluation.prepare(due, cutoff)).await {
         let delivered = evaluation.send(prepared).await;
         evaluation.record(delivered).await;
     }
@@ -205,6 +206,7 @@ mod tests {
         tasks::periodic_evaluation::{PeriodicEvaluation, periodic_pass, register_periodic_evaluations},
     };
     use andromeda_context_commit::subscription_key::SubscriptionKey;
+    use andromeda_federation::operation_answers::is_within_operation;
     use andromeda_notification::error::NotificationError;
     use andromeda_task_runtime::{keyed_slots::KeyedSlots, supervisor::TaskSupervisor};
     use async_trait::async_trait;
@@ -293,6 +295,7 @@ mod tests {
         }
 
         async fn prepare(&self, due: Due, _cutoff: DateTime<Utc>) -> Option<Due> {
+            assert!(is_within_operation(), "what a source answers an evaluation is held until it is prepared");
             self.started[due.index()].fetch_add(1, Ordering::AcqRel);
             self.log.send(due).await.expect("the test reads the log");
             Some(due)

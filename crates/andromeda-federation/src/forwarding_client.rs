@@ -1,9 +1,10 @@
 //! The HTTP client forwarded requests are sent with, built from the
 //! forwarding configuration: its timeouts, the address space it refuses to
-//! reach on a client's behalf, and no automatic response decompression, so a
-//! source's answer is relayed with the encoding it was sent in.
+//! reach on a client's behalf, how much it reads of an answer, and no automatic
+//! response decompression, so a source's answer is relayed with the encoding it
+//! was sent in.
 
-use crate::{error::FederationError, federation_invariant::FederationInvariant};
+use crate::{answer_limits::AnswerLimits, error::FederationError, federation_invariant::FederationInvariant};
 use andromeda_configuration::schema::federation::forwarding::ForwardingConfig;
 use andromeda_outbound_http::{
     address_policy::AddressPolicy,
@@ -21,16 +22,18 @@ pub(crate) struct ForwardingClient {
     /// Refuses a Context Source endpoint resolving into address space the
     /// broker will not reach on a client's behalf.
     pub(crate) guard: PrivateIpGuard,
+    /// How much is read of what a source answers.
+    pub(crate) answers: AnswerLimits,
 }
 
 impl ForwardingClient {
-    /// The client `config` describes.
+    /// The client `config` describes, its answers held to `answers`.
     ///
     /// # Errors
     ///
     /// Returns [`FederationError::Internal`] when the HTTP client cannot be
     /// built.
-    pub(crate) fn configured(config: &ForwardingConfig) -> Result<ForwardingClient, FederationError> {
+    pub(crate) fn configured(config: &ForwardingConfig, answers: AnswerLimits) -> Result<ForwardingClient, FederationError> {
         let policy = OutboundHttpPolicy {
             timeout: config.request_timeout(),
             pool_idle_timeout: DEFAULT_POOL_IDLE_TIMEOUT,
@@ -52,6 +55,7 @@ impl ForwardingClient {
         Ok(ForwardingClient {
             http_client,
             guard: policy.guard(),
+            answers,
         })
     }
 }

@@ -128,6 +128,7 @@ pub(crate) fn unasked_answer(registration: ContextSourceRegistration) -> SourceA
             partial_pages: Vec::new(),
             late: Vec::new(),
             filtering: InstanceFiltering::AtTheSource,
+            held: Vec::new(),
         }),
         registration: registration.id,
     }

@@ -89,7 +89,8 @@ mod tests {
         source_continuation::SourceContinuation,
     };
     use andromeda_jsonld::context_spec::ContextSpec;
-    use std::{sync::Arc, time::Duration};
+    use bytes::Bytes;
+    use std::time::Duration;
 
     /// Only an HTTP error status is a status a source answered with. The
     /// outcomes that produced no response, and the ones that produced a good
@@ -98,7 +99,7 @@ mod tests {
     #[test]
     fn only_an_error_status_answer_names_a_status() {
         let success = ForwardGetOutcome::Success(ForwardedResponse {
-            body: Arc::from(b"[]".as_slice()),
+            body: Bytes::from_static(b"[]").into(),
             naming: Box::new(ContextSpec::none()),
             warnings: Vec::new(),
             entity_map: None,

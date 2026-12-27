@@ -9,7 +9,7 @@ use crate::{
     attribute_fragment::AttributeFragment,
     error::ExpansionError,
     expanded_tree::ExpandedNode,
-    model_census::ModelCensus,
+    model_census::{ModelCensus, output_members::DocumentOrigin},
     normalization::Normalization,
     processor_decoding::{decode_attribute_fragment, decode_entity, decode_temporal, top_level_node},
     processor_request::{attribute_text, entity_text, patch_text},
@@ -47,6 +47,8 @@ pub struct EntityExpansion<'e> {
     /// The position limit a geometry held as written for the processor is
     /// held to before the processor expands it; `None` holds it to nothing.
     geometry_positions: Option<GeometryPositionLimit>,
+    /// Who wrote the documents, which decides what a count finds in them.
+    origin: DocumentOrigin,
 }
 
 impl<'e> EntityExpansion<'e> {
@@ -70,6 +72,7 @@ impl<'e> EntityExpansion<'e> {
             context,
             value_limit: None,
             geometry_positions: None,
+            origin: DocumentOrigin::Written,
         }
     }
 
@@ -85,6 +88,19 @@ impl<'e> EntityExpansion<'e> {
     pub fn bounded_by(self, limit: JsonValueLimit) -> EntityExpansion<'e> {
         EntityExpansion {
             value_limit: Some(limit),
+            ..self
+        }
+    }
+
+    /// The same expansion of documents a peer sent, refusing one as
+    /// [`EntityExpansion::bounded_by`] refuses a write: an entity whose values
+    /// pass `limit`, its output-only members among them, and a Temporal
+    /// Evolution one of whose instances does.
+    #[must_use]
+    pub fn bounded_as_received(self, limit: JsonValueLimit) -> EntityExpansion<'e> {
+        EntityExpansion {
+            value_limit: Some(limit),
+            origin: DocumentOrigin::Received,
             ..self
         }
     }
@@ -181,7 +197,7 @@ impl<'e> EntityExpansion<'e> {
         match self.expander().temporal(&entity, system_times)? {
             TypedExpansion::Expanded(document) => Ok(document),
             TypedExpansion::Declined(_) => {
-                self.admit_declined(|census| census.entity(&entity))?;
+                self.admit_declined(|census| census.temporal(&entity))?;
                 let text = entity_text(&entity, Normalization::Entity)?;
                 Ok(decode_temporal(self.processor(&text).await?, system_times)?)
             }
@@ -208,7 +224,7 @@ impl<'e> EntityExpansion<'e> {
     /// expansion is bounded, before the processor expands it.
     fn admit_declined(&self, count: impl FnOnce(&ModelCensus<'_>) -> Result<(), ExpansionError>) -> Result<(), ExpansionError> {
         self.value_limit
-            .map(|limit| ModelCensus::new(limit, self.geometry_positions, &self.context))
+            .map(|limit| ModelCensus::new(limit, self.geometry_positions, &self.context).of(self.origin))
             .map_or(Ok(()), |census| count(&census))
     }
 

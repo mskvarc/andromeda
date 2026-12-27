@@ -75,18 +75,20 @@ pub struct RequestLimitsConfig {
     /// The most JSON values one request payload may hold, counted before the
     /// payload is parsed. Every scalar, array and object is one value. A
     /// payload's processing cost follows this count rather than its bytes; a
-    /// request over it is answered 413 like one over `max_body`.
+    /// request over it is answered 413 like one over `max_body`. One answer of a
+    /// Context Source is held to it too.
     #[schemars(
-        description = "The most JSON values one request body may hold, counted before it is parsed. Every object, array, string, number, boolean and `null` counts once, so the count follows the cost of processing the body rather than its bytes. A body over it is answered `413`."
+        description = "The most JSON values one request body may hold, counted before it is parsed. Every object, array, string, number, boolean and `null` counts once, so the count follows the cost of processing the body rather than its bytes. A body over it is answered `413`. One answer of a context source is held to it too."
     )]
     #[schemars(extend("x-andromeda-replica-consistent" = true))]
     pub max_json_values: NonZeroUsize,
     /// The most JSON values one entity may hold outside its geometries and
     /// JSON literals, counted on the document a write expands to and on the
     /// entity it stores; a write over it is answered 413. A write to an entity
-    /// already over a lowered limit lands when it does not grow the entity.
+    /// already over a lowered limit lands when it does not grow the entity. An
+    /// entity a peer sends is held to it too, a history each instance.
     #[schemars(
-        description = "The most JSON values one entity may hold outside its geometries and JSON literals, counted on the expanded document and on the entity a write stores, so several writes cannot grow one entity past it. A write over it is answered `413`. After the limit is lowered, an entity already over it can still be shrunk or rewritten at its size, but not grown."
+        description = "The most JSON values one entity may hold outside its geometries and JSON literals, counted on the expanded document and on the entity a write stores, so several writes cannot grow one entity past it. A write over it is answered `413`. An entity of a context source's answer or notification is held to it too, a history each instance. After the limit is lowered, an entity already over it can still be shrunk or rewritten at its size, but not grown."
     )]
     #[schemars(extend("x-andromeda-replica-consistent" = true))]
     pub max_entity_json_values: NonZeroUsize,

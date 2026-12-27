@@ -75,6 +75,8 @@ mod pending_sources;
 pub mod preparation;
 /// How one Snapshot query's capture ended, beside what it left in the staging branch.
 mod query_capture;
+/// Reading on what the sources of a temporal capture cut short.
+mod resumed_capture;
 /// Settling the entities several queries of a Snapshot retrieved.
 mod retrieved_again;
 /// The Scopes this broker holds of the entities a capture has from Context Sources alone.

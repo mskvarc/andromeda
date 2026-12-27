@@ -17,10 +17,10 @@ use andromeda_ngsi_ld_model::{
     temporal::{temporal_body::EvolutionShape, temporal_history::TemporalHistory},
 };
 use andromeda_ngsi_ld_request::query::temporal::TemporalQueryParameters;
+use bytes::Bytes;
 use chrono::Timelike;
 use pretty_assertions::assert_eq;
 use sonic_rs::{Value, json};
-use std::sync::Arc;
 
 fn registration() -> ContextSourceRegistration {
     sonic_rs::from_value(&json!({
@@ -53,7 +53,7 @@ async fn answered_to(asked: EvolutionShape, body: &str, naming: ContextSpec, cli
 async fn answered_over(timeproperty: TimeProp, asked: EvolutionShape, body: &str, (naming, client): (ContextSpec, &ContextSpec)) -> ForwardedTemporalEntities {
     let registration = registration();
     let outcome = ForwardGetOutcome::Success(ForwardedResponse {
-        body: Arc::from(body.as_bytes()),
+        body: Bytes::copy_from_slice(body.as_bytes()).into(),
         naming: Box::new(naming),
         warnings: Vec::new(),
         entity_map: None,

@@ -121,10 +121,10 @@ mod tests {
         temporal::{temporal_document::TemporalDocument, temporal_history::TemporalHistory},
     };
     use andromeda_ngsi_ld_request::{entity::GetEntityParams, query::temporal::TemporalQueryParameters};
+    use bytes::Bytes;
     use indexmap::IndexMap;
     use pct::form;
     use sonic_rs::json;
-    use std::sync::Arc;
 
     const REQUESTED: &str = "urn:ngsi-ld:Vehicle:A";
 
@@ -144,7 +144,7 @@ mod tests {
     async fn settled(body: &sonic_rs::Value, expected: RetrievalShape) -> ForwardedEntities {
         let registration = registration();
         let outcome = ForwardGetOutcome::Success(ForwardedResponse {
-            body: Arc::from(body.to_string().as_bytes()),
+            body: Bytes::from(body.to_string()).into(),
             naming: Box::new(ContextSpec::none()),
             warnings: Vec::new(),
             entity_map: None,

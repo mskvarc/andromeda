@@ -24,8 +24,8 @@ pub enum BrokerRole {
     /// target languages as extended ranges.
     E,
     /// Broker F of the multi stack, reading `q` target languages as extended ranges, gathering at most 5 distinct
-    /// entities and 15 source rows for one forwarded query, and keeping at most two forwarded requests of one operation
-    /// in flight.
+    /// entities and 15 source rows for one forwarded query, keeping at most two forwarded requests of one operation in
+    /// flight, and reading at most 64 KiB of one source's answer.
     F,
     /// The andromeda stack broker in conformance mode.
     Conformance,

@@ -19,6 +19,7 @@
 
 use crate::{
     FederationService,
+    answer_limits::AnswerContent,
     error::FederationError,
     forwarded_payload::ForwardedPayload,
     forwarding_url::forwarding_url,
@@ -270,8 +271,12 @@ impl FederationService {
                 return SourceConfiguration::Undescribed;
             }
         };
-        let body = match response.bytes().await {
-            Ok(body) => body,
+        let body = match self.client.answers.read(response, AnswerContent::Acknowledgement).await {
+            Ok(Ok(body)) => body,
+            Ok(Err(refusal)) => {
+                debug!(registration = %registration.id, %refusal, "the identity answer of the context source was not read");
+                return SourceConfiguration::Undescribed;
+            }
             Err(error) => {
                 debug!(registration = %registration.id, %error, "the identity answer of the context source could not be read");
                 return SourceConfiguration::Undescribed;

@@ -77,7 +77,7 @@ use andromeda_failure_classification::{
     query_failure::classify_query_error,
     result_limit_failure::{classify_instance_budget_refusal, classify_result_budget_refusal},
 };
-use andromeda_federation::{error::FederationError, result_budget::ResultBudget, split_entities::SplitEntities};
+use andromeda_federation::{error::FederationError, operation_answers::holding_answers, result_budget::ResultBudget, split_entities::SplitEntities};
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{query::body::Query, snapshot::ExecutionResultDetails};
@@ -140,7 +140,8 @@ impl SnapshotExecutor {
             index,
             context,
         };
-        let detail = self.capture_entity_result(prepared, query, &mut ledger).await?;
+        // Every source is walked to its end before anything is stored.
+        let detail = holding_answers(self.capture_entity_result(prepared, query, &mut ledger)).await?;
         Ok(QueryCapture::of(detail, ledger.staging))
     }
 
@@ -375,7 +376,11 @@ mod tests {
     use sonic_rs::{Value, json};
     use std::{
         num::NonZeroU32,
-        sync::{Arc, Mutex},
+        sync::{
+            Arc,
+            Mutex,
+            atomic::{AtomicBool, Ordering},
+        },
     };
 
     fn term(name: &str) -> String {
@@ -418,6 +423,7 @@ mod tests {
             limit: NonZeroU32::new(10).expect("a positive limit"),
             failures: Vec::new(),
             asked: Mutex::default(),
+            asked_within_operation: AtomicBool::new(true),
             written: Mutex::default(),
         }
     }
@@ -565,5 +571,21 @@ mod tests {
         };
         pretty_assertions::assert_eq!(broker.asked(), [["urn:r:1"]]);
         pretty_assertions::assert_eq!(shortfall_of(detail), named);
+    }
+
+    /// What the sources answer a capture stays in memory until it is stored, so the
+    /// capture of a query is one operation.
+    #[tokio::test]
+    async fn the_capture_of_a_query_is_an_operation_that_holds_the_answers_it_reads() {
+        let broker = Arc::new(broker(|_| "Room", "Room"));
+        let executor = CapturedBroker::executor(&broker);
+        let mut materialized = MaterializedEntities::default();
+        let captured = executor
+            .run_entity_query(&branch(), &snapshot_id(), query(), 0, &ContextSpec::core_only(), &mut materialized)
+            .await
+            .expect("no store fails");
+        assert!(matches!(captured, QueryCapture::Settled(_)), "{captured:?}");
+        pretty_assertions::assert_eq!(broker.asked(), [["urn:r:1"]]);
+        assert!(broker.asked_within_operation.load(Ordering::Relaxed));
     }
 }

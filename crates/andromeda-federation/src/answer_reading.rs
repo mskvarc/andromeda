@@ -7,6 +7,7 @@ use crate::{
     dropped_entities::DroppedEntities,
     entity_reading::EntityReading,
     not_found_answer::{MissingResource, NotFoundAnswer},
+    operation_answers::hold_on,
     outcome::{ForwardGetOutcome, ForwardReadOutcome, ForwardedEntities, ForwardedResponse, TransportFailure},
     read_fan_out::LinkedAnswer,
     source_answer_failure::SourceAnswerFailure,
@@ -15,12 +16,13 @@ use crate::{
 use andromeda_http_headers::ngsild_warning::NgsiLdWarning;
 use andromeda_jsonld::context_spec::ContextSpec;
 use andromeda_ngsi_ld_entity::operation::expiry_removal::InstanceExpiry;
-use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, received_state::ReceivedState};
+use andromeda_ngsi_ld_expansion::{entity_expansion::EntityExpansion, error::ExpansionError, received_state::ReceivedState};
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use andromeda_ngsi_ld_model::{
     received::{ContextualEntity, ReceivedDocumentError, ReceivedElement, ReceivedEntities},
     registration::{ContextSourceRegistration, forwarding_mode::ForwardingMode, info::RegistrationInfo},
 };
+use andromeda_outbound_http::response_body::ResponseHold;
 use chrono::{DateTime, Utc};
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -43,6 +45,9 @@ pub(crate) struct ReceivedAnswer {
     pub(crate) dropped: DroppedEntities,
     /// The `EntityMap` the source used for the request (clause 5.5.14).
     pub(crate) linked_map: Option<Identifier>,
+    /// The room the entities take, as the text they are held in, in the budget
+    /// of answers.
+    pub(crate) held: Vec<ResponseHold>,
 }
 
 impl ReceivedAnswer {
@@ -58,6 +63,7 @@ impl ReceivedAnswer {
             warnings,
             dropped: DroppedEntities::default(),
             linked_map: None,
+            held: Vec::new(),
         }
     }
 }
@@ -124,12 +130,13 @@ impl WalkedAnswer for ReceivedAnswer {
     fn absorb(&mut self, page: ReceivedAnswer) {
         self.warnings.extend(page.warnings);
         self.dropped.absorb(page.dropped);
+        self.held.extend(page.held);
     }
 }
 
 /// One source's answer, its body read as `document`; a body that is not that document is a clause 6.3.17 warning.
 pub(crate) fn received_answer(registration: &ContextSourceRegistration, outcome: ForwardGetOutcome, document: AnswerDocument) -> ReadPage<ReceivedAnswer> {
-    let answer = |naming, entities, warnings, dropped, linked_map| {
+    let answer = |naming, entities, warnings, dropped, linked_map, held| {
         Some(ReceivedAnswer {
             registration_id: Some(registration.id.clone()),
             mode: registration.access.mode.unwrap_or_default(),
@@ -139,6 +146,7 @@ pub(crate) fn received_answer(registration: &ContextSourceRegistration, outcome:
             warnings,
             dropped,
             linked_map,
+            held,
         })
     };
     match outcome {
@@ -163,7 +171,7 @@ pub(crate) fn received_answer(registration: &ContextSourceRegistration, outcome:
                     }
                 }
                 ReadPage {
-                    answer: answer(naming, entities, warnings, dropped, entity_map),
+                    answer: answer(naming, entities, warnings, dropped, entity_map, vec![body.hold()]),
                     sent,
                 }
             }
@@ -176,7 +184,7 @@ pub(crate) fn received_answer(registration: &ContextSourceRegistration, outcome:
                     }
                     .into_warning(),
                 );
-                ReadPage::empty(answer(naming, Vec::new(), warnings, DroppedEntities::default(), None))
+                ReadPage::empty(answer(naming, Vec::new(), warnings, DroppedEntities::default(), None, Vec::new()))
             }
         },
         // A 404 is not abnormal (clause 6.3.17), but the warnings the source
@@ -191,7 +199,14 @@ pub(crate) fn received_answer(registration: &ContextSourceRegistration, outcome:
                 if !passed_over {
                     warn!("Forwarding to context source {} failed: {}", registration.id, warning);
                 }
-                answer(Box::new(ContextSpec::none()), Vec::new(), vec![warning], DroppedEntities::default(), None)
+                answer(
+                    Box::new(ContextSpec::none()),
+                    Vec::new(),
+                    vec![warning],
+                    DroppedEntities::default(),
+                    None,
+                    Vec::new(),
+                )
             }))
         }
     }
@@ -221,11 +236,12 @@ impl FederationService {
             mut warnings,
             mut dropped,
             linked_map,
+            held,
         } = answer;
         let source = registration_id.as_ref().map_or_default(ToString::to_string);
         let mut states = Vec::with_capacity(entities.len());
         if !entities.is_empty() {
-            match EntityExpansion::prepare(&self.engine, &naming).await {
+            match self.answer_expansion(&naming).await {
                 Ok(expansion) => {
                     for mut contextual in entities {
                         match self.received_state(&expansion, &mut contextual).await {
@@ -250,6 +266,7 @@ impl FederationService {
                 }
             }
         }
+        hold_on(held);
         warnings.extend(registration_id.as_ref().and_then(|registration| dropped.warning(registration)));
         ForwardedEntities {
             registration_id,
@@ -261,6 +278,19 @@ impl FederationService {
         }
     }
 
+    /// The expansion under `naming` of what a source answers, each entity held to
+    /// the values one may hold (clause 6.3.2).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExpansionError::Context`] for a context that does not resolve or
+    /// process.
+    pub(crate) async fn answer_expansion(&self, naming: &ContextSpec) -> Result<EntityExpansion<'_>, ExpansionError> {
+        Ok(EntityExpansion::prepare(&self.engine, naming)
+            .await?
+            .bounded_as_received(self.received_entity_values()))
+    }
+
     /// Read one entity under its own `@context` when it names one (JSON-LD
     /// 1.1: a node's context applies to that node), else under the context
     /// the answer is spelled in, its members read as the core terms that
@@ -268,14 +298,16 @@ impl FederationService {
     pub(crate) async fn received_state(&self, expansion: &EntityExpansion<'_>, contextual: &mut ContextualEntity) -> Result<ReceivedState, EntityReading> {
         match contextual.context.take() {
             None => {
-                let entity = contextual.entity(expansion.context().reading()).map_err(EntityReading::Undecodable)?;
+                let entity = contextual
+                    .entity(expansion.context().reading(), self.received_entity_values())
+                    .map_err(EntityReading::Undecodable)?;
                 expansion.received(entity).await.map_err(EntityReading::Refused)
             }
             Some(own) => {
-                let own = EntityExpansion::prepare(&self.engine, &ContextSpec::from_body(own))
-                    .await
-                    .map_err(EntityReading::OwnContext)?;
-                let entity = contextual.entity(own.context().reading()).map_err(EntityReading::Undecodable)?;
+                let own = self.answer_expansion(&ContextSpec::from_body(own)).await.map_err(EntityReading::OwnContext)?;
+                let entity = contextual
+                    .entity(own.context().reading(), self.received_entity_values())
+                    .map_err(EntityReading::Undecodable)?;
                 own.received(entity).await.map_err(EntityReading::Refused)
             }
         }
@@ -322,8 +354,8 @@ mod tests {
     use andromeda_jsonld::context_spec::ContextSpec;
     use andromeda_ngsi_ld_entity::{expanded_value_name::ExpandedValueName, node_id::NodeId};
     use andromeda_ngsi_ld_model::registration::ContextSourceRegistration;
+    use bytes::Bytes;
     use sonic_rs::json;
-    use std::sync::Arc;
 
     fn registration() -> ContextSourceRegistration {
         sonic_rs::from_value(&json!({
@@ -342,7 +374,7 @@ mod tests {
     async fn answered<B: AsRef<[u8]> + Sync + ?Sized>(body: &B, naming: ContextSpec) -> ForwardedEntities {
         let registration = registration();
         let outcome = ForwardGetOutcome::Success(ForwardedResponse {
-            body: Arc::from(body.as_ref()),
+            body: Bytes::copy_from_slice(body.as_ref()).into(),
             naming: Box::new(naming),
             warnings: Vec::new(),
             entity_map: None,
