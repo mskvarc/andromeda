@@ -69,4 +69,4 @@ async fn a_history_row_moves_to_its_own_datatype_and_its_stream_records_the_numb
     Ok(())
 }
 
-crate::from_each_release!(a_history_row_moves_to_its_own_datatype_and_its_stream_records_the_number);
+crate::from_each_release_before_v1_1_2!(a_history_row_moves_to_its_own_datatype_and_its_stream_records_the_number);

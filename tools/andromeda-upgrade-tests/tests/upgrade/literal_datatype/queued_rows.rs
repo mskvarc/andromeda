@@ -72,4 +72,4 @@ async fn a_queued_value_moves_to_the_kind_its_own_datatype_gives_it(release: Sea
     Ok(())
 }
 
-crate::from_each_release!(a_queued_value_moves_to_the_kind_its_own_datatype_gives_it);
+crate::from_each_release_before_v1_1_2!(a_queued_value_moves_to_the_kind_its_own_datatype_gives_it);

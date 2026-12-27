@@ -93,4 +93,4 @@ async fn a_string_sub_attribute_becomes_its_geometry_in_history_the_columnstore_
     Ok(())
 }
 
-crate::from_each_release!(a_string_sub_attribute_becomes_its_geometry_in_history_the_columnstore_and_the_rowstore_hold);
+crate::from_each_release_before_v1_1_2!(a_string_sub_attribute_becomes_its_geometry_in_history_the_columnstore_and_the_rowstore_hold);

@@ -9,6 +9,7 @@ pub(crate) mod current_state;
 pub(crate) mod database_catalog;
 pub(crate) mod deliveries;
 pub(crate) mod each_release;
+pub(crate) mod forwarded_subscriptions;
 pub(crate) mod history;
 pub(crate) mod ledgers;
 pub(crate) mod observed;

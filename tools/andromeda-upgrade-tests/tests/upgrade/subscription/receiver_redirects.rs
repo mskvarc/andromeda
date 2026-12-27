@@ -20,9 +20,10 @@
 //! upgrade.
 
 use crate::fixtures::{
+    forwarded_subscriptions::{Owed, insert_companion, insert_copy, insert_subscription, overdue, uri},
     registrations::insert_registration,
     rehearsal::at,
-    statements::{insert, insert_returning, instant, json_document, name, read_column, smallint},
+    statements::{insert, instant, name, read_column},
     test_error::UpgradeTestError,
 };
 use andromeda_configuration::schema::database::name_cache::NameCacheConfig;
@@ -51,14 +52,14 @@ use andromeda_subscription_forwarding::{
     receiver::ReceiverEndpoint,
     redirect_ledger::{CopyStanding, DebtKey, RedirectLedger, RedirectTarget},
     reduced_copy::FilterCarriage,
-    source_worklist::{DueWork, SourceWorklist},
+    source_worklist::SourceWorklist,
     withdrawal_ledger::{CopyAbsence, CopyArrival, SourceDeletions, WithdrawalLedger},
 };
 use andromeda_upgrade_tests::release_schema::SealedRelease;
 use chrono::{DateTime, TimeDelta, Utc};
 use enumset::EnumSet;
 use pretty_assertions::assert_eq;
-use sea_query::{Expr, Query, SimpleExpr};
+use sea_query::{Expr, Query};
 use sonic_rs::json;
 use sqlx::PgPool;
 use std::{
@@ -91,47 +92,6 @@ const CLAIMED_SOURCE: &str = "urn:ngsi-ld:ContextSourceRegistration:claimed";
 /// The copy being placed after the upgrade, its claim still open.
 const CLAIMED_COPY: &str = "urn:ngsi-ld:Subscription:claimed";
 
-/// Inserts the subscription `id` of `kind` (1 an entity subscription, 2 a
-/// context source registration subscription) notifying `endpoint`, as v1.0.0
-/// wrote it, beside `members`, and returns its key.
-async fn insert_subscription(pool: &PgPool, id: &str, kind: i16, endpoint: &str, members: Vec<(&str, SimpleExpr)>) -> Result<i64, UpgradeTestError> {
-    let mut row = vec![
-        ("id", Expr::val(id)),
-        ("kind", smallint(kind)),
-        ("status", smallint(1)),
-        ("created_at", instant("2025-01-27T21:00:00Z")),
-        ("modified_at", instant("2025-01-27T21:00:00Z")),
-        ("active_since", instant("2025-01-27T21:00:00Z")),
-        ("selected_since", instant("2025-01-27T21:00:00Z")),
-        ("notification", json_document(&json!({"endpoint": {"uri": endpoint}}))),
-    ];
-    if kind == 2 {
-        row.push(("context_source_revision", Expr::val(0_i64)));
-    }
-    row.extend(members);
-    insert_returning(pool, "subscriptions", "subscription_key", row).await
-}
-
-/// Inserts the copy `remote` of the subscription `local` at `registration`'s
-/// source.
-async fn insert_copy(pool: &PgPool, local: i64, registration: &str, remote: &str) -> Result<(), UpgradeTestError> {
-    insert(
-        pool,
-        "forwarded_subscriptions",
-        vec![
-            ("local_subscription_key", Expr::val(local)),
-            ("registration_id", Expr::val(registration)),
-            ("remote_subscription_id", Expr::val(remote)),
-        ],
-    )
-    .await
-}
-
-/// The identifier `raw` names.
-fn uri(raw: &str) -> Result<Identifier, UpgradeTestError> {
-    Ok(raw.parse()?)
-}
-
 /// The terms this build places copies under below [`ADVERTISED`], in a
 /// deployment whose default of `splitEntities` prescribes `default_carriage`.
 fn terms(default_carriage: FilterCarriage) -> Result<PlacementTerms, UpgradeTestError> {
@@ -140,10 +100,6 @@ fn terms(default_carriage: FilterCarriage) -> Result<PlacementTerms, UpgradeTest
         default_carriage,
     })
 }
-
-/// What an update is owed to: a local subscription, and its companion or one of
-/// its copies.
-type Owed = (Identifier, RedirectTarget);
 
 /// The debt of [`LOCAL`] for its copy at `registration`.
 fn owed_copy(registration: &str) -> Result<Owed, UpgradeTestError> {
@@ -188,39 +144,11 @@ async fn adopt(ledger: &SubscriptionForwardingRepository, terms: &PlacementTerms
     Ok(())
 }
 
-/// Every companion and copy whose update has fallen due.
-async fn overdue(ledger: &SubscriptionForwardingRepository) -> Result<Vec<Owed>, UpgradeTestError> {
-    let mut owed: Vec<Owed> = ledger
-        .overdue_companions(100)
-        .await?
-        .into_iter()
-        .map(|local| (local, RedirectTarget::Companion))
-        .collect();
-    let mut after = None;
-    while let Some(source) = ledger.next_source(after.as_ref()).await? {
-        owed.extend(ledger.due_at(&source, 100).await?.into_iter().filter_map(|work| match work {
-            DueWork::Copy(local) => Some((local, RedirectTarget::CopyAt(source.clone()))),
-            DueWork::Deletion(_) => None,
-        }));
-        after = Some(source);
-    }
-    Ok(owed)
-}
-
 #[tokio::test]
 async fn a_v1_0_0_companion_and_settled_copy_owe_an_update_once_the_terms_of_this_build_are_adopted() -> Result<(), UpgradeTestError> {
     let (mut database, _) = at(SealedRelease::V1_0_0).await?;
     let local = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
-    let companion = insert_subscription(database.pool(), COMPANION, 2, V1_0_0_RECEIVER, Vec::new()).await?;
-    insert(
-        database.pool(),
-        "subscription_companions",
-        vec![
-            ("local_subscription_key", Expr::val(local)),
-            ("companion_subscription_key", Expr::val(companion)),
-        ],
-    )
-    .await?;
+    insert_companion(database.pool(), local, COMPANION, V1_0_0_RECEIVER).await?;
     insert_registration(database.pool(), SOURCE, &json!({})).await?;
     insert_copy(database.pool(), local, SOURCE, COPY).await?;
 
@@ -308,16 +236,7 @@ async fn a_v1_1_1_copy_owes_one_update_and_another_split_default_owes_one_to_the
     let receiver = whole.receiver.url().as_str().to_owned();
     insert(database.pool(), "subscription_receiver", vec![("receiver", Expr::val(receiver.as_str()))]).await?;
     let local = insert_subscription(database.pool(), LOCAL, 1, "https://subscriber.example.com/notify", Vec::new()).await?;
-    let companion = insert_subscription(database.pool(), COMPANION, 2, &receiver, Vec::new()).await?;
-    insert(
-        database.pool(),
-        "subscription_companions",
-        vec![
-            ("local_subscription_key", Expr::val(local)),
-            ("companion_subscription_key", Expr::val(companion)),
-        ],
-    )
-    .await?;
+    insert_companion(database.pool(), local, COMPANION, &receiver).await?;
     let stated = insert_subscription(
         database.pool(),
         STATED,
@@ -612,16 +531,7 @@ async fn the_copies_of_a_deleted_and_of_an_expired_subscription_are_owed_their_w
     )
     .await?;
     for (local, companion) in [(expiring, COMPANION), (deleted, DELETED_COMPANION)] {
-        let companion = insert_subscription(database.pool(), companion, 2, V1_0_0_RECEIVER, Vec::new()).await?;
-        insert(
-            database.pool(),
-            "subscription_companions",
-            vec![
-                ("local_subscription_key", Expr::val(local)),
-                ("companion_subscription_key", Expr::val(companion)),
-            ],
-        )
-        .await?;
+        insert_companion(database.pool(), local, companion, V1_0_0_RECEIVER).await?;
     }
     insert_registration(database.pool(), SOURCE, &json!({})).await?;
     insert_copy(database.pool(), deleted, SOURCE, COPY).await?;

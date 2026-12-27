@@ -103,7 +103,7 @@ async fn every_snapshot_branch_converts_its_strings_as_the_live_branch_does(rele
     Ok(())
 }
 
-crate::from_each_release!(every_snapshot_branch_converts_its_strings_as_the_live_branch_does);
+crate::from_each_release_before_v1_1_2!(every_snapshot_branch_converts_its_strings_as_the_live_branch_does);
 
 async fn the_platform_database_converts_the_strings_of_its_live_and_its_snapshot_branch(release: SealedRelease) -> Result<(), UpgradeTestError> {
     let (mut database, keys) = platform_at(release).await?;
@@ -132,4 +132,4 @@ async fn the_platform_database_converts_the_strings_of_its_live_and_its_snapshot
     Ok(())
 }
 
-crate::from_each_release!(the_platform_database_converts_the_strings_of_its_live_and_its_snapshot_branch);
+crate::from_each_release_before_v1_1_2!(the_platform_database_converts_the_strings_of_its_live_and_its_snapshot_branch);

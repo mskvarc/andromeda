@@ -67,4 +67,4 @@ async fn a_hoisted_location_string_holds_its_geometry_in_hoisted_geometry_and_it
     Ok(())
 }
 
-crate::from_each_release!(a_hoisted_location_string_holds_its_geometry_in_hoisted_geometry_and_its_location_row_is_kept);
+crate::from_each_release_before_v1_1_2!(a_hoisted_location_string_holds_its_geometry_in_hoisted_geometry_and_its_location_row_is_kept);

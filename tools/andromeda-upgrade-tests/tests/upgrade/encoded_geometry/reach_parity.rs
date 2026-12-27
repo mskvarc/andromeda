@@ -128,7 +128,7 @@ async fn the_reach_of_each_converted_geometry_covers_the_one_a_write_computes_an
     Ok(())
 }
 
-crate::from_each_release!(the_reach_of_each_converted_geometry_covers_the_one_a_write_computes_and_no_more);
+crate::from_each_release_before_v1_1_2!(the_reach_of_each_converted_geometry_covers_the_one_a_write_computes_and_no_more);
 
 #[test]
 fn a_write_reaches_the_north_pole_a_ring_holds_and_not_the_one_its_hole_holds() -> Result<(), UpgradeTestError> {

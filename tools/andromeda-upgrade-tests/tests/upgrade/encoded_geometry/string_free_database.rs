@@ -77,4 +77,4 @@ async fn a_database_holding_no_geometry_string_upgrades_with_no_row_rewritten(re
     Ok(())
 }
 
-crate::from_each_release!(a_database_holding_no_geometry_string_upgrades_with_no_row_rewritten);
+crate::from_each_release_before_v1_1_2!(a_database_holding_no_geometry_string_upgrades_with_no_row_rewritten);

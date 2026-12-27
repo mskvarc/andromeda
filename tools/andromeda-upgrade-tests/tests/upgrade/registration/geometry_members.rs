@@ -99,4 +99,4 @@ async fn the_stored_members_move_into_the_member_columns(release: SealedRelease)
     Ok(())
 }
 
-crate::from_each_release!(the_stored_members_move_into_the_member_columns);
+crate::from_each_release_before_v1_1_2!(the_stored_members_move_into_the_member_columns);

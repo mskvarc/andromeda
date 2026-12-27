@@ -52,4 +52,4 @@ async fn the_stored_periods_read_back_as_the_same_numbers(release: SealedRelease
     Ok(())
 }
 
-crate::from_each_release!(the_stored_periods_read_back_as_the_same_numbers);
+crate::from_each_release_before_v1_1_2!(the_stored_periods_read_back_as_the_same_numbers);

@@ -244,12 +244,12 @@ fn encoded_geometry_row(entity_key: i64, attribute_key: i32, text: &str) -> Vec<
 }
 
 /// The mark `release` gave the row of a default `location` instance its
-/// search row hoists: v1.1.1 marks it, and an earlier release wrote no mark,
+/// search row hoists: a release from v1.1.1 on marks it, and an earlier one wrote no mark,
 /// which the upgrade adds.
 fn hoisted_mark(release: SealedRelease) -> Option<(&'static str, SimpleExpr)> {
     match release {
         SealedRelease::V1_0_0 | SealedRelease::V1_1_0 => None,
-        SealedRelease::V1_1_1 => Some(("is_hoisted", Expr::val(true))),
+        SealedRelease::V1_1_1 | SealedRelease::V1_1_2 => Some(("is_hoisted", Expr::val(true))),
     }
 }
 

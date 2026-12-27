@@ -18,6 +18,8 @@ pub enum SealedRelease {
     V1_1_0,
     /// v1.1.1, which sealed the migrations written after v1.1.0.
     V1_1_1,
+    /// v1.1.2, which sealed the migrations written after v1.1.1.
+    V1_1_2,
 }
 
 impl SealedRelease {
@@ -28,6 +30,7 @@ impl SealedRelease {
             SealedRelease::V1_0_0 => MigrationVersion::new(30),
             SealedRelease::V1_1_0 => MigrationVersion::new(48),
             SealedRelease::V1_1_1 => MigrationVersion::new(58),
+            SealedRelease::V1_1_2 => MigrationVersion::new(79),
         }
     }
 
@@ -35,13 +38,15 @@ impl SealedRelease {
     /// schema of a tenant of the release holds the branch migrations through
     /// it. For v1.0.0 that is the notification queue, for v1.1.0 the delivery
     /// holds without a stored probe, for v1.1.1 the value object instances by
-    /// attribute.
+    /// attribute, for v1.1.2 the conversion of literals of a datatype of their
+    /// own.
     #[must_use]
     pub const fn last_branch_migration(self) -> MigrationVersion {
         match self {
             SealedRelease::V1_0_0 => MigrationVersion::new(22),
             SealedRelease::V1_1_0 => MigrationVersion::new(48),
             SealedRelease::V1_1_1 => MigrationVersion::new(58),
+            SealedRelease::V1_1_2 => MigrationVersion::new(75),
         }
     }
 }
@@ -53,7 +58,7 @@ mod tests {
     use pretty_assertions::assert_eq;
 
     /// Every sealed release a rehearsal starts from.
-    const RELEASES: [SealedRelease; 3] = [SealedRelease::V1_0_0, SealedRelease::V1_1_0, SealedRelease::V1_1_1];
+    const RELEASES: [SealedRelease; 4] = [SealedRelease::V1_0_0, SealedRelease::V1_1_0, SealedRelease::V1_1_1, SealedRelease::V1_1_2];
 
     /// The seal ledger as committed.
     const LEDGER: &str = include_str!("../../../migrations/seal-ledger.toml");
@@ -64,6 +69,7 @@ mod tests {
             SealedRelease::V1_0_0 => "v1.0.0",
             SealedRelease::V1_1_0 => "v1.1.0",
             SealedRelease::V1_1_1 => "v1.1.1",
+            SealedRelease::V1_1_2 => "v1.1.2",
         }
     }
 
