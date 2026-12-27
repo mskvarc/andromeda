@@ -1,6 +1,7 @@
 //! A copy and the companion a hub placed on the release keep the Subscription notified once the hub is upgraded.
 
 use andromeda_test_suite::{
+    body_json::json_equals,
     body_pattern::BodyPattern,
     broker::{self, BrokerClient},
     broker_process::BrokerProcess,
@@ -25,8 +26,8 @@ use ngsi_ld::{
         operation::{RegisterContextSource, UpdateSubscription},
     },
     model::{APPLICATION_LD_JSON, Entity, NgsiLdMediaType, RawJson},
-    query::EntitySplitting,
-    registration::{CSourceRegistration, EntityInfo, OperationGroup, RegistrationInfo},
+    query::{EntitySplitting, Locality},
+    registration::{CSourceRegistration, EntityInfo, OperationGroup, RegistrationInfo, RegistrationManagementInfo},
     scripted::Strictness,
     subscription::{Endpoint, NotificationParams, Subscription, SubscriptionFragment, SubscriptionId},
 };
@@ -37,10 +38,13 @@ use ngsi_ld::{
 /// and relays what the source sends under it, and its companion has a source registered after the upgrade take a copy
 /// naming that receiver, whose notification is relayed too
 ///
+/// The copy v1.0.0 placed at a source registered with `localOnly` is updated to be `localOnly` itself, by a request with
+/// no query string
+///
 /// Two further Subscriptions a peer created on v1.0.0 through a request whose Via header names the `contextSourceAlias`
 /// of the peer's registration, one notifying the receiver of the peer and one another address, are not placed at the
 /// peer after the upgrade, nor by an update whose Via header names the peer
-/// Clause: 5.8.1.4, 5.8.6, 6.3.18
+/// Clause: 5.8.1.4, 5.8.6, 5.2.34, 5.5.13, 6.3.18
 /// Recorded: the receiver is a route of Andromeda's own, so the hub updates every copy and companion a release placed
 /// with another receiver; the update falls due when the upgraded hub first opens the tenant and is sent by the
 /// background pass within a minute. No release recorded the brokers a Subscription came through, and one placed back
@@ -55,6 +59,16 @@ async fn a_upg_rcv_0001_a_subscription_placed_at_a_source_before_the_upgrade_sti
     let vehicle_type = namespace.entity_type("Vehicle")?;
     let subscription_id = namespace.subscription_id(1)?;
     register_copy_source(&hub, &source, &namespace, "s1").await?;
+    accept_copies(&source, "s4").await?;
+    let local_only = CSourceRegistration::builder(source.endpoint("s4")?)
+        .id(namespace.registration_id(4)?)
+        .information([RegistrationInfo::builder()
+            .entities([EntityInfo::new(vehicle_type.clone()).with_id_pattern(namespace.id_pattern("Vehicle")?)])
+            .build()?])
+        .operations([OperationGroup::FederationOps])
+        .management(RegistrationManagementInfo::builder().locality(Locality::Local).build()?)
+        .build()?;
+    hub.registrations().register(&local_only).send().await?;
     let subscription = Subscription::builder()
         .id(subscription_id.clone())
         .entities([vehicle_type.as_str()])
@@ -64,6 +78,7 @@ async fn a_upg_rcv_0001_a_subscription_placed_at_a_source_before_the_upgrade_sti
     hub.subscriptions().create(&subscription).send().await?;
     let placed = forwarded_body::subscription(&placed_copy(&source, "s1", &vehicle_type).await?)?;
     let copy_id = placed.id().clone();
+    placed_copy(&source, "s4", &vehicle_type).await?;
     expect_that!(placed.notification().endpoint().uri().as_str(), eq(api_uri(&hub, "notifications")?.to_string()));
     let peer = Peer::register(&hub, &source, &namespace).await?;
     let notifying_peer = format!("{}notifications", source.api_root("peer")?);
@@ -85,6 +100,12 @@ async fn a_upg_rcv_0001_a_subscription_placed_at_a_source_before_the_upgrade_sti
     let update = UpdateSubscription::builder().id(&copy_id).fragment(&retargeted).build();
     expect_that!(expect_forwarded(source.api_root("s1")?, &update, Strictness::Partial, &updated), ok(anything()));
     relay_vehicle(&hub, &sink, &namespace, &copy_id, 1).await?;
+    let scoped = source
+        .wait_for_matching(&SourceRequest::matching(Method::PATCH, "/s4/ngsi-ld/v1/subscriptions/.+"), 1)
+        .await?;
+    let scoped = scoped.first().or_fail()?;
+    expect_that!(scoped.body.as_slice(), json_equals("$.localOnly", true));
+    expect_that!(scoped.url.query(), none());
 
     register_numbered_copy_source(&hub, &source, &namespace, "s2", 2).await?;
     let placed_after = forwarded_body::subscription(&placed_copy(&source, "s2", &vehicle_type).await?)?;

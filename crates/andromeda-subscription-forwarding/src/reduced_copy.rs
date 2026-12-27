@@ -28,7 +28,9 @@
 //! `watchedAttributes` no place beside `timeInterval`, so no member of it
 //! narrows the Attributes its source notifies, and this broker keeps only the
 //! Attributes the registration covers of what the source sends (clause
-//! 4.3.6.1).
+//! 4.3.6.1). A copy placed under a registration that sets `localOnly` is
+//! `localOnly` itself: the registration calls for a local scope at its source,
+//! and that member is the local scope of a subscription (clause 5.5.13).
 
 use crate::{carried_filters::CarriedFilters, copy_members::CopyMember, receiver::ReceiverEndpoint};
 use andromeda_federation::split_entities::SplitEntities;
@@ -38,6 +40,7 @@ use andromeda_ngsi_ld_model::{
     clearable::Clearable,
     notification_request::NotificationRequest,
     registration::ContextSourceRegistration,
+    registration_management::LocalScope,
     registration_matching::selector_reduction::reduced_selectors,
     subscription::{Subscription, SubscriptionType},
     subscription_request::SubscriptionRequest,
@@ -121,6 +124,15 @@ fn copy_dataset_ids(subscription: &Subscription, registration: &ContextSourceReg
         .cloned()
         .collect();
     (!named.is_empty()).then_some(named)
+}
+
+/// The `localOnly` of the copy placed at `registration`'s source, which keeps the
+/// source from passing the copy on (clause 5.5.13), and none where the source may.
+fn copy_local_only(registration: &ContextSourceRegistration) -> Clearable<bool> {
+    match registration.access.local_scope() {
+        LocalScope::LocalOnly => Clearable::Set(true),
+        LocalScope::Cascading => Clearable::Absent,
+    }
 }
 
 /// The `q` of `subscription` spelled in the terms of `names`, when the copy carries it.
@@ -215,6 +227,7 @@ impl ReducedSubscription {
                 notification: Some(notification),
                 throttling: Clearable::from_option(subscription.delivery.throttling),
                 expires_at: Clearable::from_option(subscription.lifecycle.standing.expires_at),
+                local_only: copy_local_only(registration),
                 ..SubscriptionRequest::default()
             },
         })
@@ -254,6 +267,7 @@ impl ReducedSubscription {
             dataset_id: deleting(given.dataset_id, CopyMember::DatasetId, held),
             throttling: deleting(given.throttling, CopyMember::Throttling, held),
             expires_at: deleting(given.expires_at, CopyMember::ExpiresAt, held),
+            local_only: deleting(given.local_only, CopyMember::LocalOnly, held),
             ..given
         }
     }

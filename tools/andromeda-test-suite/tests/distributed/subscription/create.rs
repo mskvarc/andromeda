@@ -39,4 +39,5 @@ mod n_sub_cre_8000;
 mod n_sub_cre_8001;
 mod n_sub_cre_8002;
 mod n_sub_cre_8007;
+mod n_sub_cre_9902;
 mod o_sub_cre_6400;

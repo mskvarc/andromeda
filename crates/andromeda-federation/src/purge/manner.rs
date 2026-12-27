@@ -43,7 +43,6 @@ impl PurgeManner {
     /// As [`context_source_info`].
     pub(crate) fn of(registration: &ContextSourceRegistration, rest: String, datasets: DatasetOverlap<'_>) -> Result<PurgeManner, FederationError> {
         let info = context_source_info(registration)?;
-        let management = registration.access.management.as_ref();
         Ok(PurgeManner {
             rest,
             context: info.jsonld_context,
@@ -53,7 +52,7 @@ impl PurgeManner {
                 DatasetOverlap::Unnamed | DatasetOverlap::Listed(_) => Vec::new(),
             },
             headers: info.custom,
-            scope: management.and_then(|management| management.local_only).unwrap_or(LocalScope::Cascading),
+            scope: registration.access.local_scope(),
         })
     }
 

@@ -26,4 +26,5 @@ mod n_sub_upd_7662;
 mod n_sub_upd_7663;
 mod n_sub_upd_7664;
 mod n_sub_upd_7665;
+mod n_sub_upd_9018;
 mod o_sub_upd_6803;

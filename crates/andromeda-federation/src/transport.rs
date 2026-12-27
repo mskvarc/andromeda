@@ -52,17 +52,19 @@ impl FederationService {
     pub(crate) fn build_request(&self, forwarded: ForwardedRequest<'_>) -> Result<reqwest::RequestBuilder, FederationError> {
         // Clause 5.5.13 through clause 6.3.18: a `localOnly` registration is
         // asked for its own data only.
-        let url = match forwarded.registration.access.management.as_ref().and_then(|management| management.local_only) {
-            Some(LocalScope::LocalOnly) => with_local_scope(forwarded.url),
-            Some(LocalScope::Cascading) | None => forwarded.url,
+        let url = match forwarded.registration.access.local_scope() {
+            LocalScope::LocalOnly => with_local_scope(forwarded.url),
+            LocalScope::Cascading => forwarded.url,
         };
         self.build_unscoped_request(ForwardedRequest { url, ..forwarded })
     }
 
     /// Build a request exactly as [`Self::build_request`] does, except that
-    /// the URL is sent as given: a request about the Context Source itself
-    /// rather than about its data (clause 5.15.1 defines no parameter at all)
-    /// carries no local scope.
+    /// the URL is sent as given. A request about the Context Source itself
+    /// rather than about its data carries no local scope (clause 5.15.1 defines
+    /// no parameter at all). Clause 6.3.18 defines `local` for no Subscription
+    /// resource, so the local scope of a Subscription is its own `localOnly`
+    /// (clause 5.5.13).
     pub(crate) fn build_unscoped_request(&self, forwarded: ForwardedRequest<'_>) -> Result<reqwest::RequestBuilder, FederationError> {
         let ForwardedRequest {
             method,

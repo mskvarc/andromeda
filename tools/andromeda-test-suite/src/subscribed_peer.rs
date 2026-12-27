@@ -5,6 +5,13 @@ use crate::{broker, broker::BrokerClient, namespace::Namespace, peer_role::PeerR
 use googletest::prelude::*;
 use ngsi_ld::registration::{CSourceRegistration, DistributedOperation, EntityInfo, RegistrationInfo, RegistrationMode};
 
+/// The operations that place, update and withdraw a subscription copy at a source.
+pub const COPY_OPERATIONS: [DistributedOperation; 3] = [
+    DistributedOperation::CreateSubscription,
+    DistributedOperation::UpdateSubscription,
+    DistributedOperation::DeleteSubscription,
+];
+
 /// Registers broker B on `broker` for the `kind` identifiers and type of the test, naming the Property `property` when
 /// there is one, with the operations that place, update and withdraw a subscription copy there.
 ///
@@ -21,11 +28,7 @@ pub async fn register_subscribed_peer(broker: &BrokerClient, namespace: &Namespa
         .id(namespace.registration_id("b")?)
         .information([information])
         .mode(RegistrationMode::Inclusive)
-        .operations([
-            DistributedOperation::CreateSubscription,
-            DistributedOperation::UpdateSubscription,
-            DistributedOperation::DeleteSubscription,
-        ])
+        .operations(COPY_OPERATIONS)
         .build()?;
     broker.registrations().register(&registration).send().await?;
     Ok(())
