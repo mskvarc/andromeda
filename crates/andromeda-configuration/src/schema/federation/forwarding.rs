@@ -51,6 +51,7 @@ pub struct ForwardingConfig {
     #[schemars(
         description = "The most bytes of context source answers the broker holds at once, over every request of every tenant. An answer counts from its first byte until the request that read it is answered. It counts for its bytes, or for 16 bytes for each of its JSON values where that is more. A Snapshot of long histories reads many answers before it stores them, so raise this where one is captured incomplete. An answer that would take the total past this is not read, and the broker goes on without it as it does without one larger than `federation.forwarding.max_answer_body`. The last eighth is kept for answers of at most 64 KiB, as far as `federation.forwarding.max_answer_body` leaves room for it. An answer costs the broker several times its size while it is decoded, so size this to the memory the broker may use."
     )]
+    #[schemars(extend("x-andromeda-stability" = "experimental"))]
     pub max_answers_in_flight: HumanByteSize,
     /// Whether a Context Source whose endpoint resolves into private or
     /// reserved address space is `allowed` or `refused`. Checked against the

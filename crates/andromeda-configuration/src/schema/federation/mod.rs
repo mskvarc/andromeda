@@ -30,6 +30,7 @@ pub struct ResponseCacheConfig {
     #[schemars(
         description = "The most bytes of answers each tenant's cache holds. A cache that has no room for an answer, by this or by `federation.response_cache.max_entries`, keeps none until one it holds expires, and the context source is asked again meanwhile."
     )]
+    #[schemars(extend("x-andromeda-stability" = "experimental"))]
     pub max_size: HumanByteSize,
 }
 
