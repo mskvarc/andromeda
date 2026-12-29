@@ -227,14 +227,23 @@ fn the_descriptor_holds_every_compound_rule_with_every_key_it_names() -> Result<
     Ok(())
 }
 
+/// The bounds on the Context Source answers held at once, each a key marked by
+/// itself.
+const EXPERIMENTAL_KEYS: [&str; 2] = ["federation.forwarding.max_answers_in_flight", "federation.response_cache.max_size"];
+
 /// HTTP/3 and every extension are experimental, so the descriptor marks their
-/// tables and, through each table, its keys. The `extensions.mode` override
-/// that turns them all off, and everything else, is stable.
+/// tables and, through each table, its keys. The bounds on Context Source
+/// answers held at once are experimental keys of stable tables. The
+/// `extensions.mode` override that turns the extensions all off, and everything
+/// else, is stable.
 #[test]
 fn the_descriptor_gives_every_table_and_key_its_stability() -> Result<(), ReferenceError> {
     let value = sonic_rs::to_value(&configuration_descriptor()?)?;
-    let experimental =
-        |path: &str| path.split('.').take(2).collect::<Vec<_>>() == ["server", "http3"] || (path.starts_with("extensions.") && path != "extensions.mode");
+    let experimental = |path: &str| {
+        path.split('.').take(2).collect::<Vec<_>>() == ["server", "http3"]
+            || (path.starts_with("extensions.") && path != "extensions.mode")
+            || EXPERIMENTAL_KEYS.contains(&path)
+    };
     let misplaced: Vec<String> = ["tables", "keys"]
         .into_iter()
         .flat_map(|list| value[list].as_array().into_iter().flatten())
@@ -249,21 +258,31 @@ fn the_descriptor_gives_every_table_and_key_its_stability() -> Result<(), Refere
 }
 
 /// The note stands once for each marked table, directly above its header, and
-/// not again above each key that takes the table's stability.
+/// not again above each key that takes the table's stability. A key marked by
+/// itself carries the note in its own comment, above its limits.
 #[test]
-fn the_template_notes_each_experimental_table_once_above_its_header() -> Result<(), ReferenceError> {
+fn the_template_notes_each_experimental_table_and_key_once() -> Result<(), ReferenceError> {
     let template = configuration_template()?;
     let note = "# This is experimental, so it may change or go away in any release.";
     let lines: Vec<&str> = template.lines().collect();
-    let followed: Vec<&str> = lines
-        .windows(2)
-        .filter(|pair| pair[0] == note)
-        .map(|pair| pair[1].trim_start_matches("# "))
+    let noted: Vec<&str> = lines
+        .iter()
+        .enumerate()
+        .filter(|(_, line)| **line == note)
+        .filter_map(|(at, _)| {
+            lines
+                .iter()
+                .skip(at + 1)
+                .find(|line| !line.starts_with('#') || line.trim_start_matches("# ").starts_with('['))
+                .map(|line| line.trim_start_matches("# "))
+        })
         .collect();
     assert_eq!(
-        followed,
+        noted,
         [
             "[server.http3]",
+            "max_answers_in_flight = \"256 MiB\"",
+            "max_size = \"256 MiB\"",
             "[extensions.cursor_pagination]",
             "[extensions.temporal_delete_by_query]",
             "[extensions.temporal_aggregation_grouping]",

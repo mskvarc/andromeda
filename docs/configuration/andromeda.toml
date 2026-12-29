@@ -1586,6 +1586,8 @@ max_answer_body = "64 MiB"
 # room for it. An answer costs the broker several times its size while it is
 # decoded, so size this to the memory the broker may use.
 #
+# This is experimental, so it may change or go away in any release.
+#
 # Must be at least `federation.forwarding.max_answer_body`.
 #
 # It must fit the platform's address width.
@@ -1696,6 +1698,8 @@ max_entries = 1024
 # for an answer, by this or by `federation.response_cache.max_entries`, keeps
 # none until one it holds expires, and the context source is asked again
 # meanwhile.
+#
+# This is experimental, so it may change or go away in any release.
 #
 # Must be above zero.
 max_size = "256 MiB"

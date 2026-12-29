@@ -846,7 +846,8 @@
                 "string",
                 "integer"
               ],
-              "minimum": 0
+              "minimum": 0,
+              "x-andromeda-stability": "experimental"
             },
             "max_concurrent": {
               "description": "The most forwarded requests one operation has in flight at once. A `join` of whole entities also fetches at most this many linked entities of one level from context sources at once, each through a forwarded retrieval held to the same bound. A `q` that crosses a relationship, and a `join` of split entities, ask for up to 100 linked entities in one query, and for one at a time of a context source that takes no query. At most this many of these queries and retrievals are under way at once, each query held to the same bound over the context sources it goes to.",
@@ -978,7 +979,8 @@
                 "string",
                 "integer"
               ],
-              "minimum": 0
+              "minimum": 0,
+              "x-andromeda-stability": "experimental"
             }
           },
           "additionalProperties": false
