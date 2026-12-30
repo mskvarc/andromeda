@@ -1,5 +1,70 @@
 # Changelog
 
+## [1.1.3](https://github.com/mskvarc/andromeda/compare/v1.1.2...v1.1.3) - 2026-12-30
+
+### Highlights
+
+**Purges at Context Sources are corrected.** When both the purge and the registration have an `idPattern`, only the Entities that both match are deleted. 1.1.2 deleted every Entity the client's pattern matched. A purge that filters on several Attributes and deletes them now removes each of them, also when they are registered separately at one source, where 1.1.2 could leave one and answer `204`. If a source completes a purge only in part, the answer is `207` and names what is left. With the `purge_dataset_scope` extension on, a purge that names several `datasetId`s deletes the instances of all of them, not only of the first.
+
+**Subscriptions reach sources registered with `localOnly`.** 1.1.2 answered `201` for such a Subscription, but an Andromeda source never got its copy, so nobody was notified of changes there. The source now holds a copy limited to its own Entities, and the copy follows when the `localOnly` of the registration changes. A client can no longer get past `localOnly` with `local=false` when it merges an Entity or asks for the available types and attributes.
+
+**Forwarded writes reach Attributes named by an IRI.** Updating, replacing or deleting such an Attribute at a Context Source failed in 1.1.2, for current Entities and for their history. A `datasetId` with characters such as `+` or `&` now also arrives unchanged when the deletion of an Attribute's history is forwarded.
+
+**Answers of Context Sources are limited in size.** A source that sent a huge or endless answer could use up the broker's memory. The broker now stops reading at a limit, answers from the other sources and names the registration it left out in an `NGSILD-Warning`.
+
+### Upgrade notes
+
+The [upgrade guide](https://andromeda.skvarc.com/docs/operations/upgrades/) has the steps and every change in detail.
+
+- **Back up every database first, because the upgrade is one-way.** 1.1.2 refuses a database that 1.1.3 has migrated. Coming from 1.1.2, each tenant runs one migration the first time it opens. It changes no table and no Entity, only the records of Subscription copies.
+- **Subscribers may get notifications they didn't get before.** After the upgrade the broker places the missing copies at sources registered with `localOnly` and updates the existing ones, in the background. Coming from 1.1.1 or earlier, a missing copy is placed only once the Subscription or the registration is updated.
+- **Very large answers of Context Sources are now left out.** By default one answer may hold 64 MiB and 4,000,000 JSON values, geometry positions included, and one Entity in it 1,000,000 values. All answers held at once share 256 MiB, which temporal queries and Snapshots over very long histories can exceed. If a warning names one of your sources, raise `federation.forwarding.max_answer_body`, `request_limits.max_json_values`, `request_limits.max_entity_json_values` or `federation.forwarding.max_answers_in_flight`, whichever it went past.
+- **Two of the new limits may still change.** `federation.forwarding.max_answers_in_flight`, for all answers held at once, and `federation.response_cache.max_size`, for each tenant's cache of answers, are experimental. Both default to 256 MiB, and a later release may change or remove them.
+- **A registration that offers `purgeEntity` should offer `queryEntity` too.** For some purges the broker now has to ask the source first which Entities match, for example when the purge and the registration have different `idPattern`s. If the registration offers no query, or the source answers with more Entities than `federation.query.max_entities`, 10,000 by default, nothing is purged under it and the answer reports an error.
+- **With `purge_dataset_scope` on, `datasetId` and `deleteAll=true` need `drop` or `keep`.** Without either, the purge is refused with `400` `BadRequestData`. 1.1.2 ignored the parameter and deleted whole Entities.
+
+### Changes
+
+#### 🐛 Bug Fixes
+
+- mark source answer limits experimental ([#552](https://github.com/mskvarc/andromeda/issues/552))
+- bound what a context source answers ([#552](https://github.com/mskvarc/andromeda/issues/552))
+- place local-only copies at localOnly sources ([#1479](https://github.com/mskvarc/andromeda/issues/1479))
+- hold a localOnly source to its local scope ([#1478](https://github.com/mskvarc/andromeda/issues/1478))
+- encode the datasetId of a forwarded delete ([#1477](https://github.com/mskvarc/andromeda/issues/1477))
+- forward writes to attributes named by an IRI ([#1476](https://github.com/mskvarc/andromeda/issues/1476))
+- refuse a dataset purge without drop or keep ([#1475](https://github.com/mskvarc/andromeda/issues/1475))
+- purge filtered attributes registered apart ([#1473](https://github.com/mskvarc/andromeda/issues/1473))
+- hold a purge to the registered idPattern ([#1461](https://github.com/mskvarc/andromeda/issues/1461))
+- name only asked-for types in purge errors ([#1467](https://github.com/mskvarc/andromeda/issues/1467))
+- report a purge a source completed in part ([#1464](https://github.com/mskvarc/andromeda/issues/1464))
+- purge the instance of every named dataset ([#1468](https://github.com/mskvarc/andromeda/issues/1468))
+
+<details>
+<summary>Internal changes (8)</summary>
+
+#### 🔧 Refactor
+
+- do all percent-encoding through pct
+
+#### 📚 Documentation
+
+- add the openssf badge to the readme
+
+#### 📦 Dependencies
+
+- update googletest to 0.15.0
+- update smallvec to 2.0.0
+- update dependencies
+
+#### 🧪 Tests
+
+- rehearse upgrades from v1.1.2
+- time an upload from before its request
+- allow for the maintenance connection
+
+</details>
+
 ## [1.1.2](https://github.com/mskvarc/andromeda/compare/v1.1.1...v1.1.2) - 2026-12-26
 
 ### Highlights
@@ -306,97 +371,7 @@ The [upgrade guide](https://andromeda.skvarc.com/docs/operations/upgrades/) has 
 - **expansion:** expand typed fields without text ([#1100](https://github.com/mskvarc/andromeda/issues/1100))
 - **storage:** write the Temporal Evolution in the entity update ([#1120](https://github.com/mskvarc/andromeda/issues/1120))
 
-<details>
-<summary>Internal changes (66)</summary>
-
-#### 🔧 Refactor
-
-- **storage:** clean up the v1.1.2 migrations ([#1204](https://github.com/mskvarc/andromeda/issues/1204))
-- split the entity map store into records and expiry ([#1294](https://github.com/mskvarc/andromeda/issues/1294))
-- split the context registry store into entries and their upkeep ([#1293](https://github.com/mskvarc/andromeda/issues/1293))
-- split the entity reader into the four reads its callers make ([#1292](https://github.com/mskvarc/andromeda/issues/1292))
-- split the registration store into the four ports its callers use ([#1291](https://github.com/mskvarc/andromeda/issues/1291))
-- split the snapshot store into records, preparation jobs and lifetime ([#590](https://github.com/mskvarc/andromeda/issues/590))
-- split the subscription store into the four ports its callers use ([#589](https://github.com/mskvarc/andromeda/issues/589))
-- spell NGSI-LD terms only in vocabulary ([#586](https://github.com/mskvarc/andromeda/issues/586))
-- read language tags and ranges with endonym
-- read a geometry string with the geometry object reader ([#1182](https://github.com/mskvarc/andromeda/issues/1182))
-- **literal:** write processor values through the canonical writer ([#1097](https://github.com/mskvarc/andromeda/issues/1097))
-- pass typed values instead of bool flags ([#1218](https://github.com/mskvarc/andromeda/issues/1218))
-- **storage:** list subscription columns once ([#1217](https://github.com/mskvarc/andromeda/issues/1217))
-- rename AndromedaState to TenantServices ([#1219](https://github.com/mskvarc/andromeda/issues/1219))
-- **http:** declare how each request body is bounded ([#555](https://github.com/mskvarc/andromeda/issues/555))
-- **tasks:** share driver spawn and restart ([#536](https://github.com/mskvarc/andromeda/issues/536))
-- **tasks:** drop scheduled run-now control ([#537](https://github.com/mskvarc/andromeda/issues/537))
-- **tasks:** confine spawns to listed owners ([#520](https://github.com/mskvarc/andromeda/issues/520))
-- **tenancy:** run teardowns in keyed slots ([#519](https://github.com/mskvarc/andromeda/issues/519))
-- **json:** parse and write json with sonic-rs ([#30](https://github.com/mskvarc/andromeda/issues/30))
-- **storage:** guard a reused column layout ([#897](https://github.com/mskvarc/andromeda/issues/897))
-
-#### 📚 Documentation
-
-- describe the security entries of a release
-- state the horizon a create writes
-- raise the test count in the README
-- code map
-- point to the conformance statement from the readme introduction
-- update readme
-- **contributing:** let a stored literal reorder its members ([#1097](https://github.com/mskvarc/andromeda/issues/1097))
-- **temporal:** state what a long walk costs ([#304](https://github.com/mskvarc/andromeda/issues/304))
-- **release:** bump the version and compose file in the release steps
-
-#### 📦 Dependencies
-
-- drop an unused dependency of the notification crate
-- bump xsd-rs and jsonld
-
-#### 🏗️ Build
-
-- link security advisories in the changelog
-- name the test feature the write tests use
-
-#### 👷 CI
-
-- attach the compose file to every stable release
-- attach the NGSI-LD conformance statement to every release ([#1298](https://github.com/mskvarc/andromeda/issues/1298))
-- attest every release asset ([#1297](https://github.com/mskvarc/andromeda/issues/1297))
-
-#### 🧪 Tests
-
-- read notifications of two entities in any order
-- aggregate over a declared, unrecorded name ([#1308](https://github.com/mskvarc/andromeda/issues/1308))
-- hold the conformance statement to the pro forma and the suite ([#1299](https://github.com/mskvarc/andromeda/issues/1299))
-- give every suite test an id of its own ([#1296](https://github.com/mskvarc/andromeda/issues/1296))
-- add the trait_capability gate refusing holders that use a small part of their trait ([#607](https://github.com/mskvarc/andromeda/issues/607))
-- cover iso 8601 durations on ngsi-ld 3.0.1 ([#1204](https://github.com/mskvarc/andromeda/issues/1204))
-- **lexicon:** pin the accessors the mutation run saw survive ([#1207](https://github.com/mskvarc/andromeda/issues/1207))
-- **lexicon:** pin every spelling and refusal exactly ([#1207](https://github.com/mskvarc/andromeda/issues/1207))
-- **suite:** read lang under a default language ([#1241](https://github.com/mskvarc/andromeda/issues/1241))
-- **suite:** allow clock steps in a_ntf_dlv_9014
-- **suite:** group every private-tenant test
-- pin geometry strings in every read and query ([#1182](https://github.com/mskvarc/andromeda/issues/1182))
-- pin geometry strings as their objects ([#1182](https://github.com/mskvarc/andromeda/issues/1182))
-- **suite:** pin write atomicity under failures and crashes
-- **extraction:** pin batch value limit order ([#1268](https://github.com/mskvarc/andromeda/issues/1268))
-- **entity:** pin a stored literal's respelling ([#1097](https://github.com/mskvarc/andromeda/issues/1097))
-- refuse undefined parameters on `@context` ([#1126](https://github.com/mskvarc/andromeda/issues/1126))
-- pin the Core `@context` paths mutants missed ([#50](https://github.com/mskvarc/andromeda/issues/50))
-- **suite:** pin the common HTTP request and response rules ([#283](https://github.com/mskvarc/andromeda/issues/283))
-- **suite:** gate relayed notifications by cooldown and throttling ([#275](https://github.com/mskvarc/andromeda/issues/275))
-- **suite:** prove federation reaches its domains through the API alone ([#274](https://github.com/mskvarc/andromeda/issues/274))
-- **suite:** read entity map expiry bounds once the map is answered
-- **temporal:** pin one history read per page ([#304](https://github.com/mskvarc/andromeda/issues/304))
-- **suite:** pin relationship instance ids and the supported content characters
-- **suite:** ask for keyValues through options in n_qry_fmt_0001
-- **suite:** send comma-separated type lists as written
-- **suite:** correct clause and paging notes in etsi ports
-
-#### 🧹 Chores
-
-- replace kind labels with issue types
-- update dependencies
-
-</details>
+This list leaves out 66 internal changes. The [commit history](https://github.com/mskvarc/andromeda/compare/v1.1.1...v1.1.2) has them.
 
 ## [1.1.1](https://github.com/mskvarc/andromeda/compare/v1.1.0...v1.1.1) - 2026-12-08
 
