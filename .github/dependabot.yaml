@@ -71,6 +71,10 @@ updates:
       - /tools/andromeda-test-suite/stacks/pgbouncer
       - /tools/andromeda-test-suite/stacks/templates
       - /tools/andromeda-test-suite/stacks/upgrade
+    # The upgrade tests start from the release they name, and the quick start names the release it ships with, so neither
+    # follows the newest Andromeda image. A dependency is named without its registry.
+    ignore:
+      - dependency-name: "*/andromeda"
     schedule:
       interval: monthly
     labels: [dependencies]
