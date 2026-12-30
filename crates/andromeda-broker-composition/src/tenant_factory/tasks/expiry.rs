@@ -145,7 +145,7 @@ fn register_cached_context_invalidation(
 ) -> Result<(), TenantAssemblyError> {
     let schedule =
         PeriodicSchedule::new(CACHED_CONTEXT_INVALIDATION_INTERVAL, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("cached-context-invalidation").map_err(AssemblyInvariant::from)?;
+    let name = "cached-context-invalidation".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -181,7 +181,7 @@ fn register_entity_expiry(
     expiry_batch_size: EntityExpiryBatchSize,
 ) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("entity-expiry").map_err(AssemblyInvariant::from)?;
+    let name = "entity-expiry".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -222,7 +222,7 @@ where
     V: SubscriptionVariant + 'static,
 {
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from(task_name).map_err(AssemblyInvariant::from)?;
+    let name = task_name.parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -267,7 +267,7 @@ fn register_registration_expiry(
     cadence: Duration,
 ) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("registration-expiry").map_err(AssemblyInvariant::from)?;
+    let name = "registration-expiry".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

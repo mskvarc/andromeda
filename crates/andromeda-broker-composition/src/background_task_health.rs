@@ -181,7 +181,7 @@ mod tests {
 
     fn registration(name: &str, criticality: TaskCriticality) -> TaskRegistration {
         TaskRegistration::new(
-            TaskName::try_from(name).expect("a valid task name"),
+            name.parse::<TaskName>().expect("a valid task name"),
             criticality,
             RestartPolicy::Never,
             ShutdownPolicy::new(Duration::from_secs(1)),

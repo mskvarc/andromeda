@@ -57,7 +57,7 @@ pub(crate) fn register_postgresql_maintenance(
     let profile = PolicyProfile::from_profile(config.profile);
     let schedule = PeriodicSchedule::new(profile.cadence, InitialExecution::AfterCadence, MissedTickPolicy::Skip)?.with_jitter(profile.maximum_jitter)?;
     let registration = TaskRegistration::new(
-        TaskName::try_from("postgresql-maintenance")?,
+        "postgresql-maintenance".parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(profile.cadence)),
         ShutdownPolicy::new(Duration::from_secs(30)),
@@ -88,7 +88,7 @@ pub(crate) fn register_postgresql_maintenance(
 fn register_repack_task(supervisor: &TaskSupervisor, repack: Arc<RepackTask>, profile: PolicyProfile) -> Result<(), MaintenanceRegistrationError> {
     let schedule = PeriodicSchedule::new(profile.cadence, InitialExecution::AfterCadence, MissedTickPolicy::Skip)?.with_jitter(profile.maximum_jitter)?;
     let registration = TaskRegistration::new(
-        TaskName::try_from("postgresql-repack")?,
+        "postgresql-repack".parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(profile.cadence)),
         ShutdownPolicy::new(Duration::from_secs(60)),

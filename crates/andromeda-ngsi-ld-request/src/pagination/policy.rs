@@ -190,7 +190,7 @@ mod tests {
     };
 
     /// The context a request naming none pages under.
-    static CORE: LazyLock<PageContext> = LazyLock::new(|| PageContext::try_from("https://example.com/core.jsonld").expect("an IRI"));
+    static CORE: LazyLock<PageContext> = LazyLock::new(|| "https://example.com/core.jsonld".parse::<PageContext>().expect("an IRI"));
 
     /// The query every request of these tests is read for.
     static QUERY: LazyLock<QueryDigest> = LazyLock::new(|| QueryDigest::of(Some("type=Vehicle")));
@@ -209,7 +209,7 @@ mod tests {
     }
 
     fn user_context() -> PageContext {
-        PageContext::try_from("https://example.com/a.jsonld").expect("an IRI")
+        "https://example.com/a.jsonld".parse::<PageContext>().expect("an IRI")
     }
 
     fn after(id: &str) -> PageCursor {

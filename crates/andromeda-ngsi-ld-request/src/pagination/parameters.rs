@@ -160,13 +160,13 @@ impl<'de> Deserialize<'de> for PageParameters {
             context: wire
                 .context
                 .as_deref()
-                .map(PageContext::try_from)
+                .map(str::parse::<PageContext>)
                 .transpose()
                 .map_err(|error| DeserializeError::custom(PageParameterError::from(error)))?,
             query: wire
                 .query
                 .as_deref()
-                .map(QueryDigest::try_from)
+                .map(str::parse::<QueryDigest>)
                 .transpose()
                 .map_err(|error| DeserializeError::custom(PageParameterError::from(error)))?,
         })
@@ -197,7 +197,7 @@ fn page_number(raw: Option<&str>, parameter: PageParameter) -> Result<Option<u32
 
 /// Read the `cursor` parameter from the text the request spells it with.
 fn page_cursor(raw: Option<&str>) -> Result<Option<CursorRequest>, PageParameterError> {
-    raw.map(CursorRequest::try_from).transpose().map_err(PageParameterError::from)
+    raw.map(str::parse::<CursorRequest>).transpose().map_err(PageParameterError::from)
 }
 
 #[cfg(test)]

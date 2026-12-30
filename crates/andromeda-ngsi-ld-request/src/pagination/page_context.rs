@@ -7,6 +7,7 @@
 //! refused when its own context is another.
 
 use iri_rs::IriBuf;
+use std::str::FromStr;
 use thiserror::Error;
 
 /// The query-string parameter a page pointer carries the walk's context in.
@@ -39,10 +40,10 @@ impl PageContext {
 #[error("invalid pageContext: not an IRI")]
 pub struct PageContextError;
 
-impl TryFrom<&str> for PageContext {
-    type Error = PageContextError;
+impl FromStr for PageContext {
+    type Err = PageContextError;
 
-    fn try_from(text: &str) -> Result<PageContext, PageContextError> {
+    fn from_str(text: &str) -> Result<PageContext, PageContextError> {
         IriBuf::new(text.to_owned()).map(PageContext).map_err(|_| PageContextError)
     }
 }
@@ -56,11 +57,11 @@ mod tests {
     #[test]
     fn a_pointer_value_reads_back_as_the_context_it_spells() {
         let context = IriBuf::new("https://example.com/a.jsonld".to_owned()).expect("an IRI");
-        assert_eq!(PageContext::try_from("https://example.com/a.jsonld"), Ok(PageContext::new(context)));
+        assert_eq!("https://example.com/a.jsonld".parse::<PageContext>(), Ok(PageContext::new(context)));
     }
 
     #[test]
     fn a_pointer_value_that_is_not_an_iri_is_refused() {
-        assert!(PageContext::try_from("not an iri").is_err());
+        assert!("not an iri".parse::<PageContext>().is_err());
     }
 }

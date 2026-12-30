@@ -29,7 +29,7 @@ pub(super) fn register_tenant_slots<K: Eq + Hash + Clone + Send + Sync + 'static
     name: &str,
     width: NonZeroUsize,
 ) -> Result<KeyedSlots<K>, TenantAssemblyError> {
-    let name = TaskName::try_from(name).map_err(AssemblyInvariant::from)?;
+    let name = name.parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -55,7 +55,7 @@ mod tests {
 
         let _slots: KeyedSlots<u32> = register_tenant_slots(&supervisor, "tenant-slots", NonZeroUsize::MIN).expect("the slots register");
 
-        let name = TaskName::try_from("tenant-slots").expect("a valid task name");
+        let name = "tenant-slots".parse::<TaskName>().expect("a valid task name");
         assert!(supervisor.health(&name).await.is_some(), "the slots' task is listed");
     }
 

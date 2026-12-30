@@ -39,7 +39,7 @@ const FOLD_CADENCE: Duration = Duration::from_secs(30);
 /// schedule or the supervisor refuses the registration.
 pub(super) fn register_discovery_census_fold(supervisor: &TaskSupervisor, pacer: Arc<BackgroundPacer>, pool: PgPool) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(FOLD_CADENCE, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("discovery-census-fold").map_err(AssemblyInvariant::from)?;
+    let name = "discovery-census-fold".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

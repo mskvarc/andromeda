@@ -109,8 +109,8 @@ impl ExtensionVersion {
     }
 }
 
-impl TryFrom<&str> for ExtensionVersion {
-    type Error = ExtensionVersionError;
+impl FromStr for ExtensionVersion {
+    type Err = ExtensionVersionError;
 
     /// Read what `pg_extension.extversion` or
     /// `pg_available_extensions.default_version` holds.
@@ -121,7 +121,7 @@ impl TryFrom<&str> for ExtensionVersion {
     /// version that cannot be read cannot be shown to meet a floor. A version
     /// of two components (`3.0`) is the first release of that minor line, so
     /// its patch is zero.
-    fn try_from(value: &str) -> Result<ExtensionVersion, ExtensionVersionError> {
+    fn from_str(value: &str) -> Result<ExtensionVersion, ExtensionVersionError> {
         let mut components = value.split('.');
         let (Some(major), Some(minor)) = (components.next(), components.next()) else {
             return Err(ExtensionVersionError::MissingMinor);
@@ -164,7 +164,7 @@ impl TryFrom<Option<String>> for ExtensionPresence {
     fn try_from(extversion: Option<String>) -> Result<ExtensionPresence, ExtensionVersionError> {
         match extversion {
             None => Ok(ExtensionPresence::Absent),
-            Some(raw) => ExtensionVersion::try_from(raw.as_str()).map(ExtensionPresence::Installed),
+            Some(raw) => raw.parse::<ExtensionVersion>().map(ExtensionPresence::Installed),
         }
     }
 }
@@ -193,7 +193,9 @@ impl ExtensionVersion {
     /// Returns [`SchemaContractError::ExtensionVersionValue`], naming the
     /// extension, when it is no version.
     pub fn reported(extension: TrackedExtension, reported: &str) -> Result<ExtensionVersion, SchemaContractError> {
-        ExtensionVersion::try_from(reported).map_err(|source| SchemaContractError::ExtensionVersionValue { extension, source })
+        reported
+            .parse::<ExtensionVersion>()
+            .map_err(|source| SchemaContractError::ExtensionVersionValue { extension, source })
     }
 }
 
@@ -489,7 +491,7 @@ mod tests {
             ("3.0", ExtensionVersion::new(3, 0, 0)),
         ];
         for (raw, expected) in readable {
-            match ExtensionVersion::try_from(raw) {
+            match raw.parse::<ExtensionVersion>() {
                 Ok(version) => pretty_assertions::assert_eq!(version, expected),
                 Err(error) => panic!("{raw} is a readable extension version: {error}"),
             }
@@ -500,7 +502,7 @@ mod tests {
     fn an_unreadable_extension_version_is_refused_rather_than_assumed_to_be_zero() {
         for raw in ["x.y", "3.x", ".4", "3.6.x"] {
             assert!(
-                matches!(ExtensionVersion::try_from(raw), Err(ExtensionVersionError::Component(_))),
+                matches!(raw.parse::<ExtensionVersion>(), Err(ExtensionVersionError::Component(_))),
                 "{raw:?} must be refused"
             );
         }
@@ -510,7 +512,7 @@ mod tests {
     fn an_extension_version_without_a_minor_component_is_refused() {
         for raw in ["", "3"] {
             assert!(
-                matches!(ExtensionVersion::try_from(raw), Err(ExtensionVersionError::MissingMinor)),
+                matches!(raw.parse::<ExtensionVersion>(), Err(ExtensionVersionError::MissingMinor)),
                 "{raw:?} must be refused"
             );
         }

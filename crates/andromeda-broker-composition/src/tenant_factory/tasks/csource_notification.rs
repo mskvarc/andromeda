@@ -220,7 +220,7 @@ fn register_csource_notification_processor(
         tenant,
     } = ports;
     let restart_delay = Duration::from_secs(1);
-    let name = TaskName::try_from("csource-notification-events").map_err(AssemblyInvariant::from)?;
+    let name = "csource-notification-events".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::TenantDegrading,

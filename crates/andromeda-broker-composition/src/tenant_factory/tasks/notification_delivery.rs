@@ -108,7 +108,7 @@ fn register_delivery_drain(
         .max(config.queue.poll_interval.duration())
         .max(Duration::from_secs(1));
     let fallback = DrainFallbackPolicy::new(fallback_floor, fallback_ceiling).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("notification-delivery").map_err(AssemblyInvariant::from)?;
+    let name = "notification-delivery".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::TenantDegrading,
@@ -183,7 +183,7 @@ fn register_delivery_cleanup(
     let cadence = config.retention.sweep_interval.duration().max(Duration::from_secs(1));
     let retention = CleanupRetention::configured(config)?;
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::AfterCadence, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("notification-delivery-cleanup").map_err(AssemblyInvariant::from)?;
+    let name = "notification-delivery-cleanup".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

@@ -52,7 +52,7 @@ pub(super) fn register_table_size_gauges(
     tenant: &TenantRef,
 ) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(SAMPLE_CADENCE, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("table-size-gauges").map_err(AssemblyInvariant::from)?;
+    let name = "table-size-gauges".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

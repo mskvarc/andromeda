@@ -1,6 +1,7 @@
 //! The `cursor` parameter a request carries (clause 5.5.9.1).
 
 use andromeda_ngsi_ld_query::cursor::{CursorDecodeError, PageCursor};
+use std::str::FromStr;
 use thiserror::Error;
 
 /// What a request's `cursor` parameter asks for.
@@ -31,8 +32,8 @@ pub enum CursorRequestError {
     Undecodable(#[source] CursorDecodeError),
 }
 
-impl TryFrom<&str> for CursorRequest {
-    type Error = CursorRequestError;
+impl FromStr for CursorRequest {
+    type Err = CursorRequestError;
 
     /// Read the value of a `cursor` parameter: empty starts a walk, anything
     /// else is the opaque token of a position.
@@ -41,11 +42,12 @@ impl TryFrom<&str> for CursorRequest {
     ///
     /// Returns [`CursorRequestError::Undecodable`] for a non-empty token that
     /// does not decode to a [`PageCursor`].
-    fn try_from(value: &str) -> Result<CursorRequest, CursorRequestError> {
+    fn from_str(value: &str) -> Result<CursorRequest, CursorRequestError> {
         if value.is_empty() {
             return Ok(CursorRequest::Start);
         }
-        PageCursor::try_from(value)
+        value
+            .parse::<PageCursor>()
             .map(CursorRequest::Continue)
             .map_err(CursorRequestError::Undecodable)
     }
@@ -60,19 +62,19 @@ mod tests {
     /// An empty `cursor=` starts a walk rather than naming a position.
     #[test]
     fn an_empty_cursor_starts_a_walk() {
-        assert_eq!(CursorRequest::try_from(""), Ok(CursorRequest::Start));
+        assert_eq!("".parse::<CursorRequest>(), Ok(CursorRequest::Start));
     }
 
     /// A broker-emitted token continues the walk from its position.
     #[test]
     fn a_token_continues_a_walk() {
         let cursor = PageCursor::After("urn:e:1".parse().expect("valid URI"));
-        assert_eq!(CursorRequest::try_from(cursor.encode().as_str()), Ok(CursorRequest::Continue(cursor)));
+        assert_eq!(cursor.encode().parse::<CursorRequest>(), Ok(CursorRequest::Continue(cursor)));
     }
 
     /// A token that does not decode is refused.
     #[test]
     fn a_malformed_token_is_refused() {
-        assert!(matches!(CursorRequest::try_from("%%%"), Err(CursorRequestError::Undecodable(_))));
+        assert!(matches!("%%%".parse::<CursorRequest>(), Err(CursorRequestError::Undecodable(_))));
     }
 }

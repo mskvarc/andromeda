@@ -129,7 +129,7 @@ fn register_entity_side_effect_drain(
     pacer: Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
     let fallback = DrainFallbackPolicy::new(fallback_floor, fallback_ceiling).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("entity-side-effect-delivery").map_err(AssemblyInvariant::from)?;
+    let name = "entity-side-effect-delivery".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::TenantDegrading,
@@ -168,7 +168,7 @@ fn register_entity_side_effect_reap(
     dead_letter_after: chrono::Duration,
 ) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::AfterCadence, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("entity-side-effect-dead-letter-reap").map_err(AssemblyInvariant::from)?;
+    let name = "entity-side-effect-dead-letter-reap".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

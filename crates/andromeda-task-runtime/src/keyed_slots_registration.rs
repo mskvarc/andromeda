@@ -59,7 +59,7 @@ mod tests {
 
     fn registration(name: &str) -> TaskRegistration {
         TaskRegistration::new(
-            TaskName::try_from(name).expect("a valid task name"),
+            name.parse::<TaskName>().expect("a valid task name"),
             TaskCriticality::Observed,
             RestartPolicy::Never,
             ShutdownPolicy::new(Duration::from_secs(1)),
@@ -92,7 +92,7 @@ mod tests {
         let ended = timeout(Duration::from_secs(5), dropped).await.expect("the work ends");
         assert!(ended.is_err(), "the work was stopped rather than run out");
         assert!(!slots.is_in_flight(&1), "stopped work frees its key");
-        let name = TaskName::try_from("slots").expect("a valid task name");
+        let name = "slots".parse::<TaskName>().expect("a valid task name");
         let health = supervisor.health(&name).await.expect("the slots' task is registered");
         pretty_assertions::assert_eq!(health.state, TaskHealthState::Cancelled);
     }

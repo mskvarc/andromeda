@@ -103,7 +103,7 @@ pub(super) fn register_temporal_intent_drain(
         barrier_wait(queue_config.lease_timeout.duration(), request_timeout),
     ));
     let scheduled_drain = Arc::clone(&drain);
-    let name = TaskName::try_from("temporal-intent-delivery").map_err(AssemblyInvariant::from)?;
+    let name = "temporal-intent-delivery".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::TenantDegrading,

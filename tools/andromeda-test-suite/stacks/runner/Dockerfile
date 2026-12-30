@@ -5,7 +5,7 @@
 # at run time, so the root rust-toolchain.toml, .cargo/config.toml and rustfmt.toml apply as they do on a developer
 # machine, and the registry volume keeps dependencies between runs. CI builds the `suite` stage from a context holding the trees' inputs, which adds the test
 # binaries of the suite and of the upgrade rehearsals as one nextest archive, so a run compiles nothing.
-FROM rust:1.100.1-trixie@sha256:df62ac7989cb1de3fe91497ed50fdb5148534baafcb75bdabef0a5f7b965f7a2 AS toolchain
+FROM rust:1.101.0-trixie@sha256:5acc77a1b13f4770295cabb9bec92ad15fea1f773af2e468a26af954b2fb31be AS toolchain
 
 ARG NEXTEST_VERSION=0.9.152
 

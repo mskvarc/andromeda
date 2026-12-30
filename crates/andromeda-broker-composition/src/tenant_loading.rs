@@ -50,7 +50,7 @@ pub(crate) fn register_tenant_loading(
     build: &TenantBuildConfig,
 ) -> Result<KeyedSlots<SlotTicket>, TenantLoadingRegistrationError> {
     let registration = TaskRegistration::new(
-        TaskName::try_from("tenant-loading")?,
+        "tenant-loading".parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(LOADING_GRACE)),
         ShutdownPolicy::new(LOADING_GRACE),
@@ -74,7 +74,7 @@ mod tests {
         let registered = register_tenant_loading(&supervisor, &TenantBuildConfig::default());
 
         assert!(registered.is_ok(), "{:?}", registered.err());
-        let name = TaskName::try_from("tenant-loading").expect("a valid task name");
+        let name = "tenant-loading".parse::<TaskName>().expect("a valid task name");
         let health = supervisor.health(&name).await.expect("the loading task is registered");
         assert!(!health.state.is_terminal(), "{:?}", health.state);
     }

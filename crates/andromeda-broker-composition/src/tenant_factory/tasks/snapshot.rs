@@ -131,7 +131,7 @@ pub(super) fn register_snapshot_expiry(
 fn register_snapshot_preparation(supervisor: &TaskSupervisor, recovery: PreparationRecovery, status_wake: WakeHandle) -> Result<(), TenantAssemblyError> {
     let PreparationRecovery { preparation, cadence, pacer } = recovery;
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("snapshot-preparation").map_err(AssemblyInvariant::from)?;
+    let name = "snapshot-preparation".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -206,7 +206,7 @@ fn register_snapshot_status_delivery(
     pacer: Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
     let fallback = DrainFallbackPolicy::new(floor, ceiling).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("snapshot-status-delivery").map_err(AssemblyInvariant::from)?;
+    let name = "snapshot-status-delivery".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -247,7 +247,7 @@ fn register_snapshot_status_cleanup(
     cadence: Duration,
 ) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::AfterCadence, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("snapshot-status-cleanup").map_err(AssemblyInvariant::from)?;
+    let name = "snapshot-status-cleanup".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

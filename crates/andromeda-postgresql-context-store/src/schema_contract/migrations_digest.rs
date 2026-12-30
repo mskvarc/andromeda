@@ -2,6 +2,7 @@
 
 use sha2::{Digest, Sha256};
 use sqlx::migrate::Migration;
+use std::str::FromStr;
 
 /// Separates the fields of one migration's digest record.
 const FIELD_SEPARATOR: u8 = 0x1f;
@@ -61,15 +62,15 @@ impl MigrationsDigest {
     }
 }
 
-impl TryFrom<&str> for MigrationsDigest {
-    type Error = MigrationsDigestError;
+impl FromStr for MigrationsDigest {
+    type Err = MigrationsDigestError;
 
     /// Read back what `schema_metadata.migrations_sha256` stores.
     ///
     /// Only the canonical lowercase-hex form is accepted: the column's check
     /// constraint writes no other, and accepting a second spelling would make
     /// two different texts stamp the same contract.
-    fn try_from(value: &str) -> Result<MigrationsDigest, MigrationsDigestError> {
+    fn from_str(value: &str) -> Result<MigrationsDigest, MigrationsDigestError> {
         let mut bytes = [0_u8; 32];
         hex::decode_to_slice(value, &mut bytes).map_err(MigrationsDigestError::NotHexadecimal)?;
         if hex::encode(bytes) != value {
@@ -156,7 +157,7 @@ mod tests {
         let stored = digest.to_string();
         pretty_assertions::assert_eq!(stored.len(), 64);
 
-        let parsed = match MigrationsDigest::try_from(stored.as_str()) {
+        let parsed = match stored.parse::<MigrationsDigest>() {
             Ok(value) => value,
             Err(error) => panic!("a rendered digest parses: {error}"),
         };
@@ -187,14 +188,14 @@ mod tests {
     #[test]
     fn a_stored_digest_that_is_not_64_hexadecimal_digits_is_refused() {
         for candidate in ["", "abc", &"z".repeat(64)] {
-            let parsed = MigrationsDigest::try_from(candidate);
+            let parsed = candidate.parse::<MigrationsDigest>();
             assert!(matches!(parsed, Err(MigrationsDigestError::NotHexadecimal(_))), "{candidate:?} must be refused");
         }
     }
 
     #[test]
     fn a_stored_digest_in_uppercase_hexadecimal_is_refused_as_non_canonical() {
-        let parsed = MigrationsDigest::try_from("A".repeat(64).as_str());
+        let parsed = "A".repeat(64).parse::<MigrationsDigest>();
         assert!(matches!(parsed, Err(MigrationsDigestError::NotLowercase)), "{parsed:?}");
     }
 }

@@ -242,7 +242,7 @@ fn lag_from_row(row: &PgRow, extension: TrackedExtension) -> Result<ExtensionLag
 
 /// A version column read as a version, `None` when `NULL`.
 fn parsed(raw: Option<String>) -> Result<Option<ExtensionVersion>, CatchUpError> {
-    raw.map(|raw| ExtensionVersion::try_from(raw.as_str()))
+    raw.map(|raw| raw.parse::<ExtensionVersion>())
         .transpose()
         .map_err(|error| CatchUpError::Store(undecodable(&error)))
 }

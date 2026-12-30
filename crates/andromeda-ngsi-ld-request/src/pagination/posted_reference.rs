@@ -95,7 +95,7 @@ pub fn split_posted_query(query: &str) -> Result<(QueryDigest, String), PostedQu
     let [(_name, token)] = named.as_slice() else {
         return Err(PostedQueryDigestError);
     };
-    let digest = QueryDigest::try_from(token.as_ref()).map_err(|_| PostedQueryDigestError)?;
+    let digest = token.parse::<QueryDigest>().map_err(|_| PostedQueryDigestError)?;
     let mut parameters = String::new();
     form::Serializer::new(&mut parameters).extend_pairs(rest);
     Ok((digest, parameters))

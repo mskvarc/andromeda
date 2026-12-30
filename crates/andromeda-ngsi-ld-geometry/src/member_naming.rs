@@ -40,7 +40,7 @@ mod tests {
 
     /// The key of the foreign member `name`.
     fn foreign(name: &str) -> GeometryKey {
-        GeometryKey::Foreign(ForeignMemberName::try_from(name).expect("a foreign member name"))
+        GeometryKey::Foreign(name.parse::<ForeignMemberName>().expect("a foreign member name"))
     }
 
     /// The key of the JSON-LD keyword member `name`.

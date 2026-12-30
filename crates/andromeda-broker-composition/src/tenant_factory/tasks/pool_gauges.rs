@@ -40,7 +40,7 @@ pub(super) fn register_pool_gauges(
     tenant: &TenantRef,
 ) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(SAMPLE_CADENCE, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("pool-gauges").map_err(AssemblyInvariant::from)?;
+    let name = "pool-gauges".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

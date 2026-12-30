@@ -37,7 +37,7 @@ pub(super) fn register_context_hit_flush(supervisor: &TaskSupervisor, flush: Opt
     };
     let interval = flush.interval();
     let schedule = PeriodicSchedule::new(interval, InitialExecution::AfterCadence, MissedTickPolicy::Delay).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("context-hit-flush").map_err(AssemblyInvariant::from)?;
+    let name = "context-hit-flush".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -143,7 +143,7 @@ mod tests {
         let flush = ContextHitFlush::new(Arc::clone(&counter), Arc::clone(&store) as Arc<dyn ContextHitStore>, Duration::from_millis(10));
 
         register_context_hit_flush(&supervisor, Some(&Arc::new(flush))).expect("the flush registers");
-        let name = TaskName::try_from("context-hit-flush").expect("a valid task name");
+        let name = "context-hit-flush".parse::<TaskName>().expect("a valid task name");
         let health = timeout(Duration::from_secs(5), async {
             loop {
                 match supervisor.health(&name).await {

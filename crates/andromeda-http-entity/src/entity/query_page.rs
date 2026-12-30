@@ -242,7 +242,7 @@ mod tests {
     fn query_string_pointing() -> PagePointing {
         PagePointing::new(
             PagePointers::OverRequestUri,
-            PageContext::try_from("https://example.com/core.jsonld").expect("an IRI"),
+            "https://example.com/core.jsonld".parse::<PageContext>().expect("an IRI"),
             QueryDigest::of(None),
             PointedRequest::new(None, Uri::from_static("/ngsi-ld/v1/entities")),
         )

@@ -63,7 +63,7 @@ pub(super) fn register_temporal_retention(
     }
     let cadence = config.sweep_interval.duration();
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("temporal-retention").map_err(AssemblyInvariant::from)?;
+    let name = "temporal-retention".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

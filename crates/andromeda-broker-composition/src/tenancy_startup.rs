@@ -148,7 +148,7 @@ mod tests {
             .expect("tenancy starts");
 
         for task in ["tenant-loading", "tenant-janitor"] {
-            let name = TaskName::try_from(task).expect("a valid task name");
+            let name = task.parse::<TaskName>().expect("a valid task name");
             let health = supervisor.health(&name).await.expect("the task is registered");
             assert!(!health.state.is_terminal(), "{task}: {:?}", health.state);
         }
