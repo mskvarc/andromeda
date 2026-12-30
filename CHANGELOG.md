@@ -41,7 +41,7 @@ The [upgrade guide](https://andromeda.skvarc.com/docs/operations/upgrades/) has 
 - purge the instance of every named dataset ([#1468](https://github.com/mskvarc/andromeda/issues/1468))
 
 <details>
-<summary>Internal changes (8)</summary>
+<summary>Internal changes (11)</summary>
 
 #### 🔧 Refactor
 
@@ -53,9 +53,15 @@ The [upgrade guide](https://andromeda.skvarc.com/docs/operations/upgrades/) has 
 
 #### 📦 Dependencies
 
+- refresh the distroless digest
+- update rust to 1.101.0
 - update googletest to 0.15.0
 - update smallvec to 2.0.0
 - update dependencies
+
+#### 👷 CI
+
+- keep dependabot off andromeda images
 
 #### 🧪 Tests
 
