@@ -17,8 +17,6 @@
 //! holds as text by their text. A value whose shape no remembered answer may
 //! stand for is asked about directly.
 
-#![expect(clippy::absolute_paths, reason = "clippy reads a nested item of a grouped import as an inline path")]
-
 mod identifier_compaction;
 mod scoped_contexts;
 

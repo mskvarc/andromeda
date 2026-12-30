@@ -52,7 +52,7 @@ pub(crate) fn register_tenant_janitor<D: TenantDatabase, F: TenantStateFactory>(
         return Ok(());
     }
     let registration = TaskRegistration::new(
-        TaskName::try_from("tenant-janitor")?,
+        "tenant-janitor".parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(JANITOR_RESTART_DELAY)),
         ShutdownPolicy::new(JANITOR_SHUTDOWN_GRACE),
@@ -93,7 +93,7 @@ mod tests {
     /// The janitor's health on `supervisor`, once its state is no longer
     /// `Registered`, or `None` when no janitor is registered.
     async fn settled_health(supervisor: &TaskSupervisor) -> Option<TaskHealthSnapshot> {
-        let name = TaskName::try_from("tenant-janitor").expect("a valid task name");
+        let name = "tenant-janitor".parse::<TaskName>().expect("a valid task name");
         timeout(Duration::from_secs(5), async {
             loop {
                 match supervisor.health(&name).await {

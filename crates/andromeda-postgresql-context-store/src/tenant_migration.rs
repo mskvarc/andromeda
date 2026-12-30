@@ -323,8 +323,8 @@ mod tests {
     /// which running the migrator cannot resolve: it is refused, not migrated.
     #[test]
     fn a_digest_mismatch_at_the_same_version_is_refused_not_migrated() {
-        let expected = MigrationsDigest::try_from("a".repeat(64).as_str()).expect("a valid digest");
-        let found = MigrationsDigest::try_from("b".repeat(64).as_str()).expect("a valid digest");
+        let expected = "a".repeat(64).parse::<MigrationsDigest>().expect("a valid digest");
+        let found = "b".repeat(64).parse::<MigrationsDigest>().expect("a valid digest");
         assert!(!schema_error_is_migratable(&SchemaContractError::MigrationsDigestMismatch { expected, found }));
     }
 

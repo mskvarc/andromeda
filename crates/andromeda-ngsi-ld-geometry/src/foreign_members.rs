@@ -49,10 +49,10 @@ impl ForeignMemberName {
     }
 }
 
-impl TryFrom<&str> for ForeignMemberName {
-    type Error = ForeignMemberNameError;
+impl FromStr for ForeignMemberName {
+    type Err = ForeignMemberNameError;
 
-    fn try_from(name: &str) -> Result<ForeignMemberName, ForeignMemberNameError> {
+    fn from_str(name: &str) -> Result<ForeignMemberName, ForeignMemberNameError> {
         match ForeignMemberName::refusal(name) {
             Some(refusal) => Err(refusal),
             None => Ok(ForeignMemberName(Box::from(name))),
@@ -73,7 +73,7 @@ impl ForeignMembers {
 
     /// Whether there is none.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 
@@ -99,18 +99,18 @@ mod tests {
     #[test]
     fn a_foreign_member_name_is_any_name_but_the_geojson_members() {
         for name in ["title", "crs", "properties", "geometry", ""] {
-            assert!(ForeignMemberName::try_from(name).is_ok(), "{name}");
+            assert!(name.parse::<ForeignMemberName>().is_ok(), "{name}");
         }
         for name in ["type", "coordinates", "bbox", "geometries"] {
-            pretty_assertions::assert_eq!(ForeignMemberName::try_from(name), Err(ForeignMemberNameError::GeoJsonMember), "{name}");
+            pretty_assertions::assert_eq!(name.parse::<ForeignMemberName>(), Err(ForeignMemberNameError::GeoJsonMember), "{name}");
         }
-        pretty_assertions::assert_eq!(ForeignMemberName::try_from("@context"), Err(ForeignMemberNameError::Keyword));
+        pretty_assertions::assert_eq!("@context".parse::<ForeignMemberName>(), Err(ForeignMemberNameError::Keyword));
     }
 
     /// A member written twice keeps its last value; members read by name.
     #[test]
     fn a_member_written_again_keeps_its_last_value() {
-        let name = |name: &str| ForeignMemberName::try_from(name).expect("a foreign member name");
+        let name = |name: &str| name.parse::<ForeignMemberName>().expect("a foreign member name");
         let literal = |text: &str| JsonLiteral::admit(text).expect("a JSON literal");
         let mut members = ForeignMembers::default();
         members.insert(name("b"), literal("2"));

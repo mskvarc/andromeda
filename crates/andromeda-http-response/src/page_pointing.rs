@@ -74,7 +74,7 @@ mod tests {
     fn pointing(pointers: PagePointers, raw: &'static str) -> PagePointing {
         PagePointing::new(
             pointers,
-            PageContext::try_from("https://example.com/a.jsonld").expect("an IRI"),
+            "https://example.com/a.jsonld".parse::<PageContext>().expect("an IRI"),
             QueryDigest::of(Some("type=Vehicle")),
             PointedRequest::new(None, Uri::from_static(raw)),
         )

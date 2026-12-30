@@ -171,7 +171,7 @@ where
     Pass: Future<Output = Result<Refresh, EntityError>> + Send + 'static,
 {
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("spatial-rebuild").map_err(AssemblyInvariant::from)?;
+    let name = "spatial-rebuild".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -214,7 +214,7 @@ fn register_spatial_catch_up(
     pacer: Arc<BackgroundPacer>,
 ) -> Result<(), TenantAssemblyError> {
     let fallback = DrainFallbackPolicy::new(CATCH_UP_FALLBACK_FLOOR, cadence.max(CATCH_UP_FALLBACK_FLOOR)).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("spatial-catch-up").map_err(AssemblyInvariant::from)?;
+    let name = "spatial-catch-up".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

@@ -114,7 +114,7 @@ fn register_waker<D: TenantDatabase, F: TenantStateFactory>(
 ) -> Result<(), TenantWakerRegistrationError> {
     let fallback = DrainFallbackPolicy::new(WAKER_FLOOR, WAKER_CEILING)?;
     let registration = TaskRegistration::new(
-        TaskName::try_from("tenant-waker")?,
+        "tenant-waker".parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::transient(u32::MAX, fallback.schedule()),
         ShutdownPolicy::new(Duration::from_secs(10)),
@@ -159,7 +159,7 @@ fn register_alarm<D: TenantDatabase, F: TenantStateFactory>(
     wake: WakeHandle,
 ) -> Result<(), TenantWakerRegistrationError> {
     let registration = TaskRegistration::new(
-        TaskName::try_from("tenant-wake-alarm")?,
+        "tenant-wake-alarm".parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(ALARM_RESTART_DELAY)),
         ShutdownPolicy::new(ALARM_RESTART_DELAY),
@@ -191,7 +191,7 @@ fn register_reconciliation<D: TenantDatabase, F: TenantStateFactory>(
     limit: usize,
 ) -> Result<(), TenantWakerRegistrationError> {
     let registration = TaskRegistration::new(
-        TaskName::try_from("tenant-wake-reconciliation")?,
+        "tenant-wake-reconciliation".parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::transient(u32::MAX, BackoffSchedule::constant(RECONCILIATION_CADENCE)),
         ShutdownPolicy::new(Duration::from_secs(10)),

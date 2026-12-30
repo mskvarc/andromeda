@@ -347,7 +347,7 @@ impl StampedContract {
         };
         Ok(Some(StampedContract {
             version: SchemaVersion::try_from(i64::from(version))?,
-            digest: MigrationsDigest::try_from(digest.as_str())?,
+            digest: digest.parse::<MigrationsDigest>()?,
         }))
     }
 }

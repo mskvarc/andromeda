@@ -104,7 +104,7 @@ impl SelectedInstances {
     }
 
     /// Whether no instance is selected.
-    pub(crate) fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
 }

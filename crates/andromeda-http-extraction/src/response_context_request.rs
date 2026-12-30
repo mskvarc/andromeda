@@ -10,8 +10,6 @@
 //! no reading operation can write a page by a bound of its own. An operation
 //! that renders nothing extracts none of them.
 
-#![expect(clippy::absolute_paths, reason = "clippy reads a nested item of a grouped import as an inline path")]
-
 use crate::{addressed_uri::addressed_uri, api_root::ApiRoot, context::ContextUrl};
 use andromeda_failure_classification::{classified_report::ClassifiedReport, internal_failure_summary::InternalFailureSummary};
 use andromeda_http_response::{extraction_rejection::ExtractorRejection, problem_response::ProblemResponse};

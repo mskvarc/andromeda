@@ -53,7 +53,7 @@ pub(super) fn register_placement_resumption(
     forwarding: Arc<SubscriptionForwardingService>,
 ) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(RESUMPTION_INTERVAL, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("subscription-copy-resumption").map_err(AssemblyInvariant::from)?;
+    let name = "subscription-copy-resumption".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

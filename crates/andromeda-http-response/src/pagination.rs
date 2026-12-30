@@ -579,7 +579,7 @@ mod tests {
     const DIGEST: &str = "ZGlnZXN0";
 
     fn core() -> PageContext {
-        PageContext::try_from("https://example.com/core.jsonld").expect("an IRI")
+        "https://example.com/core.jsonld".parse::<PageContext>().expect("an IRI")
     }
 
     fn empty_response() -> Response {
@@ -1029,7 +1029,7 @@ mod tests {
     fn every_offset_pointer_carries_the_page_context() {
         let mut response = empty_response();
         let uri = pointed("/entities?type=V&limit=10&offset=10&pageContext=https%3A%2F%2Fexample.com%2Fold.jsonld");
-        let context = PageContext::try_from("https://example.com/a.jsonld").expect("an IRI");
+        let context = "https://example.com/a.jsonld".parse::<PageContext>().expect("an IRI");
         let window = PageWindow::offset(10, 10);
         let outcome = PageOutcome {
             total: Some(50),
@@ -1048,7 +1048,7 @@ mod tests {
     fn every_cursor_pointer_carries_the_page_context() {
         let mut response = empty_response();
         let uri = pointed("/entities?type=V&limit=2&cursor=AURN");
-        let context = PageContext::try_from("https://example.com/a.jsonld").expect("an IRI");
+        let context = "https://example.com/a.jsonld".parse::<PageContext>().expect("an IRI");
         let cursors = CursorPointers {
             prev: Some("cHJldg".to_string()),
             next: Some("bmV4dA".to_string()),

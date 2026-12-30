@@ -35,7 +35,7 @@ const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 /// or when the supervisor refuses the registration.
 pub(super) fn register_subscription_cache_reconcile(supervisor: &TaskSupervisor, processor: Arc<NotificationProcessor>) -> Result<(), TenantAssemblyError> {
     let schedule = PeriodicSchedule::new(RECONCILE_INTERVAL, InitialExecution::AfterCadence, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("subscription-cache-reconcile").map_err(AssemblyInvariant::from)?;
+    let name = "subscription-cache-reconcile".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

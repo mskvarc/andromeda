@@ -48,7 +48,7 @@ where
     E: Error,
 {
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let task_name = TaskName::try_from(name).map_err(AssemblyInvariant::from)?;
+    let task_name = name.parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         task_name,
         TaskCriticality::Observed,

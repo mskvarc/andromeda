@@ -176,7 +176,7 @@ pub(super) fn register_notification_processor(
     } = streams;
     let EvaluationLimits { lanes: width, drain_timeout } = limits;
     let restart_delay = Duration::from_secs(1);
-    let name = TaskName::try_from("notification-events").map_err(AssemblyInvariant::from)?;
+    let name = "notification-events".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::TenantDegrading,

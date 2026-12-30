@@ -104,7 +104,11 @@ pub(crate) async fn repack_capability(connection: &mut PgConnection) -> Result<R
     {
         return Ok(RepackCapability::MissingExtension);
     }
-    let version = RepackVersion::try_from(repack_version().to_query_scalar::<String>().fetch_one(&mut *connection).await?.as_str())?;
+    let version = repack_version()
+        .to_query_scalar::<String>()
+        .fetch_one(&mut *connection)
+        .await?
+        .parse::<RepackVersion>()?;
     if version.support() == RepackSupport::Unsupported {
         return Ok(RepackCapability::UnsupportedVersion(version));
     }
@@ -395,11 +399,11 @@ mod tests {
 
     #[test]
     fn each_missing_repack_capability_is_named_as_the_registry_names_it() -> Result<(), RepackVersionError> {
-        let version = RepackVersion::try_from("pg_repack 1.5.3")?;
+        let version = "pg_repack 1.5.3".parse::<RepackVersion>()?;
         assert_eq!(RepackCapability::Ready(version).missing(), None);
         assert_eq!(RepackCapability::MissingExtension.missing(), Some("missing-pg-repack"));
         assert_eq!(
-            RepackCapability::UnsupportedVersion(RepackVersion::try_from("pg_repack 1.4.8")?).missing(),
+            RepackCapability::UnsupportedVersion("pg_repack 1.4.8".parse::<RepackVersion>()?).missing(),
             Some("unsupported-pg-repack")
         );
         assert_eq!(RepackCapability::MissingRight.missing(), Some("missing-repack-right"));

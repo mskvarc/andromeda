@@ -209,10 +209,10 @@ const fn role(parameter: QueryParameter) -> ParameterRole {
 #[error("invalid pageQuery: not a query digest")]
 pub struct QueryDigestError;
 
-impl TryFrom<&str> for QueryDigest {
-    type Error = QueryDigestError;
+impl FromStr for QueryDigest {
+    type Err = QueryDigestError;
 
-    fn try_from(text: &str) -> Result<QueryDigest, QueryDigestError> {
+    fn from_str(text: &str) -> Result<QueryDigest, QueryDigestError> {
         let bytes = URL_SAFE_NO_PAD.decode(text).map_err(|_| QueryDigestError)?;
         <[u8; QUERY_DIGEST_BYTES]>::try_from(bytes.as_slice())
             .map(QueryDigest)
@@ -232,13 +232,13 @@ mod tests {
     #[test]
     fn a_token_reads_back_as_the_digest_it_spells() {
         let digest = of("type=Vehicle&q=speed%3E10");
-        assert_eq!(QueryDigest::try_from(digest.encode().as_str()), Ok(digest));
+        assert_eq!(digest.encode().parse::<QueryDigest>(), Ok(digest));
     }
 
     #[test]
     fn a_token_that_is_not_a_digest_is_refused() {
-        assert_eq!(QueryDigest::try_from("%%%"), Err(QueryDigestError));
-        assert_eq!(QueryDigest::try_from("YWJj"), Err(QueryDigestError));
+        assert_eq!("%%%".parse::<QueryDigest>(), Err(QueryDigestError));
+        assert_eq!("YWJj".parse::<QueryDigest>(), Err(QueryDigestError));
     }
 
     #[test]

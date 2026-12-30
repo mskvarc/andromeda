@@ -8,6 +8,7 @@
 //! a run that could fail halfway.
 
 use andromeda_postgresql_context_store::schema_contract::server_requirements::{ExtensionVersion, ExtensionVersionError};
+use std::str::FromStr;
 use thiserror::Error;
 
 /// The release line whose protocol the controller drives.
@@ -52,13 +53,13 @@ impl RepackVersion {
     }
 }
 
-impl TryFrom<&str> for RepackVersion {
-    type Error = RepackVersionError;
+impl FromStr for RepackVersion {
+    type Err = RepackVersionError;
 
     /// Read what `repack.version()` reports: `pg_repack 1.5.3`.
-    fn try_from(report: &str) -> Result<RepackVersion, RepackVersionError> {
+    fn from_str(report: &str) -> Result<RepackVersion, RepackVersionError> {
         let number = report.strip_prefix(VERSION_PREFIX).ok_or(RepackVersionError::MissingName)?;
-        Ok(RepackVersion(ExtensionVersion::try_from(number)?))
+        Ok(RepackVersion(number.parse::<ExtensionVersion>()?))
     }
 }
 
@@ -70,7 +71,7 @@ mod tests {
 
     #[test]
     fn the_shipped_release_is_supported() -> Result<(), RepackVersionError> {
-        let version = RepackVersion::try_from("pg_repack 1.5.3")?;
+        let version = "pg_repack 1.5.3".parse::<RepackVersion>()?;
         assert_eq!(version, RepackVersion(ExtensionVersion::new(1, 5, 3)));
         assert_eq!(version.support(), RepackSupport::Supported);
         assert_eq!(version.to_string(), "pg_repack 1.5.3");
@@ -79,15 +80,15 @@ mod tests {
 
     #[test]
     fn another_release_line_is_unsupported() -> Result<(), RepackVersionError> {
-        assert_eq!(RepackVersion::try_from("pg_repack 1.4.8")?.support(), RepackSupport::Unsupported);
-        assert_eq!(RepackVersion::try_from("pg_repack 2.0.0")?.support(), RepackSupport::Unsupported);
+        assert_eq!("pg_repack 1.4.8".parse::<RepackVersion>()?.support(), RepackSupport::Unsupported);
+        assert_eq!("pg_repack 2.0.0".parse::<RepackVersion>()?.support(), RepackSupport::Unsupported);
         Ok(())
     }
 
     #[test]
     fn a_report_without_a_version_is_refused() {
-        assert!(matches!(RepackVersion::try_from("pg_repack"), Err(RepackVersionError::MissingName)));
-        assert!(matches!(RepackVersion::try_from(""), Err(RepackVersionError::MissingName)));
-        assert!(matches!(RepackVersion::try_from("pg_repack x.y"), Err(RepackVersionError::Version(_))));
+        assert!(matches!("pg_repack".parse::<RepackVersion>(), Err(RepackVersionError::MissingName)));
+        assert!(matches!("".parse::<RepackVersion>(), Err(RepackVersionError::MissingName)));
+        assert!(matches!("pg_repack x.y".parse::<RepackVersion>(), Err(RepackVersionError::Version(_))));
     }
 }

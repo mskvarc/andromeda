@@ -82,7 +82,7 @@ mod tests {
     fn cursor_default() -> RequestPagination {
         RequestPagination {
             policy: PaginationPolicy::CursorDefault,
-            context: PageContext::try_from("https://example.com/core.jsonld").expect("an IRI"),
+            context: "https://example.com/core.jsonld".parse::<PageContext>().expect("an IRI"),
             query: QueryDigest::of(None),
             pointed: PointedRequest::new(None, uri()),
         }

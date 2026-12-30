@@ -2,6 +2,7 @@
 
 use compact_str::CompactString;
 use derive_more::Display;
+use std::str::FromStr;
 use thiserror::Error;
 
 /// Stable kebab-case identifier for one supervised task.
@@ -16,10 +17,10 @@ impl TaskName {
     }
 }
 
-impl TryFrom<&str> for TaskName {
-    type Error = TaskNameError;
+impl FromStr for TaskName {
+    type Err = TaskNameError;
 
-    fn try_from(value: &str) -> Result<TaskName, TaskNameError> {
+    fn from_str(value: &str) -> Result<TaskName, TaskNameError> {
         let valid = !value.is_empty()
             && value.bytes().enumerate().all(|(index, byte)| {
                 byte.is_ascii_lowercase()
@@ -45,13 +46,13 @@ mod tests {
 
     #[test]
     fn lower_kebab_case_name_is_accepted() {
-        assert!(TaskName::try_from("entity-expiry").is_ok());
+        assert!("entity-expiry".parse::<TaskName>().is_ok());
     }
 
     #[test]
     fn malformed_names_are_rejected() {
         for malformed in ["", "EntityExpiry", "entity_expiry", "-entity", "entity-", "entity--expiry"] {
-            assert!(TaskName::try_from(malformed).is_err(), "{malformed} must be rejected");
+            assert!(malformed.parse::<TaskName>().is_err(), "{malformed} must be rejected");
         }
     }
 }

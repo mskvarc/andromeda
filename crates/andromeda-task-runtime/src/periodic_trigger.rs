@@ -197,7 +197,7 @@ mod tests {
     }
 
     fn task() -> TaskName {
-        TaskName::try_from("entity-expiry").expect("valid task name")
+        "entity-expiry".parse::<TaskName>().expect("valid task name")
     }
 
     #[test]

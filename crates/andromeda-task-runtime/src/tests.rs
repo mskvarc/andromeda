@@ -74,7 +74,7 @@ enum TestError {
 
 fn registration(name: &str, restart_policy: RestartPolicy, grace: Duration) -> Result<TaskRegistration, TestError> {
     Ok(TaskRegistration::new(
-        TaskName::try_from(name)?,
+        name.parse::<TaskName>()?,
         TaskCriticality::Observed,
         restart_policy,
         ShutdownPolicy::new(grace),
@@ -212,7 +212,7 @@ async fn idle_scheduled_task_cancels_without_waiting_for_its_cadence() -> Result
     settle().await;
     supervisor.shutdown().await;
     assert_eq!(executions.load(Ordering::SeqCst), 0);
-    let name = TaskName::try_from("idle-cancel")?;
+    let name = "idle-cancel".parse::<TaskName>()?;
     let health = supervisor.health(&name).await;
     assert!(health.is_some_and(|health| health.state == TaskHealthState::Cancelled));
     Ok(())
@@ -239,7 +239,7 @@ async fn active_operation_can_return_its_lease_before_cancellation_completes() -
     settle().await;
     supervisor.shutdown().await;
     assert!(lease_returned.load(Ordering::SeqCst));
-    let name = TaskName::try_from("lease-return")?;
+    let name = "lease-return".parse::<TaskName>()?;
     let health = supervisor.health(&name).await;
     assert!(health.is_some_and(|health| health.state == TaskHealthState::Cancelled));
     Ok(())
@@ -259,7 +259,7 @@ async fn shutdown_forces_a_task_that_ignores_its_deadline() -> Result<(), TestEr
     advance(Duration::from_secs(10)).await;
     settle().await;
     shutdown.await?;
-    let name = TaskName::try_from("forced")?;
+    let name = "forced".parse::<TaskName>()?;
     let health = supervisor.health(&name).await;
     assert!(health.is_some_and(|health| health.state == TaskHealthState::ForcedTermination));
     Ok(())
@@ -290,7 +290,7 @@ async fn unexpected_resident_completion_consults_restart_policy() -> Result<(), 
     advance(Duration::from_secs(1)).await;
     settle().await;
     assert_eq!(attempts.load(Ordering::SeqCst), 2);
-    let name = TaskName::try_from("resident-complete")?;
+    let name = "resident-complete".parse::<TaskName>()?;
     let health = supervisor.health(&name).await;
     assert!(health.is_some_and(|health| health.state == TaskHealthState::Failed));
     supervisor.shutdown().await;
@@ -332,7 +332,7 @@ async fn transient_restarts_follow_one_and_two_second_backoff() -> Result<(), Te
     advance(Duration::from_secs(1)).await;
     settle().await;
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
-    let name = TaskName::try_from("resident-backoff")?;
+    let name = "resident-backoff".parse::<TaskName>()?;
     let health = supervisor.health(&name).await;
     assert!(health.is_some_and(|health| health.state == TaskHealthState::Running && health.consecutive_failures == 0));
     supervisor.request_cancellation();
@@ -419,7 +419,7 @@ async fn a_task_stopped_for_good_is_listed_with_its_criticality_and_failure() ->
     let process = TaskSupervisor::process(Handle::current());
     let supervisor = process.tenant(1);
     let degrading = TaskRegistration::new(
-        TaskName::try_from("degrading")?,
+        "degrading".parse::<TaskName>()?,
         TaskCriticality::TenantDegrading,
         RestartPolicy::Never,
         ShutdownPolicy::new(Duration::from_secs(1)),
@@ -470,7 +470,7 @@ async fn tenant_fatal_invariant_cancels_siblings_but_not_process_scope() -> Resu
         },
     ))?;
     let fatal_registration = TaskRegistration::new(
-        TaskName::try_from("fatal")?,
+        "fatal".parse::<TaskName>()?,
         TaskCriticality::TenantFatal,
         RestartPolicy::Never,
         ShutdownPolicy::new(Duration::from_secs(1)),
@@ -921,7 +921,7 @@ async fn health_transitions_from_backoff_to_success_and_resets_failures() -> Res
     );
     supervisor.register_scheduled(task)?;
     settle().await;
-    let name = TaskName::try_from("health-transition")?;
+    let name = "health-transition".parse::<TaskName>()?;
     let backing_off = supervisor.health(&name).await;
     assert!(
         backing_off

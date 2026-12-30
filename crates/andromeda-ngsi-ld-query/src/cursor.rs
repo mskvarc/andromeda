@@ -19,6 +19,7 @@
 use crate::page_reach::PageReach;
 use andromeda_ngsi_ld_lexicon::identifier::Identifier;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use std::str::FromStr;
 use thiserror::Error;
 
 /// The direction tag of a forward cursor: `id > boundary`, ascending.
@@ -55,7 +56,7 @@ impl PageCursor {
     /// The opaque `base64url` token that carries this cursor inside a `Link`.
     ///
     /// The token is the direction tag byte followed, for a bounded cursor, by
-    /// the boundary identifier's own spelling. [`PageCursor::try_from`] is its
+    /// the boundary identifier's own spelling. [`PageCursor::from_str`] is its
     /// exact inverse.
     #[must_use]
     pub fn encode(&self) -> String {
@@ -106,8 +107,8 @@ impl PageCursor {
     }
 }
 
-impl TryFrom<&str> for PageCursor {
-    type Error = CursorDecodeError;
+impl FromStr for PageCursor {
+    type Err = CursorDecodeError;
 
     /// Decode an opaque token back into a cursor, the exact inverse of
     /// [`PageCursor::encode`].
@@ -118,7 +119,7 @@ impl TryFrom<&str> for PageCursor {
     /// `base64url`, an empty token, an unrecognised direction tag, a bounded
     /// cursor with no boundary identifier or a non-UTF-8 or non-URI one, or a
     /// from-end cursor that carries a boundary it should not.
-    fn try_from(token: &str) -> Result<PageCursor, CursorDecodeError> {
+    fn from_str(token: &str) -> Result<PageCursor, CursorDecodeError> {
         let bytes = URL_SAFE_NO_PAD.decode(token).map_err(|_| CursorDecodeError::Base64)?;
         let (tag, rest) = bytes.split_first().ok_or(CursorDecodeError::Empty)?;
         match *tag {
@@ -203,7 +204,7 @@ mod tests {
     fn after_cursor_round_trips() {
         let cursor = PageCursor::After(uri("urn:ngsi-ld:Building:001"));
         let token = cursor.encode();
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()).expect("decodes"), cursor);
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>().expect("decodes"), cursor);
     }
 
     /// A backward cursor round-trips through its opaque token unchanged.
@@ -211,14 +212,14 @@ mod tests {
     fn before_cursor_round_trips() {
         let cursor = PageCursor::Before(uri("urn:ngsi-ld:Building:042"));
         let token = cursor.encode();
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()).expect("decodes"), cursor);
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>().expect("decodes"), cursor);
     }
 
     /// The from-end cursor round-trips through its opaque token unchanged.
     #[test]
     fn end_cursor_round_trips() {
         let token = PageCursor::End.encode();
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()).expect("decodes"), PageCursor::End);
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>().expect("decodes"), PageCursor::End);
     }
 
     /// An identifier carrying non-ASCII characters (clause 3.1 NOTE 2) survives
@@ -227,7 +228,7 @@ mod tests {
     fn a_non_ascii_boundary_round_trips_verbatim() {
         let cursor = PageCursor::After(uri("urn:ngsi-ld:Ciudad:PARÍS"));
         let token = cursor.encode();
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()).expect("decodes"), cursor);
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>().expect("decodes"), cursor);
     }
 
     /// The token uses the `base64url` alphabet with no padding, so it never
@@ -243,27 +244,27 @@ mod tests {
     /// position.
     #[test]
     fn invalid_base64_is_rejected() {
-        pretty_assertions::assert_eq!(PageCursor::try_from("not base64!!!"), Err(CursorDecodeError::Base64));
+        pretty_assertions::assert_eq!("not base64!!!".parse::<PageCursor>(), Err(CursorDecodeError::Base64));
     }
 
     /// An empty token carries no direction tag and is rejected.
     #[test]
     fn an_empty_token_is_rejected() {
-        pretty_assertions::assert_eq!(PageCursor::try_from(""), Err(CursorDecodeError::Empty));
+        pretty_assertions::assert_eq!("".parse::<PageCursor>(), Err(CursorDecodeError::Empty));
     }
 
     /// A token whose first byte is none of the three tags is rejected.
     #[test]
     fn an_unknown_direction_tag_is_rejected() {
         let token = URL_SAFE_NO_PAD.encode(b"z");
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()), Err(CursorDecodeError::UnknownTag(b'z')));
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>(), Err(CursorDecodeError::UnknownTag(b'z')));
     }
 
     /// A forward tag with no following bytes names no boundary and is rejected.
     #[test]
     fn a_bounded_cursor_with_no_boundary_is_rejected() {
         let token = URL_SAFE_NO_PAD.encode([TAG_AFTER]);
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()), Err(CursorDecodeError::MissingBoundary));
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>(), Err(CursorDecodeError::MissingBoundary));
     }
 
     /// A from-end tag followed by boundary bytes is contradictory and is rejected.
@@ -272,14 +273,14 @@ mod tests {
         let mut bytes = vec![TAG_END];
         bytes.extend_from_slice(b"urn:ngsi-ld:Building:001");
         let token = URL_SAFE_NO_PAD.encode(bytes);
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()), Err(CursorDecodeError::EndCarriesBoundary));
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>(), Err(CursorDecodeError::EndCarriesBoundary));
     }
 
     /// A boundary whose bytes are not valid UTF-8 is rejected.
     #[test]
     fn a_non_utf8_boundary_is_rejected() {
         let token = URL_SAFE_NO_PAD.encode([TAG_AFTER, 0xFF, 0xFE]);
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()), Err(CursorDecodeError::BoundaryNotUtf8));
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>(), Err(CursorDecodeError::BoundaryNotUtf8));
     }
 
     /// A boundary that is valid UTF-8 but not a URI is rejected.
@@ -288,7 +289,7 @@ mod tests {
         let mut bytes = vec![TAG_AFTER];
         bytes.extend_from_slice(b"not a uri");
         let token = URL_SAFE_NO_PAD.encode(bytes);
-        pretty_assertions::assert_eq!(PageCursor::try_from(token.as_str()), Err(CursorDecodeError::BoundaryNotUri));
+        pretty_assertions::assert_eq!(token.parse::<PageCursor>(), Err(CursorDecodeError::BoundaryNotUri));
     }
 
     /// The first page of a walk offers no `prev`, a `next` while the

@@ -69,13 +69,13 @@ impl<Id> Default for KeptIdOrder<Id> {
 impl<Id: Ord> KeptIdOrder<Id> {
     /// How many objects the partition holds.
     #[must_use]
-    pub fn len(&self) -> usize {
+    pub const fn len(&self) -> usize {
         self.boxes.len()
     }
 
     /// Whether the partition holds no object.
     #[must_use]
-    pub fn is_empty(&self) -> bool {
+    pub const fn is_empty(&self) -> bool {
         self.boxes.is_empty()
     }
 

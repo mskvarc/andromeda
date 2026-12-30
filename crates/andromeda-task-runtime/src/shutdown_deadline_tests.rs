@@ -30,7 +30,7 @@ enum TestError {
 /// A task granted `grace` that never observes cancellation.
 fn stubborn_task(name: &str, grace: Duration) -> Result<ResidentTask, TestError> {
     let registration = TaskRegistration::new(
-        TaskName::try_from(name)?,
+        name.parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::Never,
         ShutdownPolicy::new(grace),
@@ -43,7 +43,7 @@ fn stubborn_task(name: &str, grace: Duration) -> Result<ResidentTask, TestError>
 /// A task granted `grace` that stops as soon as it is cancelled.
 fn obedient_task(name: &str, grace: Duration) -> Result<ResidentTask, TestError> {
     let registration = TaskRegistration::new(
-        TaskName::try_from(name)?,
+        name.parse::<TaskName>()?,
         TaskCriticality::Observed,
         RestartPolicy::Never,
         ShutdownPolicy::new(grace),
@@ -75,7 +75,7 @@ async fn a_task_ignoring_cancellation_is_aborted_at_the_deadline_before_its_grac
     settle().await;
     let elapsed = stop_time(&supervisor, Instant::now() + Duration::from_secs(3)).await;
     assert_eq!(elapsed, Duration::from_secs(3));
-    let health = supervisor.health(&TaskName::try_from("stubborn")?).await;
+    let health = supervisor.health(&"stubborn".parse::<TaskName>()?).await;
     assert_eq!(health.map(|health| health.state), Some(TaskHealthState::ForcedTermination));
     Ok(())
 }

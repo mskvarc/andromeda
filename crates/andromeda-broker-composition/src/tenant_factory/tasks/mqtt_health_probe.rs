@@ -35,7 +35,7 @@ pub(super) fn register_mqtt_health_probe(supervisor: &TaskSupervisor, tenant: &T
     let pool = Arc::clone(transport.mqtt_pool());
     let cadence = pool.health_probe_interval();
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("mqtt-health-probe").map_err(AssemblyInvariant::from)?;
+    let name = "mqtt-health-probe".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -66,7 +66,7 @@ mod tests {
     }
 
     fn probe() -> TaskName {
-        TaskName::try_from("mqtt-health-probe").expect("a valid task name")
+        "mqtt-health-probe".parse::<TaskName>().expect("a valid task name")
     }
 
     #[tokio::test]

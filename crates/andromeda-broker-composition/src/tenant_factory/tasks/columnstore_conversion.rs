@@ -83,7 +83,7 @@ pub(super) fn register_columnstore_conversion(
     }
     let cadence = config.sweep_interval.duration();
     let schedule = PeriodicSchedule::new(cadence, InitialExecution::Immediate, MissedTickPolicy::Skip).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from("temporal-columnstore-conversion").map_err(AssemblyInvariant::from)?;
+    let name = "temporal-columnstore-conversion".parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,

@@ -94,7 +94,7 @@ impl GeometryKey {
     /// describes for a geometry object: a foreign member or a keyword member,
     /// each keeping its name.
     pub(crate) fn unlisted(name: &str) -> GeometryKey {
-        match ForeignMemberName::try_from(name) {
+        match name.parse::<ForeignMemberName>() {
             Ok(name) => GeometryKey::Foreign(name),
             Err(ForeignMemberNameError::Keyword) => GeometryKey::Keyword(JsonLdKeywordMember::new(Box::from(name))),
             Err(ForeignMemberNameError::GeoJsonMember) => GeometryKey::Passed,

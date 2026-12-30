@@ -100,7 +100,7 @@ mod tests {
 
     /// A supervision whose policy restarts one transient failure after one second.
     fn supervision() -> (DriverSupervision, broadcast::Receiver<TaskLifecycleEvent>) {
-        let name = TaskName::try_from("restarting").expect("a valid task name");
+        let name = "restarting".parse::<TaskName>().expect("a valid task name");
         let (lifecycle, events) = broadcast::channel(8);
         let supervision = DriverSupervision {
             health: Arc::new(RwLock::new(TaskHealth::registered(name.clone(), TaskCriticality::Observed))),

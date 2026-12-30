@@ -219,7 +219,7 @@ impl DatabaseStanding {
                     installed: ExtensionPresence::try_from(row.try_get::<Option<String>, _>(extension.installed_column())?)?,
                     shipped: row
                         .try_get::<Option<String>, _>(extension.shipped_column())?
-                        .map(|shipped| ExtensionVersion::try_from(shipped.as_str()))
+                        .map(|shipped| shipped.parse::<ExtensionVersion>())
                         .transpose()?,
                     owned: row.try_get(extension.owned_column())?,
                 })

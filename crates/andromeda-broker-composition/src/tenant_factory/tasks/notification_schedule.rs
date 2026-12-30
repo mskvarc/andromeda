@@ -74,7 +74,7 @@ where
     // reported grid point is slept to directly, below the floor included.
     let floor = Duration::from_secs(1);
     let fallback = DrainFallbackPolicy::new(floor, ceiling.max(floor)).map_err(AssemblyInvariant::from)?;
-    let name = TaskName::try_from(task_name).map_err(AssemblyInvariant::from)?;
+    let name = task_name.parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
@@ -140,7 +140,7 @@ where
     T: Clone + Send + 'static,
 {
     let restart_delay = Duration::from_secs(1);
-    let name = TaskName::try_from(task_name).map_err(AssemblyInvariant::from)?;
+    let name = task_name.parse::<TaskName>().map_err(AssemblyInvariant::from)?;
     let registration = TaskRegistration::new(
         name,
         TaskCriticality::Observed,
