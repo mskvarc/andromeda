@@ -408,3 +408,11 @@ sha256 = "bee4500e8259f20600fb88452e2277cc6972675a3949dc2b2bb707901b979ff1"
 set = "tenant"
 name = "0079_entity_map_temporal_windows_validated.sql"
 sha256 = "3c38b936df9fd933640159f1566d74e4c7fc7d15f25bac1fc28e5a4d5d88040b"
+
+[[release]]
+version = "v1.1.3"
+
+[[release.migration]]
+set = "tenant"
+name = "0080_copies_at_local_only_sources.sql"
+sha256 = "e2199f2c7d7c10e9c9ee71a013d2bbc4817085a5bccc3f726edd8b81872d9152"
